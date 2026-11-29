@@ -2,6 +2,19 @@
 
 All notable changes to brew-server, newest first.
 
+Version 1.22.18 (group SDS between stations) adds:
+
+- **Brew extension `group-sds`: a text message to a talkgroup reaches the
+  group's radios on every station.** The server always passed an SDS for a
+  GSSI to the other stations with members, but a station sent it one only
+  when it had no member itself, and dropped one that came from the server.
+  The server now offers `group-sds` in `X-Brew-Extensions`: a station that
+  knows it also sends the server a group SDS it delivered locally, accepts
+  one from the server when the group has radios on it, and names
+  `group-sds` in its capabilities, which the dashboard shows per station.
+  No new message type; stations without the extension behave as before
+  (docs/Brew-Extensions.md 12d).
+
 Version 1.22.17 (map: hide offline radios) adds:
 
 - **Map: offline radios can leave the map.** A radio registered nowhere
