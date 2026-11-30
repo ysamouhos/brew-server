@@ -153,6 +153,11 @@ pub struct SdsRoute {
     /// header is held until the `SDS_TRANSFER` arrives.
     pub lip_only: bool,
     pub held_header: Option<Vec<u8>>,
+    /// Links of networks with "Forward LIP" off among the targets: a LIP
+    /// payload does not go to them (the header is held until it shows).
+    pub no_lip: HashSet<ClientId>,
+    /// Came in over such a link: a LIP payload is dropped.
+    pub from_no_lip: bool,
 }
 
 #[derive(Default)]
@@ -332,6 +337,10 @@ pub struct AppState {
     pub monitor: Monitor,
     pub telemetry: RwLock<TelemetryState>,
     pub control: RwLock<ControlState>,
+    /// Fleet Control: stations managed from here, change log (`fleet.rs`).
+    pub fleet: std::sync::Mutex<crate::fleet::Fleet>,
+    /// Fleet Control graphs and alarms (`fleet_monitor.rs`).
+    pub fleet_monitor: std::sync::Mutex<crate::fleet_monitor::FleetMonitor>,
     /// SIP subsystem runtime handles, populated when the SIP listener starts.
     /// `None` until then (and when SIP is disabled) so the dashboard can render
     /// an appropriate "disabled" state without panicking.
@@ -343,6 +352,8 @@ pub struct AppState {
     pub aprs_tx: mpsc::UnboundedSender<crate::aprs::PositionReport>,
     /// Store-and-forward queue for SDS to offline subscribers.
     pub sms_center: crate::sms_center::SmsCenter,
+    /// Dashboard users, admins and the pages each one sees.
+    pub dash_users: crate::dash_users::DashUsers,
     /// Active/standby role and dashboard commands (see `ha`). Always reports
     /// Active when `[ha]` is disabled.
     pub ha: crate::ha::HaHandle,
@@ -369,6 +380,8 @@ pub struct AppState {
     pub locations: std::sync::RwLock<HashMap<String, crate::config::BtsLocationConfig>>,
     /// `[issi_names]` as it is right now (see `issi_names`).
     pub issi_names: std::sync::RwLock<std::collections::BTreeMap<String, String>>,
+    /// `[issi_kinds]` as it is right now (see `issi_names::set_kind`).
+    pub issi_kinds: std::sync::RwLock<std::collections::BTreeMap<String, String>>,
     /// `[gssi_names]` as it is right now (see `issi_names`).
     pub gssi_names: std::sync::RwLock<std::collections::BTreeMap<String, String>>,
     /// `[group_access]` as it is right now (see `group_access`).
@@ -384,6 +397,8 @@ pub struct AppState {
     /// The ISSI allowlist as enforced right now (`[allowlist]`), edited live
     /// like `blocked`. `enabled` false: kept, not enforced.
     pub allowlist: std::sync::RwLock<Allowlist>,
+    /// `[auth] enabled` as it is now (switched live on the Accounts page).
+    pub brew_auth: std::sync::atomic::AtomicBool,
 }
 
 /// Username -> password of one listener, shared with the dashboard.
@@ -547,6 +562,11 @@ impl AppState {
     /// The startup config with the live blacklist and allowlist applied: what
     /// is saved when a settings edit rewrites the file, so it never reverts
     /// edits made to either list.
+    /// Stations and apps need a Brew login (`[auth] enabled`).
+    pub fn brew_auth_enabled(&self) -> bool {
+        self.brew_auth.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub fn config_snapshot(&self) -> Config {
         let mut cfg = self.config.clone();
         cfg.blacklist.issis = self.blocked_list();
@@ -557,11 +577,13 @@ impl AppState {
         if let Ok(u) = self.logins.control.read() { cfg.control.users = u.clone(); }
         if let Ok(l) = self.locations.read() { cfg.bts_locations = l.clone(); }
         if let Ok(n) = self.issi_names.read() { cfg.issi_names = n.clone(); }
+        if let Ok(n) = self.issi_kinds.read() { cfg.issi_kinds = n.clone(); }
         if let Ok(n) = self.gssi_names.read() { cfg.gssi_names = n.clone(); }
         if let Ok(g) = self.group_access.read() { cfg.group_access = g.clone(); }
         if let Ok(t) = self.talkgroups.read() { cfg.talkgroups = t.clone(); }
         if let Ok(c) = self.callsign_cfg.read() { cfg.callsign_db = c.clone(); }
         
+        cfg.auth.enabled = self.brew_auth_enabled();
         let (enabled, issis) = self.allowlist_snapshot();
         cfg.allowlist.enabled = enabled;
         cfg.allowlist.issis = issis;
@@ -606,26 +628,36 @@ impl AppState {
             Some(store) => Monitor::with_store_cfg(store.clone(), &config.storage),
             None => Monitor::new(),
         };
-        let telemetry = match &store {
+        let mut telemetry = match &store {
             Some(store) => TelemetryState::with_store(store.clone()),
             None => TelemetryState::default(),
         };
+        if config.storage.enabled && !cfg!(test) {
+            telemetry.regs = crate::telemetry::RegHistory::open(crate::telemetry::RegHistory::path_for(&config.storage.path));
+        }
         let (aprs_tx, aprs_rx) = mpsc::unbounded_channel();
         let sms_center = crate::sms_center::SmsCenter::open(config.sms_center.clone());
+        let dash_users = crate::dash_users::DashUsers::open(&config.dashboard);
         let blocked: HashSet<u32> = config.blacklist.issis.iter().copied().collect();
         let pools = config.talkgroup_pools.clone();
         let networks = config.multi_network.clone();
         let logins = Logins::from_config(&config);
         let locations = config.bts_locations.clone();
         let issi_names = config.issi_names.clone();
+        let issi_kinds = config.issi_kinds.clone();
         let gssi_names = config.gssi_names.clone();
         let group_access = config.group_access.clone();
         let talkgroups = config.talkgroups.clone();
         let callsign_cfg = config.callsign_db.clone();
         let callsign_db = crate::callsign_db::Db::default();
         if callsign_cfg.enabled { callsign_db.load_cache(&callsign_cfg.cache); }
+        let brew_auth = config.auth.enabled;
         let allowlist = Allowlist { enabled: config.allowlist.enabled, issis: config.allowlist.issis.iter().copied().collect() };
         let config_hash = crate::ha::config_hash(&config);
+        // Fleet Control file next to the history log (memory only in tests and without storage).
+        let fleet_path = (config.storage.enabled && !cfg!(test)).then(|| crate::fleet::Fleet::path_for(&config.storage.path));
+        // Graphs and alarms next to it.
+        let fleet_monitor = crate::fleet_monitor::FleetMonitor::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()), crate::fleet::now_ms());
         let ha = crate::ha::HaHandle::new(&config.ha, config_hash, crate::ha::config_sections(&config, false));
         (
             Self {
@@ -635,9 +667,12 @@ impl AppState {
                 monitor,
                 telemetry: RwLock::new(telemetry),
                 control: RwLock::new(ControlState::default()),
+                fleet: std::sync::Mutex::new(crate::fleet::Fleet::load(fleet_path, crate::fleet::now_ms())),
+                fleet_monitor: std::sync::Mutex::new(fleet_monitor),
                 sip: RwLock::new(None),
                 aprs_tx,
                 sms_center,
+                dash_users,
                 ha,
                 store,
                 blocked: std::sync::RwLock::new(blocked),
@@ -647,6 +682,7 @@ impl AppState {
                 logins,
                 locations: std::sync::RwLock::new(locations),
                 issi_names: std::sync::RwLock::new(issi_names),
+                issi_kinds: std::sync::RwLock::new(issi_kinds),
                 gssi_names: std::sync::RwLock::new(gssi_names),
                 group_access: std::sync::RwLock::new(group_access),
                 talkgroups: std::sync::RwLock::new(talkgroups),
@@ -654,6 +690,7 @@ impl AppState {
                 callsign_db,
                 refused_groups: std::sync::RwLock::new(std::collections::BTreeMap::new()),
                 allowlist: std::sync::RwLock::new(allowlist),
+                brew_auth: std::sync::atomic::AtomicBool::new(brew_auth),
             },
             aprs_rx,
         )

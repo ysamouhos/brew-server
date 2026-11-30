@@ -67,12 +67,33 @@ across networks.
   "→ name" for the network they went to, "← name" for the one they came
   from (live calls, Recent calls, Recent SDS; a call shows the networks of
   its pool legs too). The JSON of `/api/status` has `to_networks` and
-  `from_network` on those entries. Kept in memory only, so the history file
-  stays readable by older versions; after a restart older entries show no
-  network.
+  `from_network` on those entries. They are saved next to the history file
+  in `<storage path>.nets` (JSON lines), not in the history file itself, so
+  that stays readable by older versions; the networks survive a restart and
+  go with retention and Clear. The same file keeps the protocol identifier
+  of each SDS (`protocol_id`, shown as its kind on the dashboard).
 - Networks are edited live (dashboard page **Multi Network**, admins only).
   Only a network whose settings changed reconnects; no restart. An empty
   password on save keeps the saved one.
+
+## Checking what is registered there
+
+- The Multi Network page shows "N radios registered there" under the bridge
+  ISSI of a connected network. Clicking it opens the list: ISSI and its name
+  from the Directory, the station / cell the radio is on here, its groups in
+  that network (that network's GSSIs) and since when. Admins only, like the
+  page. `/api/networks` has the same per network as `exported_detail`
+  (`issi`, `groups`, `since_ms`); `exported` stays the plain ISSI list.
+- The log has one line per change: `multi network: ISSI 2320972 registered
+  in TetraPack`, `… deregistered in TetraPack`, and on a deliberate stop
+  `deregistered N radios in TetraPack (link stopped)`. Taken ISSIs and
+  conflicts are logged as before.
+- **Brew does not answer a registration** (`SUB_REGISTER` has no
+  acknowledgement), so the list is what this server sent, not a confirmation.
+  Whether the other network took a radio shows only on its side: its
+  dashboard, or a call or SDS from there reaching the radio. A brew-server
+  there with `issi-check` is asked before a radio is registered; a taken
+  ISSI is not registered and shows under "ISSI conflicts".
 
 ## Visitors (extension `mni`)
 
@@ -134,9 +155,52 @@ there or carries another network's MNI.
 `forward_unknown` (per network, off by default) never sends back over the
 link a call came in on, and the same calling / called pair a second time
 within 5 s counts as a loop and is refused. Such an SDS is not stored by the
-SMS Center. A party that is here (a visitor, or one of this server's radios
+SMS Center: while it is on, an SDS to a radio that is not registered here
+goes to that network instead of being kept and resent here. A party that is here (a visitor, or one of this server's radios
 registered there) is never sent round the link: the far server would send
 it back over the same connection, which a Brew server does not do.
+
+`never_forward` (per network) lists ISSIs whose individual calls and SDS
+never cross that network's link, as caller or as called party, in either
+direction: a call is refused, an SDS goes nowhere (a position in it is still
+tracked). Meant for an ISSI only this server takes, such as a telemetry ISSI
+radios send their positions to, which `forward_unknown` would otherwise hand
+to that network. Group calls are not affected.
+
+`forward_lip` (per network, on by default) lets position reports cross that
+network's link. Off, an SDS whose protocol identifier is a location one
+(0x03 simple location system, 0x0A location information protocol, 0x83
+location system; TS 100 392-2 table 29.21) does not go to that network and
+one coming from it is dropped; text and other SDS still pass. The protocol
+identifier is in the payload, so the SDS header is held until it arrives.
+
+A link speaks to the other network like a FlowStation with radios: every
+subscriber message carries the time (seconds and nanoseconds since 1970,
+after the ISSI), a radio already registered there is registered again with
+REREGISTER, never a second REGISTER, and nothing leaves a group unless it
+left here.
+
+A pool or linked talkgroup can bridge its groups of another network
+permanently (default: the bridge ISSI is always in them, their calls always
+come) or `on_demand = true`: the bridge ISSI joins them only while a radio
+registered here is in one of the pool's own groups and leaves them when the
+last one has left (a pool without own groups stays permanent). Radios
+registered there (`register_talkers`) follow their own groups either way.
+
+`refresh_seconds` (per network, default 300, 0 = never, at least 30) is how
+often a link sends everything it registered there again: the bridge ISSI and
+the radios with their groups, and the visitors. Brew has no answer to a
+registration, so one the other network lost would otherwise stay lost until
+the radio changes its groups. `refresh_rejoin` (per network, default off)
+makes each refresh let one ISSI leave its groups there and join them again
+(DEAFFILIATE, then AFFILIATE): the bridge ISSI, or without one the radios in
+turn. Every other ISSI stays in its groups, so a bridged group never loses
+this link's members there; while a call crosses the link it waits until the
+link is idle. Field 2026-11-16/17: TetraPack stopped
+sending TG 91's calls while the bridge stayed affiliated, a group change on
+the radio (leave and join) brought them back, and twice the first call after
+a long silence came right after a refresh. Unverified whether TetraPack
+expires group subscriptions; the switch is there to find out.
 
 A visitor that dials a bare ISSI reaches a party of its own network (the
 cell's network, TS 100 392-2 clause 14.2.3); to reach a radio or the app of
@@ -177,6 +241,10 @@ register_all = false      # also all radios of mni stations / export_stations
 export_stations = ["bs-wien", "2320997"]   # station logins for register_all; apps by login or ISSI
 never_export = [2320002]  # ISSIs that network has itself
 forward_unknown = false   # individual calls / SDS nobody here takes go there
+never_forward = [200999]  # ISSIs whose individual calls / SDS never cross, either way
+forward_lip = true        # position reports (LIP) cross, either way
+refresh_seconds = 300     # send the registrations there again (0 = never, at least 30)
+refresh_rejoin = false    # at each refresh leave and join the groups again (only while idle)
 reconnect_interval_seconds = 15
 tls = true                # wss://, settings as for [[federation.peers]]
 # tls_ca_path, tls_server_name, tls_pinned_cert_path

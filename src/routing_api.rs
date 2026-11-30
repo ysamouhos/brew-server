@@ -92,10 +92,13 @@ fn control_station_for(issi: u32, last_registration: &std::collections::HashMap<
     (sessions.len() == 1).then(|| sessions[0].clone())
 }
 
-/// `POST /api/dgna` (admins): DGNA to several radios at once, each through
-/// the station it is registered on. The radios' answers come in over
-/// telemetry and show on `/api/radios`.
-pub async fn dgna(State(state): State<Arc<AppState>>, Json(req): Json<DgnaRequest>) -> Response {
+/// `POST /api/dgna` ("DGNA & Radio actions" sending): DGNA to several radios
+/// at once, each through the station it is registered on. The radios' answers
+/// come in over telemetry and show on `/api/radios`.
+pub async fn dgna(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap, Json(req): Json<DgnaRequest>) -> Response {
+    if !crate::dashboard::access(&state, &headers).manages_radios() {
+        return (StatusCode::FORBIDDEN, "This needs the right DGNA & Radio actions: send").into_response();
+    }
     if req.gssi == 0 || req.gssi > 0xFF_FFFF {
         return (StatusCode::BAD_REQUEST, "GSSI must be 1 to 16777215").into_response();
     }
@@ -124,7 +127,7 @@ pub async fn dgna(State(state): State<Arc<AppState>>, Json(req): Json<DgnaReques
             Err(SendError::NotConnected) => Some("station not connected".into()),
             Err(SendError::Timeout) => Some("no answer from the station".into()),
         };
-        tracing::warn!(issi, gssi = req.gssi, assign = req.assign, station = %station, ok = error.is_none(), "DGNA sent from the Routing page");
+        tracing::warn!(issi, gssi = req.gssi, assign = req.assign, station = %station, ok = error.is_none(), "DGNA sent from the DGNA & Radio actions page");
         results.push(DgnaResult { issi, station: Some(station), sent: error.is_none(), error });
     }
     Json(results).into_response()
@@ -150,6 +153,27 @@ pub async fn networks_get(State(state): State<Arc<AppState>>) -> Json<crate::net
     Json(crate::netlink::snapshot(&state).await)
 }
 
+/// One network's name and group-alias slot, for `/api/network-names`.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct NetworkName {
+    pub slot: u8,
+    pub name: String,
+}
+
+/// The networks' names by slot, sorted by slot.
+fn network_names(slots: std::collections::HashMap<String, u8>) -> Vec<NetworkName> {
+    let mut v: Vec<NetworkName> = slots.into_iter().map(|(name, slot)| NetworkName { slot, name }).collect();
+    v.sort_by_key(|n| n.slot);
+    v
+}
+
+/// `GET /api/network-names` (anyone who can open the dashboard): slot -> name
+/// only, so radios' groups of other networks read `name:GSSI` without a
+/// login. `/api/networks` holds hosts and logins and stays for admins.
+pub async fn network_names_get(State(state): State<Arc<AppState>>) -> Json<Vec<NetworkName>> {
+    Json(network_names(crate::netlink::slots(&state)))
+}
+
 /// `POST /api/networks/save` (admins): the whole `[multi_network]` section,
 /// applied at once (only changed links reconnect) and written to the config
 /// file without a restart. An empty password keeps the saved one.
@@ -171,5 +195,13 @@ mod tests {
         assert_eq!(control_station_for(7, &last, &sessions).as_deref(), Some("100000002"));
         assert_eq!(control_station_for(8, &last, &sessions), None);
         assert_eq!(control_station_for(8, &last, &sessions[..1]).as_deref(), Some("100000001"));
+    }
+
+    #[test]
+    fn network_names_are_sorted_by_slot_and_carry_nothing_else() {
+        let slots = std::collections::HashMap::from([("Beta".to_string(), 2), ("Alpha".to_string(), 1)]);
+        let v = network_names(slots);
+        assert_eq!(v, vec![NetworkName { slot: 1, name: "Alpha".into() }, NetworkName { slot: 2, name: "Beta".into() }]);
+        assert_eq!(serde_json::to_string(&v[0]).unwrap(), r#"{"slot":1,"name":"Alpha"}"#);
     }
 }

@@ -80,13 +80,37 @@ struct Registry {
     /// Numbers the link tasks, so a stopped task cannot overwrite the state
     /// of the one that replaced it.
     next_gen: u64,
+    /// Groups the radios here are in right now (for pools `on_demand`).
+    in_use: HashSet<u32>,
 }
 
 struct LinkTask {
     cfg: NetworkConfig,
     stop: watch::Sender<bool>,
     gen: u64,
+    /// Ends (its sender is dropped) once the task has finished, its
+    /// deregistrations sent and its connection closed.
+    closed: watch::Receiver<()>,
 }
+
+/// How long a new link waits for the link it replaces to close.
+const CLOSE_WAIT: Duration = Duration::from_secs(5);
+
+/// Shortest refresh interval a network can set (`refresh_seconds`).
+pub const MIN_REFRESH_SECONDS: u64 = 30;
+
+/// How often a link sends its registrations and affiliations there again
+/// (`refresh_seconds`, 0 = never). Brew has no answer to them, so a
+/// registration the other network lost (field 2026-11-15: TetraPack after
+/// the link was restarted) would otherwise stay lost until the radio changes
+/// its groups.
+pub fn refresh_interval(net: &NetworkConfig) -> Option<Duration> {
+    (net.refresh_seconds > 0).then(|| Duration::from_secs(net.refresh_seconds.max(MIN_REFRESH_SECONDS)))
+}
+
+/// While a call crosses the link, a refresh that leaves and joins the groups
+/// again waits; this is how often it looks again.
+const REJOIN_RETRY: Duration = Duration::from_secs(2);
 
 /// State of one link.
 #[derive(Debug, Clone, Default)]
@@ -176,7 +200,7 @@ pub fn ensure_registered(state: &AppState, slot: u8, issi: u32) {
     let mut e = export_lock(&members);
     if issi == 0 || issi > GSSI_MASK || e.have.contains_key(&issi) || e.visitors.contains(&issi) || e.have.len() >= MAX_TALKERS { return; }
     match e.allow(issi, Instant::now()) {
-        Allow::Yes => { let _ = up.send(protocol::build_subscriber_message(protocol::SUB_REGISTER, issi, &[])); e.have.insert(issi, BTreeSet::new()); }
+        Allow::Yes => { let _ = up.send(protocol::build_subscriber_message(protocol::SUB_REGISTER, issi, &[])); e.have.insert(issi, BTreeSet::new()); e.settle(); }
         Allow::Ask => { let _ = up.send(build_check(&[issi])); e.asked(&[issi], Instant::now()); }
         Allow::No => {}
     }
@@ -199,21 +223,40 @@ pub fn reconcile(state: &Arc<AppState>) {
     let stale: Vec<String> = reg.tasks.iter()
         .filter(|(name, task)| !cfg.enabled || !cfg.networks.iter().any(|n| n.enabled && &n.name == *name && *n == task.cfg))
         .map(|(name, _)| name.clone()).collect();
+    // A link that is replaced first closes (deregistering its radios
+    // there), then the new one connects and registers them again: the
+    // other way round, the other network can drop the new registrations
+    // with the old session (field 2026-11-15, TetraPack).
+    let mut closing: HashMap<String, watch::Receiver<()>> = HashMap::new();
     for name in stale {
         info!(network = %name, "multi network: stopping link");
-        if let Some(task) = reg.tasks.remove(&name) { let _ = task.stop.send(true); }
+        if let Some(task) = reg.tasks.remove(&name) {
+            let _ = task.stop.send(true);
+            closing.insert(name.clone(), task.closed);
+        }
         reg.status.remove(&name);
     }
     for net in cfg.networks.iter().filter(|n| cfg.enabled && n.enabled) {
         if reg.tasks.contains_key(&net.name) { continue; }
         let Some(&slot) = slots.get(&net.name) else { continue };
         let (stop, stop_rx) = watch::channel(false);
+        let (done, closed) = watch::channel(());
         reg.next_gen += 1;
         let gen = reg.next_gen;
-        reg.tasks.insert(net.name.clone(), LinkTask { cfg: net.clone(), stop, gen });
+        reg.tasks.insert(net.name.clone(), LinkTask { cfg: net.clone(), stop, gen, closed });
         reg.status.insert(net.name.clone(), LinkStatus::default());
         let (state, net) = (state.clone(), net.clone());
-        tokio::spawn(async move { link_loop(state, net, slot, gen, stop_rx).await });
+        let previous = closing.remove(&net.name);
+        tokio::spawn(async move {
+            if let Some(mut previous) = previous {
+                // Err once the old task has dropped its sender.
+                if tokio::time::timeout(CLOSE_WAIT, previous.changed()).await.is_err() {
+                    warn!(network = %net.name, "multi network: old link still closing; connecting anyway");
+                }
+            }
+            link_loop(state, net, slot, gen, stop_rx).await;
+            drop(done);
+        });
     }
 }
 
@@ -311,6 +354,18 @@ pub fn bridged_groups(pools: &[TalkgroupPoolConfig], name: &str) -> BTreeSet<u32
         .collect()
 }
 
+/// Groups the bridge ISSI is to be in, in network `name`: those of the
+/// switched-on pools bridging it, a pool `on_demand` only while one of its
+/// own groups is in `in_use` (a pool without own groups always).
+pub fn bridge_wants(pools: &[TalkgroupPoolConfig], name: &str, in_use: &HashSet<u32>) -> BTreeSet<u32> {
+    pools.iter().filter(|p| p.enabled)
+        .filter(|p| !p.on_demand || p.groups.is_empty() || p.groups.iter().any(|g| in_use.contains(g)))
+        .flat_map(|p| p.remote.iter())
+        .filter(|r| r.network == name)
+        .map(|r| r.gssi)
+        .collect()
+}
+
 fn pools_now(state: &AppState) -> Vec<TalkgroupPoolConfig> {
     state.pools.read().map(|p| p.clone()).unwrap_or_default()
 }
@@ -327,16 +382,18 @@ fn affiliation_changes(issi: u32, have: &BTreeSet<u32>, want: &BTreeSet<u32>) ->
     out
 }
 
-/// After a pool change: every connected link affiliates its bridge ISSI to
-/// the groups now bridged and leaves the others.
+/// After a pool change, or a radio here joining or leaving a group of an
+/// `on_demand` pool: every connected link affiliates its bridge ISSI to the
+/// groups it is to be in now ([`bridge_wants`]) and leaves the others.
 pub fn refresh_affiliations(state: &AppState) {
     let pools = pools_now(state);
     let cfg = state.networks.read().map(|c| c.clone()).unwrap_or_default();
     let mut reg = state.netlinks.lock();
+    let in_use = reg.in_use.clone();
     for net in &cfg.networks {
         let Some(status) = reg.status.get_mut(&net.name) else { continue };
         let Some(up) = status.up.clone() else { continue };
-        let want = bridged_groups(&pools, &net.name);
+        let want = bridge_wants(&pools, &net.name, &in_use);
         for msg in affiliation_changes(net.bridge_issi, &status.affiliated, &want) { let _ = up.send(msg); }
         if net.bridge_issi != 0 { status.affiliated = want; }
     }
@@ -382,6 +439,31 @@ pub fn exports_station(n: &NetworkConfig, mode: ClientMode, login: Option<&str>,
     }
 }
 
+/// Upstream messages that register again, unchanged, what a link has
+/// registered there: the bridge ISSI with its groups, and each radio in
+/// `have` with its groups (see [`refresh_interval`]). The ISSI `rejoin`
+/// (`refresh_rejoin`, see [`rejoin_issi`]) leaves its groups first and joins
+/// them again; every other ISSI stays in its groups, so the groups never
+/// lose this link's members there.
+pub fn refresh_messages(bridge_issi: u32, bridged: &BTreeSet<u32>, have: &HashMap<u32, BTreeSet<u32>>, rejoin: Option<u32>) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    // Already registered there: a re-registration, as a FlowStation sends
+    // when one of its radios registers again.
+    let mut add = |issi: u32, groups: &BTreeSet<u32>| {
+        out.push(protocol::build_subscriber_message(protocol::SUB_REREGISTER, issi, &[]));
+        if !groups.is_empty() {
+            let g: Vec<u32> = groups.iter().copied().collect();
+            if rejoin == Some(issi) { out.push(protocol::build_subscriber_message(protocol::SUB_DEAFFILIATE, issi, &g)); }
+            out.push(protocol::build_subscriber_message(protocol::SUB_AFFILIATE, issi, &g));
+        }
+    };
+    if bridge_issi != 0 { add(bridge_issi, bridged); }
+    let mut issis: Vec<&u32> = have.keys().collect();
+    issis.sort_unstable();
+    for issi in issis { add(*issi, &have[issi]); }
+    out
+}
+
 /// Upstream messages that bring the radios registered there from `have` to
 /// `want`: new radios register and affiliate, radios that left every bridged
 /// group deregister, the rest affiliate / deaffiliate the difference. A
@@ -421,6 +503,19 @@ pub fn member_changes(have: &mut HashMap<u32, BTreeSet<u32>>, want: &HashMap<u32
 /// bridged group there while it is in the group here, and leaves when it
 /// leaves it here).
 pub async fn sync_members(state: &AppState) {
+    // The groups in use here, for the bridge ISSI in `on_demand` pools.
+    let in_use: HashSet<u32> = {
+        let inner = state.inner.read().await;
+        let local = |c: &crate::state::ClientId| inner.clients.get(c).is_some_and(|c| matches!(c.mode, ClientMode::Terminal | ClientMode::Basestation));
+        inner.subscribers.values().filter(|s| s.route.path.is_empty() && local(&s.client_id)).flat_map(|s| s.groups.iter().copied()).collect()
+    };
+    let changed = {
+        let mut reg = state.netlinks.lock();
+        let changed = reg.in_use != in_use;
+        reg.in_use = in_use;
+        changed
+    };
+    if changed { refresh_affiliations(state); }
     let cfg = state.networks.read().map(|c| c.clone()).unwrap_or_default();
     if !cfg.enabled || !cfg.networks.iter().any(|n| n.enabled && n.register_talkers) { return; }
     let pools = pools_now(state);
@@ -486,6 +581,7 @@ pub async fn sync_members(state: &AppState) {
         }
         let Export { have, .. } = &mut *e;
         for msg in member_changes(have, &want, &talking) { let _ = up.send(msg); }
+        e.settle();
     }
 }
 
@@ -558,6 +654,20 @@ pub struct Export {
     pub visitors: HashSet<u32>,
     /// Last conflict per ISSI (rate limit).
     last_conflict: HashMap<u32, Instant>,
+    /// Name of the network, for the log.
+    pub network: String,
+    /// When each radio in `have` was registered there (ms since the epoch),
+    /// kept in step by [`Export::settle`].
+    pub since: HashMap<u32, u64>,
+}
+
+/// One radio a link registered in the other network, for the dashboard.
+#[derive(Debug, Clone, Serialize)]
+pub struct ExportedView {
+    pub issi: u32,
+    /// Its groups there (that network's GSSIs).
+    pub groups: Vec<u32>,
+    pub since_ms: u64,
 }
 
 /// One ISSI collision seen on a link, for the dashboard.
@@ -602,6 +712,34 @@ impl Export {
         for i in taken { self.pending.remove(i); self.verdict.insert(*i, (true, now)); }
         if self.verdict.len() > 4 * MAX_TALKERS { self.verdict.retain(|_, (_, at)| now.duration_since(*at) < TAKEN_FOR); }
         taken.to_vec()
+    }
+
+    /// Brings `since` in step with `have` after a change and logs each radio
+    /// registered there or deregistered there. Brew has no answer to a
+    /// registration, so this is what this server sent, not a confirmation.
+    pub fn settle(&mut self) {
+        let now = crate::telemetry::now_ms();
+        let mut gone: Vec<u32> = self.since.keys().filter(|i| !self.have.contains_key(i)).copied().collect();
+        gone.sort_unstable();
+        for issi in gone {
+            self.since.remove(&issi);
+            info!(network = %self.network, issi, "multi network: ISSI {issi} deregistered in {}", self.network);
+        }
+        let mut new: Vec<u32> = self.have.keys().filter(|i| !self.since.contains_key(i)).copied().collect();
+        new.sort_unstable();
+        for issi in new {
+            self.since.insert(issi, now);
+            info!(network = %self.network, issi, "multi network: ISSI {issi} registered in {}", self.network);
+        }
+    }
+
+    /// The radios registered there, by ISSI, for the dashboard.
+    pub fn exported_view(&self) -> Vec<ExportedView> {
+        let mut v: Vec<ExportedView> = self.have.iter().map(|(issi, groups)| ExportedView {
+            issi: *issi, groups: groups.iter().copied().collect(), since_ms: self.since.get(issi).copied().unwrap_or(0),
+        }).collect();
+        v.sort_unstable_by_key(|x| x.issi);
+        v
     }
 
     /// Notes a conflict (at most one a minute per ISSI).
@@ -736,6 +874,7 @@ impl Outbound {
                             Allow::Yes => {
                                 out.push(protocol::build_subscriber_message(protocol::SUB_REGISTER, talker, &[]));
                                 e.have.insert(talker, BTreeSet::new());
+                                e.settle();
                             }
                             // Asked first; the talker passes unregistered
                             // until the answer says it is free there.
@@ -857,7 +996,10 @@ async fn run_session(
     }
     // The bridge ISSI registers there and affiliates to the bridged groups,
     // so that network's server sends their calls over this link.
-    let want = bridged_groups(&pools_now(state), &net.name);
+    let want = {
+        let reg = state.netlinks.lock();
+        bridge_wants(&pools_now(state), &net.name, &reg.in_use)
+    };
     if net.bridge_issi != 0 {
         let _ = up_tx.send(protocol::build_subscriber_message(protocol::SUB_REGISTER, net.bridge_issi, &[]));
         for msg in affiliation_changes(net.bridge_issi, &BTreeSet::new(), &want) { let _ = up_tx.send(msg); }
@@ -867,6 +1009,7 @@ async fn run_session(
         let mut e = export_lock(&talkers);
         e.checks = checks;
         e.never = net.never_export.iter().copied().collect();
+        e.network = net.name.clone();
     }
     set_status(state, &net.name, gen, |s| {
         // Conflicts seen before stay on the dashboard.
@@ -913,7 +1056,8 @@ async fn run_session(
                 }
             };
             let mut gone = false;
-            for p in packet {
+            for mut p in packet {
+                stamp_subscriber(&mut p, std::time::SystemTime::now());
                 if ws_tx.send(Message::Binary(p.into())).await.is_err() { gone = true; break; }
             }
             if gone { break; }
@@ -924,10 +1068,31 @@ async fn run_session(
     let ours = ids.clone();
     let mut inbound = Inbound::new(slot, ids);
     let name = net.name.clone();
+    let every = refresh_interval(net);
+    // Off: a tick that never comes in practice.
+    let period = every.unwrap_or(Duration::from_secs(86_400 * 365));
+    let mut refresh = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut retry = tokio::time::interval(REJOIN_RETRY);
+    retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // A rejoin refresh due while a call crossed the link.
+    let mut rejoin_due = false;
+    // Rejoin refreshes so far, to take the radios in turn.
+    let mut turn = 0usize;
     loop {
         let item = tokio::select! {
             item = federation::next_frame(&mut ws_rx, keepalive) => item,
             _ = stop.changed() => break,
+            _ = refresh.tick(), if every.is_some() => {
+                rejoin_due = net.refresh_rejoin;
+                if !rejoin_due || !link_busy(&ours) { send_refresh(state, net, slot, &talkers, &up_tx, rejoin_due, turn).await; turn += usize::from(rejoin_due); rejoin_due = false; }
+                else { info!(network = %name, "multi network: refresh waits, a call crosses the link"); }
+                continue;
+            }
+            _ = retry.tick(), if rejoin_due => {
+                if !link_busy(&ours) { send_refresh(state, net, slot, &talkers, &up_tx, true, turn).await; turn += 1; rejoin_due = false; }
+                continue;
+            }
         };
         let item = match item {
             Ok(Some(item)) => item,
@@ -981,6 +1146,7 @@ async fn run_session(
         if net.bridge_issi != 0 {
             let _ = up_tx.send(protocol::build_subscriber_message(protocol::SUB_DEREGISTER, net.bridge_issi, &[]));
         }
+        if !registered.is_empty() { info!(network = %name, count = registered.len(), "multi network: deregistered {} radios in {name} (link stopped)", registered.len()); }
         if net.bridge_issi != 0 || !registered.is_empty() { tokio::time::sleep(Duration::from_millis(200)).await; }
     }
     drop(up_tx);
@@ -991,6 +1157,55 @@ async fn run_session(
     }
     state.cleanup_client(id).await;
     info!(network = %name, "multi network: link closed");
+}
+
+/// The one ISSI a rejoin refresh lets leave and join its groups again: the
+/// bridge ISSI when it has groups, else the radios in turn (`turn` counts
+/// the refreshes). None when nobody there is in a group.
+pub fn rejoin_issi(bridge_issi: u32, bridged: &BTreeSet<u32>, have: &HashMap<u32, BTreeSet<u32>>, turn: usize) -> Option<u32> {
+    if bridge_issi != 0 && !bridged.is_empty() { return Some(bridge_issi); }
+    let mut radios: Vec<u32> = have.iter().filter(|(_, g)| !g.is_empty()).map(|(i, _)| *i).collect();
+    if radios.is_empty() { return None; }
+    radios.sort_unstable();
+    Some(radios[turn % radios.len()])
+}
+
+/// Puts the time into a subscriber message whose timestamp is empty, as a
+/// FlowStation sends it (seconds and nanoseconds since 1970, little endian,
+/// after the ISSI). Field 2026-11-15..17: the link sent 0 (1970) and
+/// TetraPack stopped sending a bridged group's calls after a while, though
+/// the bridge stayed registered; a FlowStation always sends the time.
+pub fn stamp_subscriber(p: &mut [u8], now: std::time::SystemTime) {
+    if p.len() < 18 || p[0] != protocol::CLASS_SUBSCRIBER || p[6..18].iter().any(|b| *b != 0) { return; }
+    let t = now.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    p[6..14].copy_from_slice(&t.as_secs().to_le_bytes());
+    p[14..18].copy_from_slice(&t.subsec_nanos().to_le_bytes());
+}
+
+/// A call crosses link `ids` right now (either way).
+fn link_busy(ids: &SharedCallIds) -> bool {
+    !ids_lock(ids).to_remote.is_empty()
+}
+
+/// Sends what the link registered there again (see [`refresh_messages`]),
+/// and the visitors' registrations.
+async fn send_refresh(state: &AppState, net: &NetworkConfig, slot: u8, talkers: &SharedExport, up: &mpsc::UnboundedSender<Vec<u8>>, rejoin: bool, turn: usize) {
+    let bridged = {
+        let reg = state.netlinks.lock();
+        reg.status.get(&net.name).map(|s| s.affiliated.clone()).unwrap_or_default()
+    };
+    let (mut msgs, who) = {
+        let e = export_lock(talkers);
+        let who = if rejoin { rejoin_issi(net.bridge_issi, &bridged, &e.have, turn) } else { None };
+        (refresh_messages(net.bridge_issi, &bridged, &e.have, who), who)
+    };
+    msgs.extend(crate::visitors::registrations(&*state.inner.read().await, slot));
+    if let Some(issi) = who {
+        info!(network = %net.name, count = msgs.len(), issi, "multi network: registrations sent there again, ISSI {issi} left its groups and joined again");
+    } else {
+        info!(network = %net.name, count = msgs.len(), "multi network: registrations sent there again");
+    }
+    for m in msgs { let _ = up.send(m); }
 }
 
 /// A `SERVICE_ISSI_CHECK` answer on a link (`{"taken":[..],"free":[..]}`):
@@ -1042,6 +1257,22 @@ pub fn link_for(inner: &crate::state::Inner, alias: u32) -> Option<ClientId> {
     inner.netlinks.get(&slot).copied()
 }
 
+/// An individual call or SDS between `calling` and `called` may not cross
+/// the link that is connection `link`: one of them is on that network's
+/// `never_forward` list. False for a connection that is not a link.
+pub fn never_forward(state: &AppState, inner: &crate::state::Inner, link: ClientId, calling: u32, called: u32) -> bool {
+    let Some(name) = link_name(state, inner, link) else { return false };
+    state.networks.read().is_ok_and(|cfg| cfg.networks.iter().find(|n| n.name == name)
+        .is_some_and(|n| n.never_forward.contains(&calling) || n.never_forward.contains(&called)))
+}
+
+/// Connection `link` is the link of a network with "Forward LIP" off: no
+/// position report crosses it. False for a connection that is not a link.
+pub fn lip_barred(state: &AppState, inner: &crate::state::Inner, link: ClientId) -> bool {
+    let Some(name) = link_name(state, inner, link) else { return false };
+    state.networks.read().is_ok_and(|cfg| cfg.networks.iter().any(|n| n.name == name && !n.forward_lip))
+}
+
 /// Name of the network whose link is connection `id` (`None`: not a link).
 pub fn link_name(state: &AppState, inner: &crate::state::Inner, id: ClientId) -> Option<String> {
     if inner.clients.get(&id)?.mode != ClientMode::Network { return None; }
@@ -1088,6 +1319,10 @@ pub fn validate(cfg: &MultiNetworkConfig, pools: &[TalkgroupPoolConfig]) -> Resu
         if n.never_export.len() > MAX_TALKERS { return Err(format!("network '{name}': at most {MAX_TALKERS} ISSIs never to export")); }
         if let Some(bad) = n.never_export.iter().find(|i| **i == 0 || **i > GSSI_MASK) {
             return Err(format!("network '{name}': {bad} is not a valid ISSI to never export (1 to 16777215)"));
+        }
+        if n.never_forward.len() > MAX_TALKERS { return Err(format!("network '{name}': at most {MAX_TALKERS} ISSIs never to forward")); }
+        if let Some(bad) = n.never_forward.iter().find(|i| **i == 0 || **i > GSSI_MASK) {
+            return Err(format!("network '{name}': {bad} is not a valid ISSI to never forward (1 to 16777215)"));
         }
         if n.export_stations.len() > 64 { return Err(format!("network '{name}': at most 64 stations to export")); }
         if let Some(bad) = n.export_stations.iter().find(|s| s.is_empty() || s.len() > 64 || s.chars().any(char::is_control)) {
@@ -1172,11 +1407,17 @@ pub struct NetworkView {
     pub register_all: bool,
     pub export_stations: Vec<String>,
     pub never_export: Vec<u32>,
+    pub never_forward: Vec<u32>,
     pub forward_unknown: bool,
+    pub forward_lip: bool,
+    pub refresh_seconds: u64,
+    pub refresh_rejoin: bool,
     /// That network answers the ISSI check (a brew-server).
     pub checks: bool,
     /// Radios registered there by the link right now.
     pub exported: Vec<u32>,
+    /// The same radios with their groups there and since when.
+    pub exported_detail: Vec<ExportedView>,
     pub conflicts: Vec<Conflict>,
     /// Radios of that network on this server's stations (extension `mni`).
     pub visitors: Vec<crate::visitors::VisitorView>,
@@ -1219,8 +1460,10 @@ pub async fn snapshot(state: &AppState) -> MultiNetworkView {
             remote_host: n.remote_host.clone(), path: n.path.clone(), username: n.username.clone(),
             has_password: !n.password.is_empty(), user_agent: n.user_agent.clone(), bridge_issi: n.bridge_issi,
             register_talkers: n.register_talkers, register_all: n.register_all,
-            export_stations: n.export_stations.clone(), never_export: n.never_export.clone(), forward_unknown: n.forward_unknown,
+            export_stations: n.export_stations.clone(), never_export: n.never_export.clone(), never_forward: n.never_forward.clone(), forward_unknown: n.forward_unknown, forward_lip: n.forward_lip,
+            refresh_seconds: n.refresh_seconds, refresh_rejoin: n.refresh_rejoin,
             checks: s.connected && s.members.as_ref().is_some_and(|e| export_lock(e).checks),
+            exported_detail: if s.connected { s.members.as_ref().map(|e| export_lock(e).exported_view()).unwrap_or_default() } else { Vec::new() },
             exported: if s.connected { s.members.as_ref().map(|e| { let mut v: Vec<u32> = export_lock(e).have.keys().copied().collect(); v.sort_unstable(); v }).unwrap_or_default() } else { Vec::new() },
             conflicts: s.members.as_ref().map(|e| export_lock(e).conflicts.iter().cloned().collect()).unwrap_or_default(),
             visitors: slots.get(&n.name).and_then(|s| visitors.get(s)).cloned().unwrap_or_default(),
@@ -1313,6 +1556,24 @@ mod tests {
         assert!(member_changes(&mut have, &HashMap::new(), &HashSet::from([100])).is_empty());
         assert_eq!(kinds(&member_changes(&mut have, &HashMap::new(), &HashSet::new())), vec![(protocol::SUB_DEREGISTER, 100)]);
         assert!(have.is_empty());
+    }
+
+    #[test]
+    fn settle_keeps_since_in_step_with_the_registered_radios() {
+        let mut e = Export { network: "TP".into(), ..Default::default() };
+        let want = HashMap::from([(100, BTreeSet::from([909])), (101, BTreeSet::new())]);
+        member_changes(&mut e.have, &want, &HashSet::new());
+        e.settle();
+        let first = e.since[&100];
+        assert!(first > 0 && e.since.contains_key(&101));
+        let v = e.exported_view();
+        assert_eq!(v.iter().map(|x| (x.issi, x.groups.clone())).collect::<Vec<_>>(), vec![(100, vec![909]), (101, vec![])]);
+        // A radio that stays keeps its time; one that leaves is dropped.
+        member_changes(&mut e.have, &HashMap::from([(100, BTreeSet::from([909, 910]))]), &HashSet::new());
+        e.settle();
+        assert_eq!(e.since.len(), 1);
+        assert_eq!(e.since[&100], first);
+        assert_eq!(e.exported_view()[0].groups, vec![909, 910]);
     }
 
     #[test]
@@ -1442,7 +1703,7 @@ mod tests {
         TalkgroupPoolConfig {
             name: name.into(), enabled: true, both_ways: true, groups: vec![9],
             remote: remote.iter().map(|(n, g)| RemotePoolGroup { network: (*n).into(), gssi: *g }).collect(),
-            linked: false,
+            linked: false, on_demand: false,
         }
     }
 
@@ -1453,6 +1714,22 @@ mod tests {
         let pools = [pool("A", &[("TP", 909), ("Other", 1)]), pool("B", &[("TP", 9)]), off];
         assert_eq!(bridged_groups(&pools, "TP").into_iter().collect::<Vec<_>>(), vec![9, 909]);
         assert_eq!(bridged_groups(&pools, "Other").into_iter().collect::<Vec<_>>(), vec![1]);
+    }
+
+    #[test]
+    fn on_demand_pools_bridge_only_while_their_groups_are_in_use() {
+        let mut dynamic = pool("Dyn", &[("TP", 909)]);
+        dynamic.on_demand = true;
+        let mut remote_only = pool("RemoteOnly", &[("TP", 5)]);
+        remote_only.groups.clear();
+        remote_only.on_demand = true;
+        let pools = [pool("Static", &[("TP", 91)]), dynamic, remote_only];
+        let none = HashSet::new();
+        assert_eq!(bridge_wants(&pools, "TP", &none).into_iter().collect::<Vec<_>>(), vec![5, 91]);
+        let in9: HashSet<u32> = [9].into();
+        assert_eq!(bridge_wants(&pools, "TP", &in9).into_iter().collect::<Vec<_>>(), vec![5, 91, 909]);
+        // bridged_groups (what may come in) still has all of them.
+        assert_eq!(bridged_groups(&pools, "TP").len(), 3);
     }
 
     #[test]
@@ -1620,7 +1897,7 @@ mod e2e {
         cfg.talkgroup_pools.push(TalkgroupPoolConfig {
             name: "Bridge".into(), enabled: true, both_ways: true, groups: vec![9],
             remote: vec![RemotePoolGroup { network: "TP".into(), gssi: 909 }],
-            linked: false,
+            linked: false, on_demand: false,
         });
         let (main, main_addr) = serve(cfg).await;
         run(main.clone()).await;
@@ -1657,6 +1934,14 @@ mod e2e {
         wait_until("left TG 909 there", async || !tp.inner.read().await.subscribers.contains_key(&2_320_003)).await;
         stations[0].send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_AFFILIATE, 2_320_003, &[9]).into())).await.unwrap();
         wait_until("back on TG 909 there", async || tp.inner.read().await.subscribers.get(&2_320_003).is_some_and(|s| s.groups.contains(&909))).await;
+        // The dashboard lists the radios registered there, with their groups
+        // there and since when, the same set the far server has.
+        let view = snapshot(&main).await;
+        let detail = &view.networks[0].exported_detail;
+        let far_has: Vec<u32> = { let t = tp.inner.read().await; let mut v: Vec<u32> = t.subscribers.keys().copied().filter(|i| (2_320_001..2_320_026).contains(i)).collect(); v.sort_unstable(); v };
+        assert_eq!(detail.iter().map(|x| x.issi).collect::<Vec<_>>(), far_has);
+        assert!(detail.iter().all(|x| x.groups == vec![909] && x.since_ms > 0), "{detail:?}");
+        assert_eq!(view.networks[0].exported, far_has);
 
         // A radio on station 0 talks on TG 9: heard on TG 909 over there,
         // talker ISSI 1:1.
@@ -1755,6 +2040,143 @@ mod e2e {
     }
 
     #[tokio::test]
+    async fn a_restarted_link_connects_only_after_the_old_one_has_closed() {
+        // Field 2026-11-15: saving a network restarted the TetraPack link;
+        // the new link registered while the old one was still sending its
+        // deregistrations, and TetraPack sent nothing more on TG 91.
+        let (tp, tp_addr) = serve(base_config()).await;
+        let mut cfg = base_config();
+        cfg.multi_network.networks.push(NetworkConfig {
+            name: "TP".into(), remote_host: tp_addr.to_string(), bridge_issi: 9_000_001,
+            user_agent: "TMO-Austria Infra 1.0".into(), reconnect_interval_seconds: 5, ..Default::default()
+        });
+        cfg.talkgroup_pools.push(TalkgroupPoolConfig {
+            name: "Bridge".into(), enabled: true, both_ways: true, groups: vec![9],
+            remote: vec![RemotePoolGroup { network: "TP".into(), gssi: 909 }],
+            linked: false, on_demand: false,
+        });
+        let (main, main_addr) = serve(cfg).await;
+        run(main.clone()).await;
+        let _st = station(main_addr, &[2_320_001], &[9]).await;
+        wait_until("bridge ISSI there", async || tp.inner.read().await.subscribers.contains_key(&9_000_001)).await;
+
+        let mut renamed = main.networks.read().unwrap().clone();
+        renamed.networks[0].user_agent = "TMO-Austria Infra 2.0".into();
+        if let Ok(mut live) = main.networks.write() { *live = renamed; }
+        reconcile(&main);
+        let links = async || tp.inner.read().await.client_agents.values().filter(|a| a.starts_with("TMO-Austria")).count();
+        let started = Instant::now();
+        let mut most = 0;
+        while started.elapsed() < Duration::from_secs(2) {
+            most = most.max(links().await);
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        assert_eq!(most, 1, "old and new link were connected at the same time");
+        assert!(tp.inner.read().await.client_agents.values().any(|a| a == "TMO-Austria Infra 2.0"), "the new link is up");
+        assert!(tp.inner.read().await.subscribers.get(&9_000_001).is_some_and(|s| s.groups.contains(&909)), "the bridge ISSI is registered there again");
+    }
+
+    #[tokio::test]
+    async fn the_bridge_joins_an_on_demand_group_only_while_a_radio_here_is_in_the_pool() {
+        let (tp, tp_addr) = serve(base_config()).await;
+        let mut cfg = base_config();
+        cfg.multi_network.networks.push(NetworkConfig {
+            name: "TP".into(), remote_host: tp_addr.to_string(), bridge_issi: 9_000_001,
+            register_talkers: false, reconnect_interval_seconds: 5, ..Default::default()
+        });
+        cfg.talkgroup_pools.push(TalkgroupPoolConfig {
+            name: "Static".into(), groups: vec![8], remote: vec![RemotePoolGroup { network: "TP".into(), gssi: 91 }], ..Default::default()
+        });
+        cfg.talkgroup_pools.push(TalkgroupPoolConfig {
+            name: "Dyn".into(), groups: vec![9], remote: vec![RemotePoolGroup { network: "TP".into(), gssi: 909 }], on_demand: true, ..Default::default()
+        });
+        let (main, main_addr) = serve(cfg).await;
+        run(main.clone()).await;
+        let bridge = async |g: u32| tp.inner.read().await.subscribers.get(&9_000_001).is_some_and(|s| s.groups.contains(&g));
+        wait_until("permanent group there", async || bridge(91).await).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!bridge(909).await, "nobody here in TG 9: the bridge stays out of 909");
+
+        let mut st = station(main_addr, &[2_320_001], &[9]).await;
+        wait_until("bridge joins 909", async || bridge(909).await).await;
+        st.send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_DEAFFILIATE, 2_320_001, &[9]).into())).await.unwrap();
+        wait_until("bridge leaves 909", async || !bridge(909).await).await;
+        assert!(bridge(91).await, "the permanent group stays");
+    }
+
+    #[test]
+    fn refresh_interval_is_per_network() {
+        let mut n = NetworkConfig::default();
+        assert_eq!(refresh_interval(&n), Some(Duration::from_secs(300)));
+        n.refresh_seconds = 60;
+        assert_eq!(refresh_interval(&n), Some(Duration::from_secs(60)));
+        n.refresh_seconds = 5;
+        assert_eq!(refresh_interval(&n), Some(Duration::from_secs(MIN_REFRESH_SECONDS)));
+        n.refresh_seconds = 0;
+        assert_eq!(refresh_interval(&n), None);
+        let cfg: NetworkConfig = toml::from_str("name = \"TP\"\nrefresh_rejoin = true").unwrap();
+        assert!(cfg.refresh_rejoin);
+        assert_eq!(cfg.refresh_seconds, 300);
+    }
+
+    #[test]
+    fn refresh_sends_every_registration_again() {
+        let bridged: BTreeSet<u32> = [909].into();
+        let have: HashMap<u32, BTreeSet<u32>> = [(2_320_972, [91].into()), (2_320_001, BTreeSet::new())].into();
+        let msgs = refresh_messages(9_000_001, &bridged, &have, None);
+        assert_eq!(msgs, vec![
+            protocol::build_subscriber_message(protocol::SUB_REREGISTER, 9_000_001, &[]),
+            protocol::build_subscriber_message(protocol::SUB_AFFILIATE, 9_000_001, &[909]),
+            protocol::build_subscriber_message(protocol::SUB_REREGISTER, 2_320_001, &[]),
+            protocol::build_subscriber_message(protocol::SUB_REREGISTER, 2_320_972, &[]),
+            protocol::build_subscriber_message(protocol::SUB_AFFILIATE, 2_320_972, &[91]),
+        ]);
+        assert!(refresh_messages(0, &BTreeSet::new(), &HashMap::new(), None).is_empty());
+        // Rejoin: only the chosen ISSI leaves and joins again, the others
+        // stay in their groups.
+        assert_eq!(refresh_messages(9_000_001, &bridged, &have, Some(9_000_001)), vec![
+            protocol::build_subscriber_message(protocol::SUB_REREGISTER, 9_000_001, &[]),
+            protocol::build_subscriber_message(protocol::SUB_DEAFFILIATE, 9_000_001, &[909]),
+            protocol::build_subscriber_message(protocol::SUB_AFFILIATE, 9_000_001, &[909]),
+            protocol::build_subscriber_message(protocol::SUB_REREGISTER, 2_320_001, &[]),
+            protocol::build_subscriber_message(protocol::SUB_REREGISTER, 2_320_972, &[]),
+            protocol::build_subscriber_message(protocol::SUB_AFFILIATE, 2_320_972, &[91]),
+        ]);
+    }
+
+    #[test]
+    fn subscriber_messages_over_a_link_carry_the_time_like_a_flowstation() {
+        let now = std::time::UNIX_EPOCH + Duration::new(1_763_416_071, 261_420_000);
+        let mut m = protocol::build_subscriber_message(protocol::SUB_AFFILIATE, 2_320_856, &[91]);
+        stamp_subscriber(&mut m, now);
+        assert_eq!(m[6..14], 1_763_416_071u64.to_le_bytes());
+        assert_eq!(m[14..18], 261_420_000u32.to_le_bytes());
+        assert_eq!(m[18..22], 91u32.to_le_bytes(), "the groups stay");
+        // Same layout as FlowStation's own messages: class, type, ISSI, seconds, nanoseconds.
+        assert_eq!((m[0], m[1], &m[2..6]), (protocol::CLASS_SUBSCRIBER, protocol::SUB_AFFILIATE, &2_320_856u32.to_le_bytes()[..]));
+        // A time already set and other classes stay as they are.
+        let before = m.clone();
+        stamp_subscriber(&mut m, now + Duration::from_secs(5));
+        assert_eq!(m, before);
+        let mut call = protocol::build_call_cause(protocol::CALL_GROUP_IDLE, &Uuid::nil(), 0);
+        let c = call.clone();
+        stamp_subscriber(&mut call, now);
+        assert_eq!(call, c);
+    }
+
+    #[test]
+    fn rejoin_takes_the_bridge_else_one_radio_at_a_time() {
+        let bridged: BTreeSet<u32> = [909].into();
+        let have: HashMap<u32, BTreeSet<u32>> = [(2_320_972, [91].into()), (2_320_005, [91].into()), (2_320_001, BTreeSet::new())].into();
+        assert_eq!(rejoin_issi(9_000_001, &bridged, &have, 3), Some(9_000_001));
+        // No bridge (or it has no group): the radios in a group, in turn.
+        assert_eq!(rejoin_issi(0, &bridged, &have, 0), Some(2_320_005));
+        assert_eq!(rejoin_issi(0, &bridged, &have, 1), Some(2_320_972));
+        assert_eq!(rejoin_issi(9_000_001, &BTreeSet::new(), &have, 2), Some(2_320_005));
+        assert_eq!(rejoin_issi(0, &bridged, &HashMap::new(), 0), None);
+    }
+
+    #[tokio::test]
     async fn register_all_checks_issis_and_reports_conflicts() {
         let (tp, tp_addr) = serve(base_config()).await;
         // TetraPack's own radio with an ISSI this server has as well.
@@ -1768,7 +2190,7 @@ mod e2e {
         cfg.talkgroup_pools.push(TalkgroupPoolConfig {
             name: "Bridge".into(), enabled: true, both_ways: true, groups: vec![9],
             remote: vec![RemotePoolGroup { network: "TP".into(), gssi: 909 }],
-            linked: false,
+            linked: false, on_demand: false,
         });
         let (main, main_addr) = serve(cfg).await;
         // 10 stations, 25 radios, none in TG 9; station 0 has Multi Network
@@ -1900,6 +2322,51 @@ mod e2e {
         st.send(svc(protocol::SERVICE_GROUP_NETWORK, serde_json::json!({"issi": 2_320_972, "groups": [{"gssi": 2324, "mcc": 901, "mnc": 1638}]}))).await.unwrap();
         st.send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_DEAFFILIATE, 2_320_972, &[2324]).into())).await.unwrap();
         wait_until("left 2324 at TetraPack", async || !tp.inner.read().await.subscribers.get(&2_320_972).is_some_and(|s| s.groups.contains(&2324))).await;
+    }
+
+    #[tokio::test]
+    async fn radio_moving_between_cells_of_two_networks_keeps_only_the_new_cells_groups() {
+        // Field 2026-11-15: the MTP (home 9999) went from the 1638 cell back to the 9999
+        // cell of the same station; the server listed it in 91 and in TetraPack:91.
+        let (_tp, tp_addr) = serve(base_config()).await;
+        let mut cfg = base_config();
+        cfg.multi_network.mcc = 901;
+        cfg.multi_network.mnc = 9999;
+        cfg.multi_network.networks.push(NetworkConfig {
+            name: "TP".into(), mcc: 901, mnc: 1638, remote_host: tp_addr.to_string(), bridge_issi: 9_000_001, reconnect_interval_seconds: 5, ..Default::default()
+        });
+        let (main, main_addr) = serve(cfg).await;
+        run(main.clone()).await;
+        wait_until("link up", async || main.inner.read().await.netlinks.len() == 1).await;
+        let mut guest = station(main_addr, &[], &[]).await;
+        guest.send(Message::Binary(protocol::build_service(protocol::SERVICE_BTS_INFO, r#"{"mcc":901,"mnc":1638,"cells":[{"carrier":1528,"carrier_ext":268,"location_area":1}],"capabilities":["mni"]}"#).into())).await.unwrap();
+        next_service(&mut guest, protocol::SERVICE_NETWORKS, 2000).await.expect("SERVICE_NETWORKS");
+        let mut home = station(main_addr, &[], &[]).await;
+        home.send(Message::Binary(protocol::build_service(protocol::SERVICE_BTS_INFO, r#"{"mcc":901,"mnc":9999,"cells":[{"carrier":1530,"carrier_ext":268,"location_area":2}],"capabilities":["mni"]}"#).into())).await.unwrap();
+        next_service(&mut home, protocol::SERVICE_NETWORKS, 2000).await.expect("SERVICE_NETWORKS");
+        let groups = async || main.inner.read().await.subscribers.get(&2_320_972).map(|s| s.groups.clone()).unwrap_or_default();
+        let alias_91 = alias(1, 91);
+
+        // On the 1638 cell, in TetraPack's 91.
+        guest.send(svc(protocol::SERVICE_MS_NETWORK, serde_json::json!({"issi": 2_320_972, "mcc": 901, "mnc": 9999}))).await.unwrap();
+        guest.send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_REGISTER, 2_320_972, &[]).into())).await.unwrap();
+        guest.send(svc(protocol::SERVICE_GROUP_NETWORK, serde_json::json!({"issi": 2_320_972, "groups": [{"gssi": 91, "mcc": 901, "mnc": 1638}]}))).await.unwrap();
+        guest.send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_AFFILIATE, 2_320_972, &[91]).into())).await.unwrap();
+        wait_until("in TetraPack's 91", async || groups().await.contains(&alias_91)).await;
+
+        // Back on the 9999 cell, in this network's 91 only.
+        home.send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_REGISTER, 2_320_972, &[]).into())).await.unwrap();
+        home.send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_AFFILIATE, 2_320_972, &[91]).into())).await.unwrap();
+        wait_until("in 91 here", async || groups().await.contains(&91)).await;
+        assert_eq!(groups().await, HashSet::from([91]), "TetraPack's 91 stayed with the 1638 cell");
+
+        // And over to the 1638 cell again: this network's 91 does not come along.
+        guest.send(svc(protocol::SERVICE_MS_NETWORK, serde_json::json!({"issi": 2_320_972, "mcc": 901, "mnc": 9999}))).await.unwrap();
+        guest.send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_REGISTER, 2_320_972, &[]).into())).await.unwrap();
+        guest.send(svc(protocol::SERVICE_GROUP_NETWORK, serde_json::json!({"issi": 2_320_972, "groups": [{"gssi": 91, "mcc": 901, "mnc": 1638}]}))).await.unwrap();
+        guest.send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_AFFILIATE, 2_320_972, &[91]).into())).await.unwrap();
+        wait_until("in TetraPack's 91 again", async || groups().await.contains(&alias_91)).await;
+        assert_eq!(groups().await, HashSet::from([alias_91]), "this network's 91 stayed with the 9999 cell");
     }
 
     #[tokio::test]
@@ -2212,6 +2679,146 @@ mod e2e {
     }
 
     #[tokio::test]
+    async fn never_forward_keeps_individual_calls_and_sds_of_listed_issis_off_the_link() {
+        // Sebastian 2026-11-10: positions sent to the telemetry ISSI 200999
+        // went to TetraPack through "forward unknown targets".
+        let (tp, tp_addr) = serve(base_config()).await;
+        let mut cfg = base_config();
+        cfg.multi_network.mcc = 901;
+        cfg.multi_network.mnc = 9999;
+        cfg.multi_network.networks.push(NetworkConfig {
+            name: "TP".into(), mcc: 901, mnc: 1234, remote_host: tp_addr.to_string(), bridge_issi: 9_000_001, reconnect_interval_seconds: 5,
+            forward_unknown: true, never_forward: vec![200_999, 2_320_003, 2_320_099], ..Default::default()
+        });
+        let (main, main_addr) = serve(cfg).await;
+        run(main.clone()).await;
+        wait_until("link up", async || main.inner.read().await.netlinks.len() == 1).await;
+        // 10 stations, 25 radios; station 0 has the mni extension.
+        let mut stations = Vec::new();
+        let mut issi = 2_320_001;
+        for s in 0..10u32 {
+            let n = if s < 5 { 3 } else { 2 };
+            let radios: Vec<u32> = (0..n).map(|k| issi + k).collect();
+            issi += n;
+            let mut st = station(main_addr, &radios, &[2321]).await;
+            if s == 0 {
+                st.send(Message::Binary(protocol::build_service(protocol::SERVICE_BTS_INFO, r#"{"mcc":901,"mnc":9999,"cells":[],"capabilities":["mni"]}"#).into())).await.unwrap();
+                next_service(&mut st, protocol::SERVICE_NETWORKS, 2000).await.expect("networks");
+            }
+            stations.push(st);
+        }
+        wait_until("all radios registered", async || main.inner.read().await.subscribers.len() == 25).await;
+        let mut far = station(tp_addr, &[1234, 200_999], &[909]).await;
+        // Two TetraPack radios visit station 0: 2320050 (not listed) and 2320099 (listed).
+        for v in [2_320_050, 2_320_099] {
+            stations[0].send(svc(protocol::SERVICE_MS_NETWORK, serde_json::json!({"issi": v, "mcc": 901, "mnc": 1234}))).await.unwrap();
+            stations[0].send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_REGISTER, v, &[]).into())).await.unwrap();
+        }
+        wait_until("visitors at TetraPack", async || {
+            let t = tp.inner.read().await;
+            t.subscribers.contains_key(&2_320_050) && t.subscribers.contains_key(&2_320_099)
+        }).await;
+
+        // Unknown here: a listed target stays here (an SDS goes nowhere, a
+        // call is refused), an unlisted one is forwarded.
+        let a = Uuid::new_v4();
+        stations[3].send(Message::Binary(protocol::build_short_transfer(&a, 2_320_010, 200_999).into())).await.unwrap();
+        let b = Uuid::new_v4();
+        stations[3].send(Message::Binary(protocol::build_short_transfer(&b, 2_320_010, 1234).into())).await.unwrap();
+        // (call ids are translated on the link, so the parties tell them apart)
+        assert!(next_call(&mut far, protocol::CALL_SHORT_TRANSFER, 2000).await.is_some_and(|x| (x.1, x.2) == (2_320_010, 1234)), "only the unlisted SDS crosses");
+        let c = Uuid::new_v4();
+        stations[3].send(setup(&c, 2_320_010, 200_999)).await.unwrap();
+        assert_eq!(next_call(&mut stations[3], protocol::CALL_SETUP_REJECT, 2000).await.map(|x| x.0), Some(c));
+        assert!(next_call(&mut far, protocol::CALL_SETUP_REQUEST, 200).await.is_none());
+
+        // A listed caller of ours dialling a TetraPack TSI: refused.
+        let d = Uuid::new_v4();
+        stations[1].send(svc(protocol::SERVICE_CALL_NETWORK, serde_json::json!({"uuid": d.to_string(), "called": {"mcc": 901, "mnc": 1234}}))).await.unwrap();
+        stations[1].send(setup(&d, 2_320_003, 1234)).await.unwrap();
+        assert_eq!(next_call(&mut stations[1], protocol::CALL_SETUP_REJECT, 2000).await.map(|x| x.0), Some(d));
+        assert!(next_call(&mut far, protocol::CALL_SETUP_REQUEST, 200).await.is_none());
+
+        // From TetraPack: to the listed visitor, and from the listed 200999,
+        // nothing reaches station 0; the unlisted pair still works.
+        let e = Uuid::new_v4();
+        far.send(setup(&e, 1234, 2_320_099)).await.unwrap();
+        let g = Uuid::new_v4();
+        far.send(setup(&g, 200_999, 2_320_050)).await.unwrap();
+        assert!(next_call(&mut stations[0], protocol::CALL_SETUP_REQUEST, 500).await.is_none(), "no call crosses");
+        let f = Uuid::new_v4();
+        far.send(Message::Binary(protocol::build_short_transfer(&f, 200_999, 2_320_050).into())).await.unwrap();
+        let h = Uuid::new_v4();
+        far.send(Message::Binary(protocol::build_short_transfer(&h, 1234, 2_320_050).into())).await.unwrap();
+        assert!(next_call(&mut stations[0], protocol::CALL_SHORT_TRANSFER, 2000).await.is_some_and(|x| (x.1, x.2) == (1234, 2_320_050)), "only the unlisted SDS crosses");
+        // And the unlisted call still goes through.
+        let k = Uuid::new_v4();
+        far.send(setup(&k, 1234, 2_320_050)).await.unwrap();
+        assert!(next_call(&mut stations[0], protocol::CALL_SETUP_REQUEST, 2000).await.is_some_and(|x| (x.1, x.2) == (1234, 2_320_050)));
+    }
+
+    /// Sends one SDS: header, then its payload (`data` starts with the
+    /// protocol identifier).
+    async fn send_sds(ws: &mut Ws, src: u32, dst: u32, data: &[u8]) {
+        let id = Uuid::new_v4();
+        ws.send(Message::Binary(protocol::build_short_transfer(&id, src, dst).into())).await.unwrap();
+        ws.send(Message::Binary(protocol::build_sds_transfer_frame(&id, (data.len() * 8) as u16, data).into())).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn forward_lip_off_keeps_position_reports_off_the_link() {
+        let (tp, tp_addr) = serve(base_config()).await;
+        let mut cfg = base_config();
+        cfg.multi_network.mcc = 901;
+        cfg.multi_network.mnc = 9999;
+        cfg.multi_network.networks.push(NetworkConfig {
+            name: "TP".into(), mcc: 901, mnc: 1234, remote_host: tp_addr.to_string(), bridge_issi: 9_000_001, reconnect_interval_seconds: 5,
+            forward_unknown: true, forward_lip: false, ..Default::default()
+        });
+        let (main, main_addr) = serve(cfg).await;
+        run(main.clone()).await;
+        wait_until("link up", async || main.inner.read().await.netlinks.len() == 1).await;
+        // 10 stations, 25 radios; station 0 has the mni extension.
+        let mut stations = Vec::new();
+        let mut issi = 2_320_001;
+        for s in 0..10u32 {
+            let n = if s < 5 { 3 } else { 2 };
+            let radios: Vec<u32> = (0..n).map(|k| issi + k).collect();
+            issi += n;
+            let mut st = station(main_addr, &radios, &[2321]).await;
+            if s == 0 {
+                st.send(Message::Binary(protocol::build_service(protocol::SERVICE_BTS_INFO, r#"{"mcc":901,"mnc":9999,"cells":[],"capabilities":["mni"]}"#).into())).await.unwrap();
+                next_service(&mut st, protocol::SERVICE_NETWORKS, 2000).await.expect("networks");
+            }
+            stations.push(st);
+        }
+        wait_until("all radios registered", async || main.inner.read().await.subscribers.len() == 25).await;
+        let mut far = station(tp_addr, &[1234, 5678], &[909]).await;
+        stations[0].send(svc(protocol::SERVICE_MS_NETWORK, serde_json::json!({"issi": 2_320_050, "mcc": 901, "mnc": 1234}))).await.unwrap();
+        stations[0].send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_REGISTER, 2_320_050, &[]).into())).await.unwrap();
+        wait_until("visitor at TetraPack", async || tp.inner.read().await.subscribers.contains_key(&2_320_050)).await;
+
+        // Out: LIP short report (0x0A), simple location (0x03) and location
+        // system (0x83) stay here; a text SDS (0x82) is forwarded.
+        send_sds(&mut stations[3], 2_320_010, 1234, &[0x0A, 0x00, 0x11, 0x22]).await;
+        send_sds(&mut stations[3], 2_320_011, 1234, &[0x03, 0x00, 0x11]).await;
+        send_sds(&mut stations[3], 2_320_012, 1234, &[0x83, 0x00, 0x11]).await;
+        send_sds(&mut stations[3], 2_320_010, 5678, &[0x82, 0x04, 0x01, 0x01, b'H', b'i']).await;
+        assert!(next_call(&mut far, protocol::CALL_SHORT_TRANSFER, 2000).await.is_some_and(|x| (x.1, x.2) == (2_320_010, 5678)), "only the text SDS crosses");
+        assert!(next_call(&mut far, protocol::CALL_SHORT_TRANSFER, 300).await.is_none(), "no position report crosses");
+
+        // In: a position report from TetraPack is dropped, a text passes.
+        send_sds(&mut far, 1234, 2_320_050, &[0x0A, 0x00, 0x11, 0x22]).await;
+        send_sds(&mut far, 5678, 2_320_050, &[0x82, 0x04, 0x01, 0x01, b'H', b'i']).await;
+        assert!(next_call(&mut stations[0], protocol::CALL_SHORT_TRANSFER, 2000).await.is_some_and(|x| (x.1, x.2) == (5678, 2_320_050)), "only the text SDS comes in");
+        assert!(next_call(&mut stations[0], protocol::CALL_SHORT_TRANSFER, 300).await.is_none());
+
+        // Between our own stations nothing changes: a LIP report is delivered.
+        send_sds(&mut stations[3], 2_320_010, 2_320_001, &[0x0A, 0x00, 0x11, 0x22]).await;
+        assert!(next_call(&mut stations[0], protocol::CALL_SHORT_TRANSFER, 2000).await.is_some_and(|x| (x.1, x.2) == (2_320_010, 2_320_001)), "local LIP still delivered");
+    }
+
+    #[tokio::test]
     async fn forwarding_an_unknown_target_to_this_same_server_stops_at_once() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -2263,7 +2870,7 @@ mod e2e {
         let slot = slots(&state)["TP"];
         if let Ok(mut p) = state.pools.write() {
             p.push(TalkgroupPoolConfig { name: "B".into(), enabled: true, both_ways: true, groups: vec![9],
-                remote: vec![RemotePoolGroup { network: "TP".into(), gssi: 909 }], linked: false });
+                remote: vec![RemotePoolGroup { network: "TP".into(), gssi: 909 }], linked: false, on_demand: false });
         }
         let (bs, link) = (Uuid::new_v4(), Uuid::new_v4());
         {
@@ -2293,7 +2900,7 @@ mod e2e {
         let slot = slots(&state)["TP"];
         if let Ok(mut p) = state.pools.write() {
             p.push(TalkgroupPoolConfig { name: "B".into(), enabled: true, both_ways: true, groups: vec![9],
-                remote: vec![RemotePoolGroup { network: "TP".into(), gssi: 909 }], linked: false });
+                remote: vec![RemotePoolGroup { network: "TP".into(), gssi: 909 }], linked: false, on_demand: false });
         }
         let (bs, link) = (Uuid::new_v4(), Uuid::new_v4());
         {
@@ -2383,7 +2990,7 @@ mod e2e {
         cfg.talkgroup_pools.push(TalkgroupPoolConfig {
             name: "TestLink".into(), enabled: true, both_ways: true, groups: vec![9],
             remote: vec![RemotePoolGroup { network: "Loop".into(), gssi: 909 }],
-            linked: false,
+            linked: false, on_demand: false,
         });
         let state = Arc::new(AppState::new(cfg, "test.toml".into()).0);
         let app = axum::Router::new()

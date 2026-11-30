@@ -43,7 +43,7 @@ pub async fn run(state: Arc<AppState>) -> anyhow::Result<()> {
             )
         })?;
         let listen = state.service_bind(state.config.listen);
-        info!(%listen, websocket_path=%base, auth=state.config.auth.enabled, tls=true, "Brew server listening (TLS)");
+        info!(%listen, websocket_path=%base, auth=state.brew_auth_enabled(), tls=true, "Brew server listening (TLS)");
         // TCP_NODELAY: see `nodelay_listener` below; axum-server's default
         // acceptor leaves Nagle on.
         let acceptor = axum_server::tls_rustls::RustlsAcceptor::new(rustls_config)
@@ -55,7 +55,7 @@ pub async fn run(state: Arc<AppState>) -> anyhow::Result<()> {
     } else {
         let listen = state.service_bind(state.config.listen);
         let listener = nodelay_listener(tokio::net::TcpListener::bind(listen).await?);
-        info!(%listen, websocket_path=%base, auth=state.config.auth.enabled, tls=false, "Brew server listening");
+        info!(%listen, websocket_path=%base, auth=state.brew_auth_enabled(), tls=false, "Brew server listening");
         axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await?;
     }
     Ok(())
@@ -201,7 +201,7 @@ pub(crate) async fn brew_discovery(
     // same User-Agent, as FlowStation's does, so another client behind the
     // same NAT never inherits it. With no hint this is the upgrade's own
     // headers, as before.
-    if is_upgrade && !state.config.auth.enabled {
+    if is_upgrade && !state.brew_auth_enabled() {
         let hint = {
             let mut inner = state.inner.write().await;
             let agent = user_agent(&parts.headers);
@@ -212,7 +212,7 @@ pub(crate) async fn brew_discovery(
         return upgrade_from_parts(state, &mut parts, mode, seed_version, remote_addr, None).await;
     }
 
-    if state.config.auth.enabled {
+    if state.brew_auth_enabled() {
         let Some(username) = verify_digest(&state, &parts.headers, "GET", &request_uri).await else {
             return digest_challenge(&state).await;
         };
@@ -265,7 +265,7 @@ async fn brew_session_endpoint(
     request: Request<axum::body::Body>,
 ) -> Response {
     state.purge_ephemeral().await;
-    if !state.config.auth.enabled { return StatusCode::NOT_FOUND.into_response(); }
+    if !state.brew_auth_enabled() { return StatusCode::NOT_FOUND.into_response(); }
     let valid = state.inner.read().await.auth_sessions.contains_key(&token);
     if !valid { return StatusCode::UNAUTHORIZED.into_response(); }
 
@@ -286,6 +286,24 @@ async fn brew_session_endpoint(
         .unwrap_or_default();
     let (mode, seed_version) = upgrade_mode_version(&parts.headers, Some((stored_mode, stored_version)));
     upgrade_from_parts(state, &mut parts, mode, seed_version, remote_addr, username).await
+}
+
+/// `X-Brew-Extensions` for a Basestation: `mni` only while Multi Network is on;
+/// `fleet-control` while the control channel is on (Fleet Control runs over it,
+/// and the station shows its switch even before its channel is set up).
+fn brew_offer(mni_on: bool, control_on: bool) -> String {
+    let mut offer = crate::carriers::EXTENSIONS.to_owned();
+    if mni_on { offer = format!("{offer}, {}", crate::visitors::CAPABILITY); }
+    if control_on { offer = format!("{offer}, {}", crate::fleet::CAPABILITY); }
+    offer
+}
+
+#[cfg(test)]
+#[test]
+fn fleet_control_offered_only_with_the_control_channel() {
+    assert!(!brew_offer(false, false).contains("fleet-control"));
+    assert!(brew_offer(false, true).ends_with(", fleet-control"));
+    assert!(brew_offer(true, true).contains(", mni, fleet-control"));
 }
 
 async fn upgrade_from_parts(state: Arc<AppState>, parts: &mut axum::http::request::Parts, mode: ClientMode, seed_version: Option<ConnVersion>, remote_addr: SocketAddr, username: Option<String>) -> Response {
@@ -309,6 +327,7 @@ async fn upgrade_from_parts(state: Arc<AppState>, parts: &mut axum::http::reques
             debug!(requested_subprotocol=requested, mode=mode.as_str(), seed_version=?seed_version.map(ConnVersion::as_u8), loop_safe=fed_neighbour.is_some(), "WebSocket upgrade request");
             let protocol = state.config.websocket_subprotocol.clone();
             let state_mn_enabled = state.networks.read().map(|c| c.enabled && !c.networks.is_empty()).unwrap_or(false);
+            let control_on = state.config.control.enabled;
             let mut response = ws.protocols([protocol])
                 .on_upgrade(move |socket| client_session(state, socket, mode, seed_version, remote_addr, username, fed_neighbour, console, agent))
                 .into_response();
@@ -318,7 +337,7 @@ async fn upgrade_from_parts(state: Arc<AppState>, parts: &mut axum::http::reques
                 // none of them.
                 // `mni` only while Multi Network is on (its main switch).
                 let mni_on = state_mn_enabled;
-                let offer = if mni_on { format!("{}, {}", crate::carriers::EXTENSIONS, crate::visitors::CAPABILITY) } else { crate::carriers::EXTENSIONS.to_owned() };
+                let offer = brew_offer(mni_on, control_on);
                 if let Ok(v) = HeaderValue::from_str(&offer) { response.headers_mut().insert(crate::carriers::X_BREW_EXTENSIONS, v); }
             }
             if fed_neighbour.is_some() {
