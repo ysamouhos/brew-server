@@ -2,6 +2,16 @@
 
 All notable changes to brew-server, newest first.
 
+Version 1.22.19 (position reports to an unknown ISSI) fixes:
+
+- **Multi Network: a position report to an ISSI nobody has was lost when
+  the linked network has "Forward LIP" off.** With "forward unknown
+  targets" on, such a report was meant for the link, was held back there
+  as LIP, and was then dropped before its position was read, so the radio
+  never showed on the map or in APRS (only a repeat within 5 s was read).
+  The report still does not cross the link, but its position is now
+  tracked like that of any other SDS to an unknown destination.
+
 Version 1.22.17 (map: hide offline radios) adds:
 
 - **Map: offline radios can leave the map.** A radio registered nowhere

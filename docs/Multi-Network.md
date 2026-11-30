@@ -173,6 +173,8 @@ network's link. Off, an SDS whose protocol identifier is a location one
 location system; TS 100 392-2 table 29.21) does not go to that network and
 one coming from it is dropped; text and other SDS still pass. The protocol
 identifier is in the payload, so the SDS header is held until it arrives.
+A report that stays here is still read for its position (map, APRS), also
+when it was addressed to an ISSI nobody here has.
 
 A link speaks to the other network like a FlowStation with radios: every
 subscriber message carries the time (seconds and nanoseconds since 1970,
