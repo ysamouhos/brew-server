@@ -2886,7 +2886,12 @@ mod e2e {
         assert!(next_call(&mut far, protocol::CALL_SHORT_TRANSFER, 2000).await.is_some_and(|x| (x.1, x.2) == (2_320_010, 5678)), "only the text SDS crosses");
         assert!(next_call(&mut far, protocol::CALL_SHORT_TRANSFER, 300).await.is_none(), "no position report crosses");
 
-        // In: a position report from TetraPack is dropped, a text passes.
+        // A report to an ISSI nobody here has ("forward unknown targets"
+        // picks the link) stays here too, and its position is still tracked.
+        send_sds(&mut stations[3], 2_320_013, 200_999, &[0x0A, 0x00, 0xC1, 0x29, 0x82, 0x20, 0x85, 0xC9, 0x00, 0x01, 0x40]).await;
+        wait_until("position of the report to an unknown ISSI tracked", async || main.telemetry.read().await.positions().iter().any(|p| p.issi == 2_320_013)).await;
+        assert!(next_call(&mut far, protocol::CALL_SHORT_TRANSFER, 300).await.is_none(), "no position report crosses");
+
         send_sds(&mut far, 1234, 2_320_050, &[0x0A, 0x00, 0x11, 0x22]).await;
         send_sds(&mut far, 5678, 2_320_050, &[0x82, 0x04, 0x01, 0x01, b'H', b'i']).await;
         assert!(next_call(&mut stations[0], protocol::CALL_SHORT_TRANSFER, 2000).await.is_some_and(|x| (x.1, x.2) == (5678, 2_320_050)), "only the text SDS comes in");

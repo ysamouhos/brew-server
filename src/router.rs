@@ -568,7 +568,10 @@ async fn handle_sds_transfer(state: &Arc<AppState>, source: ClientId, id: uuid::
                 let barred = std::mem::take(&mut r.no_lip);
                 r.targets.retain(|t| !barred.contains(t));
                 info!(%source, uuid=%id, source_issi = r.source_issi, destination = r.destination, "LIP not passed to a network with Forward LIP off");
-                if r.targets.is_empty() { inner.sds_routes.remove(&id); return; }
+                // Nobody left to send it to: the report stays here, and its
+                // position is still tracked like that of any SDS to an
+                // unknown destination.
+                if r.targets.is_empty() { r.held_header = None; }
             }
         }
         match inner.sds_routes.get_mut(&id) {
