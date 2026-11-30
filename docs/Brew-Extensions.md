@@ -55,7 +55,7 @@ The server adds a response header to the HTTP 101 of a Basestation's
 WebSocket upgrade:
 
 ```
-X-Brew-Extensions: bts-info, handover-v1, ms-cell, ms-moved, ms-reselection, call-restore, call-handoff, cell-directory, group-access, issi-check, mni
+X-Brew-Extensions: bts-info, handover-v1, ms-cell, ms-moved, ms-reselection, call-restore, call-handoff, cell-directory, group-access, issi-check, group-sds, mni
 ```
 
 - Comma separated, names trimmed of spaces, empty names ignored, order
@@ -1171,6 +1171,40 @@ subprotocol `bluestation-control-v1`): `StationHello`, `CommandResult` and
 the Fleet Control commands. The offer on the Brew connection only tells the
 Basestation to show its local switch; the station acts on the offer in the
 control channel's 101. Full protocol: `docs/Fleet-Control.md`.
+
+## 12d. Group SDS between Basestations (`group-sds`)
+
+No message of its own. An SDS travels as in the base protocol:
+`CALL_STATE_SHORT_TRANSFER` (source, destination) followed by
+`FRAME_TYPE_SDS_TRANSFER` with the same session UUID, answered with
+`FRAME_TYPE_SDS_REPORT`.
+
+Without the extension a Basestation sends the server an SDS addressed to a
+talkgroup only when it has no radio of that group itself, so the group's
+radios on other Basestations never get it.
+
+A server that offers `group-sds` states that it passes an SDS for a GSSI to
+every other Basestation with radios affiliated to that GSSI (never back to
+the sender). Towards such a server a Basestation:
+
+- also sends the server, once, a group SDS that it delivered to its own
+  radios (subject to its own switches: SDS over Brew on, the GSSI routed to
+  Brew, not a local-only range);
+- must not send the server an SDS that came from the server.
+
+Independently of the offer a Basestation should accept an SDS for a GSSI
+from the server when it has radios of that group, send it on air addressed
+to the GSSI (D-SDS-DATA, TS 100 392-2 clause 14.7.1.10) and answer with
+`SDS_REPORT` status 0; with no radio of the group it drops it without a
+report. The server gets one report per Basestation and keeps the session
+until its timeout.
+
+A Basestation that follows this names `group-sds` in the `capabilities` of
+its `SERVICE_BTS_INFO` (section 3.2). The server does not depend on it; it
+only shows it (dashboard, capabilities of a station), so an operator sees
+which stations take group SDS. A Basestation that does not know the
+extension behaves as before: it keeps group SDS local and drops one from
+the server.
 
 ## 13. Implementation checklist
 
