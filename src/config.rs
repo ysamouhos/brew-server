@@ -315,11 +315,29 @@ pub struct TalkgroupPoolConfig {
     /// follow their own groups either way.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub on_demand: bool,
+    /// Time schedule: with windows, the pool switches only inside them
+    /// (weekdays and times, see `pool_schedule`), and is paused outside as
+    /// if switched off. `enabled = false` keeps it off at all times. Empty
+    /// (default) = always.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub schedule: Vec<crate::pool_schedule::PoolWindow>,
+    /// Time zone of `schedule` (IANA name, e.g. `Europe/Vienna`); empty = UTC.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub timezone: String,
+    /// Paused by the schedule right now. Kept by the running server
+    /// (`pools::schedule_tick`), never read from or written to the config.
+    #[serde(skip)]
+    pub paused: bool,
+}
+
+impl TalkgroupPoolConfig {
+    /// Switching right now: switched on and not paused by its schedule.
+    pub fn on(&self) -> bool { self.enabled && !self.paused }
 }
 
 impl Default for TalkgroupPoolConfig {
     fn default() -> Self {
-        Self { name: String::new(), enabled: true, both_ways: true, groups: Vec::new(), remote: Vec::new(), linked: false, on_demand: false }
+        Self { name: String::new(), enabled: true, both_ways: true, groups: Vec::new(), remote: Vec::new(), linked: false, on_demand: false, schedule: Vec::new(), timezone: String::new(), paused: false }
     }
 }
 

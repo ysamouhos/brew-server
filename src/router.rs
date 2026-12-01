@@ -2646,7 +2646,7 @@ mod pool_tests {
     }
 
     fn pool(both_ways: bool, groups: &[u32]) -> TalkgroupPoolConfig {
-        TalkgroupPoolConfig { name: "Nord".into(), enabled: true, both_ways, groups: groups.to_vec(), remote: Vec::new(), linked: false, on_demand: false }
+        TalkgroupPoolConfig { name: "Nord".into(), enabled: true, both_ways, groups: groups.to_vec(), remote: Vec::new(), linked: false, on_demand: false, ..Default::default() }
     }
 
     fn state_with(pools: Vec<TalkgroupPoolConfig>) -> Arc<AppState> {
@@ -2840,6 +2840,87 @@ mod pool_tests {
             let inner = state.inner.read().await;
             assert!(inner.calls.is_empty() && inner.pools.runs.is_empty() && inner.pools.legs.is_empty());
         }
+    }
+
+    /// Internal simulation of a pool with a schedule: 10 stations, 25 radios.
+    /// Outside its window (Wednesday 20:00 to 21:00, Vienna) the pool copies
+    /// nothing, inside it switches like any pool, a call running at the end
+    /// keeps its groups until it is over, and `enabled` is never touched.
+    #[tokio::test]
+    async fn scheduled_pool_sim_10_stations_25_radios() {
+        use crate::pool_schedule::{Day, PoolWindow};
+        let at = |s: &str| s.parse::<jiff::Timestamp>().unwrap();
+        let mut p = pool(true, &[2321, 2323, 2324, 264]);
+        p.timezone = "Europe/Vienna".into();
+        p.schedule = vec![PoolWindow { days: vec![Day::Wed], from: "20:00".into(), to: "21:00".into() }];
+        let mut off = pool(true, &[9, 2330]);
+        off.name = "Off".into();
+        off.enabled = false;
+        off.schedule = vec![PoolWindow::default()];
+        let state = state_with(vec![p, off]);
+        let groups = [2321u32, 2323, 2324, 264, 9, 2330];
+        let mut stations = Vec::new();
+        for s in 0..10usize {
+            let radios = if s < 5 { 3 } else { 2 };
+            let mut gs: Vec<u32> = (0..radios).map(|r| groups[(s + r * 2) % groups.len()]).collect();
+            let (id, rx) = station(&state, &gs).await;
+            gs.sort();
+            gs.dedup();
+            stations.push((id, rx, gs));
+        }
+        let pool_groups = [2321u32, 2323, 2324, 264];
+        // One over on `gssi` from station 0; the groups it was announced on, over all stations.
+        async fn over(state: &Arc<AppState>, stations: &mut [(ClientId, mpsc::UnboundedReceiver<Vec<u8>>, Vec<u32>)], id: uuid::Uuid, gssi: u32, end: bool) -> Vec<u32> {
+            for (_, rx, _) in stations.iter_mut() { drain(rx); }
+            let talker = stations[0].0;
+            handle_packet(state.clone(), talker, protocol::build_group_tx(&id, 4001, gssi, 0)).await;
+            handle_packet(state.clone(), talker, voice(&id)).await;
+            if end { handle_packet(state.clone(), talker, protocol::build_call_cause(CALL_GROUP_IDLE, &id, 0)).await; }
+            let mut heard = Vec::new();
+            for (sid, rx, wanted) in stations.iter_mut() {
+                let got = drain(rx);
+                let dests: Vec<u32> = group_txs(&got).iter().map(|t| t.2).collect();
+                assert!(dests.iter().all(|g| wanted.contains(g)), "station {sid} got a group it has no radio in");
+                assert_eq!(ids_of(&got, protocol::CLASS_FRAME, protocol::FRAME_TRAFFIC_CHANNEL).len(), dests.len(), "one voice frame per announced call");
+                heard.extend(dests);
+            }
+            heard.sort();
+            heard.dedup();
+            heard
+        }
+        // Tuesday noon: waiting. The call stays on its own group.
+        crate::pools::schedule_tick(&state, at("2026-12-01T11:00:00Z")).await;
+        assert!(state.pools.read().unwrap()[0].paused);
+        assert_eq!(over(&state, &mut stations, uuid::Uuid::new_v4(), 2321, true).await, vec![2321]);
+        assert!(state.inner.read().await.pools.runs.is_empty());
+        // Wednesday 20:00 Vienna (19:00 UTC): the pool switches.
+        crate::pools::schedule_tick(&state, at("2026-12-02T19:00:00Z")).await;
+        assert!(!state.pools.read().unwrap()[0].paused);
+        let mut all = pool_groups.to_vec();
+        all.sort();
+        assert_eq!(over(&state, &mut stations, uuid::Uuid::new_v4(), 2321, true).await, all);
+        // The switched-off pool stays off although its window (every day, 24 h) is open.
+        assert_eq!(over(&state, &mut stations, uuid::Uuid::new_v4(), 9, true).await, vec![9]);
+        // A call runs over the end of the window: it keeps its groups until it is over.
+        let running = uuid::Uuid::new_v4();
+        assert_eq!(over(&state, &mut stations, running, 2321, false).await, all);
+        crate::pools::schedule_tick(&state, at("2026-12-02T20:00:00Z")).await;
+        assert!(state.pools.read().unwrap()[0].paused);
+        handle_packet(state.clone(), stations[0].0, voice(&running)).await;
+        let frames: usize = stations.iter_mut().map(|(_, rx, _)| ids_of(&drain(rx), protocol::CLASS_FRAME, protocol::FRAME_TRAFFIC_CHANNEL).len()).sum();
+        assert!(frames > 1, "voice still reaches the other groups of the running call");
+        handle_packet(state.clone(), stations[0].0, protocol::build_call_cause(CALL_GROUP_IDLE, &running, 0)).await;
+        {
+            let inner = state.inner.read().await;
+            assert!(inner.calls.is_empty() && inner.pools.runs.is_empty() && inner.pools.legs.is_empty());
+        }
+        // The next call after the window is alone again.
+        assert_eq!(over(&state, &mut stations, uuid::Uuid::new_v4(), 2321, true).await, vec![2321]);
+        // The schedule never changes what is saved.
+        let cfg = state.config_snapshot();
+        assert!(cfg.talkgroup_pools[0].enabled && !cfg.talkgroup_pools[1].enabled);
+        let text = toml::to_string(&cfg).unwrap();
+        assert!(text.contains("timezone = \"Europe/Vienna\"") && text.contains("days = [\"wed\"]") && !text.contains("paused"), "{text}");
     }
 
     #[tokio::test]

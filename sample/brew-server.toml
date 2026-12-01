@@ -418,6 +418,15 @@ lon = 23.7640
 # enabled = true
 # both_ways = true
 # groups = [2321, 2323, 2324, 2329, 264]
+# Optional schedule: the pool switches only inside its time windows (several
+# allowed) and waits outside. Times are wall-clock times of `timezone` (IANA
+# name, default UTC); no days = every day; `to` at or before `from` ends on
+# the next day.
+# timezone = "Europe/Vienna"
+# [[talkgroup_pools.schedule]]
+# days = ["wed"]
+# from = "20:00"
+# to = "21:00"
 
 # See https://github.com/ysamouhos/brew-server/wiki/High-Availability.
 # Active/standby high availability: two brew-servers on the same LAN / Layer 2

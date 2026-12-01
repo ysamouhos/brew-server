@@ -1,6 +1,6 @@
 [package]
 name = "brew-server"
-version = "1.22.19"
+version = "1.22.20"
 edition = "2021"
 license = "Apache-2.0"
 description = "Multi-Basestation TETRA Brew protocol hub"
@@ -30,6 +30,7 @@ tokio-rustls = { version = "0.26", default-features = false }
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 argon2 = { version = "0.5", features = ["std"] }
 blake2 = "0.10"
+jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
 
 [build-dependencies]
 cc = "1"

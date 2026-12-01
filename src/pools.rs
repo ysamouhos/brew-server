@@ -82,7 +82,7 @@ pub fn members(pool: &TalkgroupPoolConfig, slots: &HashMap<String, u8>) -> Vec<u
 /// each with the name of the (first) pool that copies it there.
 pub fn targets_for(pools: &[TalkgroupPoolConfig], slots: &HashMap<String, u8>, gssi: u32) -> BTreeMap<u32, String> {
     let mut out = BTreeMap::new();
-    for p in pools.iter().filter(|p| p.enabled) {
+    for p in pools.iter().filter(|p| p.on()) {
         let groups = members(p, slots);
         let copies = if p.both_ways { groups.contains(&gssi) } else { groups.first() == Some(&gssi) };
         if !copies { continue; }
@@ -96,7 +96,7 @@ pub fn targets_for(pools: &[TalkgroupPoolConfig], slots: &HashMap<String, u8>, g
 /// Names of the switched-on pools that copy a call on `gssi` to at least one
 /// of `targets` (the groups it really goes to), in config order.
 pub fn pools_copying(pools: &[TalkgroupPoolConfig], slots: &HashMap<String, u8>, gssi: u32, targets: &BTreeMap<u32, String>) -> Vec<String> {
-    pools.iter().filter(|p| p.enabled).filter(|p| {
+    pools.iter().filter(|p| p.on()).filter(|p| {
         let groups = members(p, slots);
         let copies = if p.both_ways { groups.contains(&gssi) } else { groups.first() == Some(&gssi) };
         copies && groups.iter().any(|t| *t != gssi && targets.contains_key(t))
@@ -127,6 +127,7 @@ pub fn validate(pools: &[TalkgroupPoolConfig]) -> Result<(), String> {
             if g == 0 || g > 0xFF_FFFF { return Err(format!("pool '{name}': {g} is not a valid GSSI (1 to 16777215)")); }
             if !seen_remote.insert((r.network.as_str(), g)) { return Err(format!("pool '{name}' lists group {g} of {} twice", r.network)); }
         }
+        crate::pool_schedule::validate(name, &p.timezone, &p.schedule)?;
     }
     Ok(())
 }
@@ -137,14 +138,15 @@ pub async fn apply(state: &Arc<AppState>, mut pools: Vec<TalkgroupPoolConfig>, b
     for p in &mut pools {
         p.name = p.name.trim().to_owned();
         for r in &mut p.remote { r.network = r.network.trim().to_owned(); }
+        p.timezone = p.timezone.trim().to_owned();
+        if p.schedule.is_empty() { p.timezone.clear(); }
     }
     validate(&pools)?;
+    mark_paused(&mut pools, jiff::Timestamp::now());
     let networks = state.networks.read().map(|c| c.clone()).unwrap_or_default();
     crate::netlink::validate(&networks, &pools)?;
     if let Ok(mut live) = state.pools.write() { *live = pools.clone(); }
-    crate::netlink::refresh_affiliations(state);
-    crate::netlink::sync_members(state).await;
-    if state.talkgroups_managed() { crate::group_access::refresh(state).await; }
+    refresh(state).await;
     tracing::warn!(count = pools.len(), by, "talkgroup pools changed");
     let cfg = state.config_snapshot();
     crate::CONFIG_WRITE_APPLIED_LIVE.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -153,6 +155,52 @@ pub async fn apply(state: &Arc<AppState>, mut pools: Vec<TalkgroupPoolConfig>, b
         crate::CONFIG_WRITE_APPLIED_LIVE.store(false, std::sync::atomic::Ordering::SeqCst);
     }
     saved.map_err(|e| format!("applied, but writing the config file failed: {e}"))
+}
+
+/// Brings everything that follows the pools in line with them: bridge
+/// affiliations in other networks, radios taken along, group access.
+async fn refresh(state: &Arc<AppState>) {
+    crate::netlink::refresh_affiliations(state);
+    crate::netlink::sync_members(state).await;
+    if state.talkgroups_managed() { crate::group_access::refresh(state).await; }
+}
+
+/// Sets `paused` on every pool from its schedule at `at`; `true` when one
+/// changed.
+pub fn mark_paused(pools: &mut [TalkgroupPoolConfig], at: jiff::Timestamp) -> bool {
+    let mut changed = false;
+    for p in pools {
+        let paused = !crate::pool_schedule::open_at(&p.timezone, &p.schedule, at);
+        changed |= paused != p.paused;
+        p.paused = paused;
+    }
+    changed
+}
+
+/// Pauses and resumes the pools with a schedule as of `at`. A pool that
+/// resumes or pauses is handled like one switched on or off by hand (running
+/// pool calls keep their legs until they end), but the config file is not
+/// touched: `enabled` stays as set.
+pub async fn schedule_tick(state: &Arc<AppState>, at: jiff::Timestamp) {
+    let changed: Vec<(String, bool)> = {
+        let Ok(mut live) = state.pools.write() else { return };
+        let before: Vec<bool> = live.iter().map(|p| p.paused).collect();
+        if !mark_paused(&mut live, at) { return; }
+        live.iter().zip(before).filter(|(p, b)| p.paused != *b).map(|(p, _)| (p.name.clone(), p.paused)).collect()
+    };
+    for (name, paused) in &changed {
+        tracing::warn!(pool = %name, "talkgroup pool {} by its schedule", if *paused { "paused" } else { "switched on" });
+    }
+    refresh(state).await;
+}
+
+/// Follows the pool schedules for the server's life.
+pub async fn run_schedule(state: Arc<AppState>) {
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(2));
+    loop {
+        tick.tick().await;
+        schedule_tick(&state, jiff::Timestamp::now()).await;
+    }
 }
 
 /// Whether `gssi` has a group call other than `origin` and the legs of
@@ -461,6 +509,10 @@ pub async fn on_call_end(state: &Arc<AppState>, id: Uuid, gssi: u32) -> Vec<Uuid
 pub struct PoolView {
     #[serde(flatten)]
     pub pool: TalkgroupPoolConfig,
+    /// Paused by the schedule right now (only pools with one).
+    pub paused: bool,
+    /// When the schedule next pauses or resumes the pool (Unix ms).
+    pub next_change_ms: Option<u64>,
     /// Running call on the pool, if any.
     pub live: Option<LiveView>,
 }
@@ -478,6 +530,7 @@ pub async fn snapshot(state: &Arc<AppState>) -> Vec<PoolView> {
     let pools = state.pools.read().map(|p| p.clone()).unwrap_or_default();
     let slots = crate::netlink::slots(state);
     let inner = state.inner.read().await;
+    let now = jiff::Timestamp::now();
     pools.into_iter().map(|p| {
         // A call heard on several pools shows on each of them, with that pool's own legs.
         let own = members(&p, &slots);
@@ -486,7 +539,8 @@ pub async fn snapshot(state: &Arc<AppState>) -> Vec<PoolView> {
             .map(|r| LiveView { gssi: r.origin_gssi, talker: r.source_issi,
                 legs: r.legs.keys().copied().filter(|g| own.contains(g)).collect(),
                 waiting: r.waiting.iter().copied().filter(|g| own.contains(g)).collect() });
-        PoolView { pool: p, live }
+        let next_change_ms = crate::pool_schedule::next_change(&p.timezone, &p.schedule, now).map(|t| t.as_millisecond().max(0) as u64);
+        PoolView { paused: p.paused, next_change_ms, pool: p, live }
     }).collect()
 }
 
@@ -495,7 +549,7 @@ mod tests {
     use super::*;
 
     fn pool(name: &str, both: bool, groups: &[u32]) -> TalkgroupPoolConfig {
-        TalkgroupPoolConfig { name: name.into(), enabled: true, both_ways: both, groups: groups.to_vec(), remote: Vec::new(), linked: false, on_demand: false }
+        TalkgroupPoolConfig { name: name.into(), enabled: true, both_ways: both, groups: groups.to_vec(), remote: Vec::new(), linked: false, on_demand: false, ..Default::default() }
     }
 
     fn none() -> HashMap<String, u8> { HashMap::new() }

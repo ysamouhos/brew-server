@@ -113,6 +113,29 @@ groups = [2321, 2323, 2324, 2329, 264]
   the others; calls on the others stay on their own group.
 - **On/off:** `enabled = false` keeps the pool but does nothing.
 
+- **Schedule (optional):** time windows in which the pool switches. Outside
+  them the pool waits, as if switched off, and comes back by itself.
+
+  ```toml
+  [[talkgroup_pools]]
+  name = "Wednesday net"
+  groups = [2321, 9]
+  timezone = "Europe/Vienna"    # IANA name; without it the times are UTC
+
+  [[talkgroup_pools.schedule]]
+  days = ["wed"]                # mon tue wed thu fri sat sun; none = every day
+  from = "20:00"
+  to = "21:00"                  # at or before `from`: ends on the next day
+  ```
+
+  Several windows are allowed. The times are wall-clock times of the time
+  zone, so they follow daylight saving time; the time zone data is built into
+  the server. `enabled = false` keeps the pool off at all times. The schedule
+  never changes the config file. A call that is running when a window ends
+  keeps its copies until it ends. The page shows such a pool as "waiting"
+  with the time it switches on.
+  In the pool editor: **Add time window**, pick the days, set the times.
+
 On the page every pool has a switch, **Edit** and **Delete**; **New pool**
 adds one. A change applies at once and is written to the config file without
 a restart. Calls that are already running keep their copies until they end.
