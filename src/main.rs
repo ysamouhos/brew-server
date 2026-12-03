@@ -31,6 +31,7 @@ mod dgna_registry;
 mod monitor;
 mod netlink;
 mod visitors;
+mod pool_schedule;
 mod pools;
 mod position;
 mod protocol;
@@ -109,6 +110,7 @@ async fn services(
     tokio::spawn(map_track::run(state.clone()));
     tokio::spawn(parrot::run(state.clone()));
     tokio::spawn(dgna_registry::run(state.clone()));
+    tokio::spawn(pools::run_schedule(state.clone()));
     // Fleet Control update runs go on in the background (no browser needed).
     tokio::spawn(fleet::run_updates(state.clone()));
     tokio::spawn(fleet_monitor::run_monitor(state.clone()));

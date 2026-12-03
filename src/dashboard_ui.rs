@@ -531,6 +531,7 @@ const I={
  info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
  more:'<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
  plus:'<path d="M12 5v14M5 12h14"/>',
+ clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
  search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
  alert:'<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/>'
 };
@@ -774,7 +775,7 @@ function chrome(){
   const badge=(id,v)=>{const e=$(id);if(e)e.textContent=v;};
   if(st)badge('b-calls',st.active_calls.filter(x=>!legIds().has(x.uuid)).length||'');
   badge('b-radios',(c&&c.mobile_stations.length)||'');
-  badge('b-routing',D.pools.filter(p=>p.enabled).length||'');
+  badge('b-routing',D.pools.filter(p=>p.enabled&&!p.paused).length||'');
   fleetAlarmBadge();
 }
 
@@ -2224,7 +2225,7 @@ async function saveCfgWindow(){try{await postJ('/api/fleet/config/settings',{con
 R.routing=()=>{
   const adm=D.who.admin;
   const pools=D.pools;
-  const live=p=>{const l=p.live;return l?`<span class="talk"><span class="bars"><b></b><b></b><b></b><b></b></span>${issiTxt(l.talker)} talking on ${tgTxt(l.gssi)}</span> · heard on ${l.legs.length} group${l.legs.length===1?'':'s'}${l.waiting.length?` · ${l.waiting.join(', ')} join${l.waiting.length===1?'s':''} after ${l.waiting.length===1?'its':'their'} own over`:''}`:(p.enabled?'Idle':'Switched off');};
+  const live=p=>{const l=p.live;return l?`<span class="talk"><span class="bars"><b></b><b></b><b></b><b></b></span>${issiTxt(l.talker)} talking on ${tgTxt(l.gssi)}</span> · heard on ${l.legs.length} group${l.legs.length===1?'':'s'}${l.waiting.length?` · ${l.waiting.join(', ')} join${l.waiting.length===1?'s':''} after ${l.waiting.length===1?'its':'their'} own over`:''}`:(!p.enabled?'Switched off':p.paused?'Waiting for its time'+schedNext(p):'Idle'+schedNext(p));};
   // Linked talkgroups: one group of this server both ways to one group of another network.
   const links=pools.map((p,i)=>[p,i]).filter(([p])=>p.linked);
   const ownNet=(D.nets&&D.nets.name)||'This server';
@@ -2237,8 +2238,8 @@ R.routing=()=>{
    const groups=mem.map((m,j)=>`${!p.both_ways&&j===0?m.t.replace('class="tg','class="tg src'):m.t}${j===0&&!p.both_ways?' <span class="arrow">→</span>':''}`).join(' ');
    const state=live(p);
    return `<div class="row pool${p.enabled?'':' offp'}"><button class="tog" role="switch" aria-checked="${p.enabled}" aria-label="Pool ${esc(p.name)} on" ${adm?'':'disabled'} onclick="togglePool(${i})"></button>
-    <div class="rm"><div class="rt">${esc(p.name)} <span class="chip ${p.enabled?'a':'i'}">${p.enabled?'on':'off'}</span><span class="chip">${p.both_ways?'⇄ both ways':'→ one way'}</span></div>
-    <div class="flow">${p.both_ways?groups.replace(/<\/span> <span class="tg/,'</span> <span class="arrow">⇄</span> <span class="tg'):groups}</div><div class="rs" style="margin-top:6px">${state}</div></div>
+    <div class="rm"><div class="rt">${esc(p.name)} <span class="chip ${p.enabled&&!p.paused?'a':'i'}">${!p.enabled?'off':p.paused?'waiting':'on'}</span><span class="chip">${p.both_ways?'⇄ both ways':'→ one way'}</span>${(p.schedule||[]).length?`<span class="chip" title="${esc(schedTxt(p))}">${ic('clock')} schedule</span>`:''}</div>
+    <div class="flow">${p.both_ways?groups.replace(/<\/span> <span class="tg/,'</span> <span class="arrow">⇄</span> <span class="tg'):groups}</div><div class="rs" style="margin-top:6px">${state}</div>${(p.schedule||[]).length?`<div class="rs mut">${esc(schedTxt(p))}</div>`:''}</div>
     ${adm?`<button class="btn" onclick="editPool(${i})">Edit</button><button class="btn danger" onclick="delPool(${i})">Delete</button>`:''}</div>`;}).join('');
   return `<div class="card"><div class="ch"><h2>Linked talkgroups</h2><span class="cnt">${links.length}</span>${helpBtn('links')}<span class="sp"></span>${adm?`<button class="btn pri" onclick="editLink(-1)">${ic('plus')}New link</button>`:''}</div>
    ${helpNote('links','A linked talkgroup connects one group of this server with one group of another network (Multi Network link), both ways: a call on either group is heard on the other, the talker\'s ISSI is passed on 1:1. It works like a talkgroup pool with exactly these two groups and is saved as one (<code>[[talkgroup_pools]]</code> with <code>linked = true</code>). The other network must be set up on the Multi Network page. Changes apply at once, no restart.')}
@@ -2246,7 +2247,7 @@ R.routing=()=>{
    ${msgDiv('link-msg')}</div>
   <div class="card"><div class="ch"><h2>Talkgroup pools</h2><span class="cnt">${pools.length-links.length}</span>${helpBtn('pools')}<span class="sp"></span>${adm?`<button class="btn pri" onclick="editPool(-1)">${ic('plus')}New pool</button>`:''}</div>
    ${poolRows.trim()||'<div class="empty">No pools yet. A pool plays the calls of one group on other groups too.</div>'}
-   ${helpNote('pools','A pool switches groups together inside this server. A call on a group of the pool is played 1:1 on the other groups, as an ordinary group call on each group\'s own GSSI, so the radios see nothing unusual. <i>Both ways</i>: every group of the pool reaches all others. <i>One way</i>: only the first group is copied, to the rest. A group that has a call of its own waits until that over has ended and then joins. Changes apply at once and are saved to the config file, no restart. Federation peers do not get the copies.')}
+   ${helpNote('pools','A pool switches groups together inside this server. A call on a group of the pool is played 1:1 on the other groups, as an ordinary group call on each group\'s own GSSI, so the radios see nothing unusual. <i>Both ways</i>: every group of the pool reaches all others. <i>One way</i>: only the first group is copied, to the rest. A group that has a call of its own waits until that over has ended and then joins. <i>Schedule</i>: a pool with time windows (weekdays, from, to, in its time zone) switches only inside them, e.g. every Wednesday 20:00 to 21:00; outside it waits, and a call running at the end keeps its groups until it is over. Changes apply at once and are saved to the config file, no restart. Federation peers do not get the copies.')}
    ${msgDiv('pool-msg')}</div>
   ${tgCard(adm,pools)}
   <div class="card"><div class="svc mut" style="font-size:12.5px">DGNA (assign radios to a group) is on <a data-go="radioctl" href="#radioctl">DGNA &amp; Radio actions ›</a></div></div>`;
@@ -2269,7 +2270,7 @@ async function savePools(list,okText,box='pool-msg'){
 }
 // Name a link gets when its name field is left empty.
 const autoLink=p=>{const r=(p.remote||[])[0]||{};return `TG ${p.groups[0]} ⇄ ${r.network}:${r.gssi}`.slice(0,40);};
-const plain=p=>({name:p.name,enabled:p.enabled,both_ways:p.both_ways,groups:p.groups,remote:(p.remote||[]).map(r=>({network:r.network,gssi:r.gssi})),linked:!!p.linked,on_demand:!!p.on_demand});
+const plain=p=>({name:p.name,enabled:p.enabled,both_ways:p.both_ways,groups:p.groups,remote:(p.remote||[]).map(r=>({network:r.network,gssi:r.gssi})),linked:!!p.linked,on_demand:!!p.on_demand,schedule:(p.schedule||[]).map(w=>({days:w.days||[],from:w.from,to:w.to})),timezone:p.timezone||''});
 // Editor of a linked talkgroup: one own group, one network, one group there.
 function editLink(i){
   const p=i>=0?plain(D.pools[i]):{name:'',enabled:true,both_ways:true,groups:[],remote:[],linked:true};
@@ -2300,10 +2301,21 @@ async function saveLink(i){
   try{await postJ('/api/pools/save',l);closeSheet();D.pools=await getJ('/api/pools');setMsg('link-msg','ok',`${p.name} saved.`);render(true);}
   catch(e){bad(e.message);}
 }
+/* Pool schedule: weekly time windows in the pool's time zone. */
+const SCHED_DAYS=[['mon','Mo'],['tue','Tu'],['wed','We'],['thu','Th'],['fri','Fr'],['sat','Sa'],['sun','Su']];
+const schedTxt=p=>(p.schedule||[]).map(w=>`${(w.days||[]).length?SCHED_DAYS.filter(d=>w.days.includes(d[0])).map(d=>d[1]).join(' '):'Every day'} ${w.from}–${w.to}`).join(' · ')+(p.timezone?` (${p.timezone})`:' (UTC)');
+const schedNext=p=>p.next_change_ms?` · ${p.paused?'on':'off'} at ${new Date(p.next_change_ms).toLocaleString([], {weekday:'short',day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit'})}`:'';
+let PE_SCHED=[];
+function schedRows(){return PE_SCHED.map((w,k)=>`<div class="schw" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px"><div class="seg" role="group" aria-label="Days of window ${k+1}">${SCHED_DAYS.map(d=>`<button aria-pressed="${w.days.includes(d[0])}" onclick="schedDay(${k},'${d[0]}')">${d[1]}</button>`).join('')}</div><input class="f" type="time" style="width:auto" aria-label="From" value="${esc(w.from)}" onchange="PE_SCHED[${k}].from=this.value"><span class="mut">to</span><input class="f" type="time" style="width:auto" aria-label="To" value="${esc(w.to)}" onchange="PE_SCHED[${k}].to=this.value"><button class="btn danger" aria-label="Remove window ${k+1}" onclick="PE_SCHED.splice(${k},1);schedDraw()">Remove</button></div>`).join('');}
+function schedDraw(){$('pe-sched').innerHTML=schedRows();$('pe-tzrow').style.display=PE_SCHED.length?'':'none';}
+function schedDay(k,d){const a=PE_SCHED[k].days,j=a.indexOf(d);if(j>=0)a.splice(j,1);else a.push(d);schedDraw();}
+function schedAdd(){PE_SCHED.push({days:[],from:'20:00',to:'21:00'});schedDraw();}
 function togglePool(i){const l=D.pools.map(plain);l[i].enabled=!l[i].enabled;savePools(l,`${l[i].name} switched ${l[i].enabled?'on':'off'}.`,l[i].linked?'link-msg':'pool-msg');}
 function delPool(i){const p=D.pools[i];if(!confirm(`Delete ${p.linked?'linked talkgroup':'pool'} "${p.name}"?`))return;const l=D.pools.map(plain);l.splice(i,1);savePools(l,`${p.name} deleted.`,p.linked?'link-msg':'pool-msg');}
 function editPool(i){
-  const p=i>=0?plain(D.pools[i]):{name:'',enabled:true,both_ways:true,groups:[],remote:[]};
+  const p=i>=0?plain(D.pools[i]):{name:'',enabled:true,both_ways:true,groups:[],remote:[],schedule:[],timezone:''};
+  PE_SCHED=p.schedule.map(w=>({days:[...w.days],from:w.from,to:w.to}));
+  let tz0=p.timezone;if(!tz0){try{tz0=Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch(e){tz0='';}}
   $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">${i>=0?'Edit pool':'New pool'}</h3></div><div class="sb">
    <div><label class="l" for="pe-name">Name</label><input class="f" id="pe-name" maxlength="40" value="${esc(p.name)}" placeholder="e.g. District North"></div>
    <div><label class="l" for="pe-groups">Groups (GSSI), separated by commas or spaces</label><input class="f" id="pe-groups" value="${p.groups.join(', ')}" placeholder="2321, 2323, 2324, 264" autocomplete="off"></div>
@@ -2311,6 +2323,9 @@ function editPool(i){
    <div><span class="l" style="display:block;font-size:12px;font-weight:600;color:var(--text2)">Direction</span><div class="seg" role="radiogroup" id="pe-dir" style="margin-top:5px"><button role="radio" aria-pressed="${p.both_ways}" aria-checked="${p.both_ways}" onclick="setDir(true)">⇄ Both ways</button><button role="radio" aria-pressed="${!p.both_ways}" aria-checked="${!p.both_ways}" onclick="setDir(false)">→ One way, from the first group</button></div></div>
    ${(D.nets&&D.nets.networks.length)||p.remote.length?`<label style="display:flex;gap:10px;align-items:center"><button class="tog" role="switch" id="pe-dyn" aria-checked="${!!p.on_demand}" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button> <span>Only on demand: the groups of other networks come only while a radio here is in one of the groups above (off: permanent, their calls always come)</span></label>`:''}
    <label style="display:flex;gap:10px;align-items:center"><button class="tog" role="switch" id="pe-on" aria-checked="${p.enabled}" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button> Switched on</label>
+   <div><span class="l" style="display:block;font-size:12px;font-weight:600;color:var(--text2)">Schedule</span><div class="mut" style="font-size:12px;margin-top:4px">Without a time window the pool switches whenever it is on. With windows it switches only inside them and waits outside. No day picked = every day; an end before the start runs into the next day.</div>
+    <div id="pe-sched">${schedRows()}</div><button class="btn" style="margin-top:8px" onclick="schedAdd()">${ic('plus')}Add time window</button>
+    <div id="pe-tzrow" style="margin-top:8px;${PE_SCHED.length?'':'display:none'}"><label class="l" for="pe-tz">Time zone of the times</label><input class="f" id="pe-tz" value="${esc(tz0)}" placeholder="Europe/Vienna" autocomplete="off" spellcheck="false"></div></div>
    <div class="msg" id="sheet-msg" style="padding:0"></div></div>
    <div class="acts"><button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="savePool(${i})">Save</button></div>`;
   $('scrim').classList.add('on');setTimeout(()=>$('pe-name').focus(),30);
@@ -2324,7 +2339,8 @@ async function savePool(i){
   const remote=[];
   for(const t of ($('pe-remote')?$('pe-remote').value:'').split(/[,;]+/).map(x=>x.trim()).filter(Boolean)){const k=t.lastIndexOf(':'),g=+t.slice(k+1);
     if(k<1||!Number.isInteger(g)){$('sheet-msg').className='msg err';$('sheet-msg').textContent=`"${t}" is not network:GSSI.`;return;}remote.push({network:t.slice(0,k).trim(),gssi:g});}
-  const p={name:$('pe-name').value.trim(),groups,remote,both_ways:document.querySelector('#pe-dir button').getAttribute('aria-pressed')==='true',enabled:$('pe-on').getAttribute('aria-checked')==='true',on_demand:!!$('pe-dyn')&&$('pe-dyn').getAttribute('aria-checked')==='true'};
+  if(PE_SCHED.some(w=>!/^\d\d:\d\d$/.test(w.from)||!/^\d\d:\d\d$/.test(w.to))){$('sheet-msg').className='msg err';$('sheet-msg').textContent='Every time window needs a start and an end time.';return;}
+  const p={schedule:PE_SCHED.map(w=>({days:SCHED_DAYS.map(d=>d[0]).filter(d=>w.days.includes(d)),from:w.from,to:w.to})),timezone:PE_SCHED.length?$('pe-tz').value.trim():'',name:$('pe-name').value.trim(),groups,remote,both_ways:document.querySelector('#pe-dir button').getAttribute('aria-pressed')==='true',enabled:$('pe-on').getAttribute('aria-checked')==='true',on_demand:!!$('pe-dyn')&&$('pe-dyn').getAttribute('aria-checked')==='true'};
   const l=D.pools.map(plain);if(i>=0)l[i]=p;else l.push(p);
   const m=$('sheet-msg');m.className='msg mut';m.textContent='Saving…';
   try{await postJ('/api/pools/save',l);closeSheet();D.pools=await getJ('/api/pools');setMsg('pool-msg','ok',`${p.name} saved.`);render(true);}

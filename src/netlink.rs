@@ -347,7 +347,7 @@ fn leading_slash(path: &str) -> String {
 
 /// Groups of network `name` that the switched-on pools bridge.
 pub fn bridged_groups(pools: &[TalkgroupPoolConfig], name: &str) -> BTreeSet<u32> {
-    pools.iter().filter(|p| p.enabled)
+    pools.iter().filter(|p| p.on())
         .flat_map(|p| p.remote.iter())
         .filter(|r| r.network == name)
         .map(|r| r.gssi)
@@ -358,7 +358,7 @@ pub fn bridged_groups(pools: &[TalkgroupPoolConfig], name: &str) -> BTreeSet<u32
 /// switched-on pools bridging it, a pool `on_demand` only while one of its
 /// own groups is in `in_use` (a pool without own groups always).
 pub fn bridge_wants(pools: &[TalkgroupPoolConfig], name: &str, in_use: &HashSet<u32>) -> BTreeSet<u32> {
-    pools.iter().filter(|p| p.enabled)
+    pools.iter().filter(|p| p.on())
         .filter(|p| !p.on_demand || p.groups.is_empty() || p.groups.iter().any(|g| in_use.contains(g)))
         .flat_map(|p| p.remote.iter())
         .filter(|r| r.network == name)
@@ -409,7 +409,7 @@ pub fn mirror<'a>(
     bridge_issi: u32,
     radios: impl Iterator<Item = (u32, &'a HashSet<u32>)>,
 ) -> HashMap<u32, BTreeSet<u32>> {
-    let bridges: Vec<(&[u32], Vec<u32>)> = pools.iter().filter(|p| p.enabled).filter_map(|p| {
+    let bridges: Vec<(&[u32], Vec<u32>)> = pools.iter().filter(|p| p.on()).filter_map(|p| {
         let there: Vec<u32> = p.remote.iter().filter(|r| r.network == name).map(|r| r.gssi).collect();
         (!there.is_empty() && !p.groups.is_empty()).then_some((p.groups.as_slice(), there))
     }).collect();
@@ -1703,7 +1703,7 @@ mod tests {
         TalkgroupPoolConfig {
             name: name.into(), enabled: true, both_ways: true, groups: vec![9],
             remote: remote.iter().map(|(n, g)| RemotePoolGroup { network: (*n).into(), gssi: *g }).collect(),
-            linked: false, on_demand: false,
+            linked: false, on_demand: false, ..Default::default()
         }
     }
 
@@ -1897,7 +1897,7 @@ mod e2e {
         cfg.talkgroup_pools.push(TalkgroupPoolConfig {
             name: "Bridge".into(), enabled: true, both_ways: true, groups: vec![9],
             remote: vec![RemotePoolGroup { network: "TP".into(), gssi: 909 }],
-            linked: false, on_demand: false,
+            linked: false, on_demand: false, ..Default::default()
         });
         let (main, main_addr) = serve(cfg).await;
         run(main.clone()).await;
@@ -2053,7 +2053,7 @@ mod e2e {
         cfg.talkgroup_pools.push(TalkgroupPoolConfig {
             name: "Bridge".into(), enabled: true, both_ways: true, groups: vec![9],
             remote: vec![RemotePoolGroup { network: "TP".into(), gssi: 909 }],
-            linked: false, on_demand: false,
+            linked: false, on_demand: false, ..Default::default()
         });
         let (main, main_addr) = serve(cfg).await;
         run(main.clone()).await;
@@ -2190,7 +2190,7 @@ mod e2e {
         cfg.talkgroup_pools.push(TalkgroupPoolConfig {
             name: "Bridge".into(), enabled: true, both_ways: true, groups: vec![9],
             remote: vec![RemotePoolGroup { network: "TP".into(), gssi: 909 }],
-            linked: false, on_demand: false,
+            linked: false, on_demand: false, ..Default::default()
         });
         let (main, main_addr) = serve(cfg).await;
         // 10 stations, 25 radios, none in TG 9; station 0 has Multi Network
@@ -2954,7 +2954,7 @@ mod e2e {
         let slot = slots(&state)["TP"];
         if let Ok(mut p) = state.pools.write() {
             p.push(TalkgroupPoolConfig { name: "B".into(), enabled: true, both_ways: true, groups: vec![9],
-                remote: vec![RemotePoolGroup { network: "TP".into(), gssi: 909 }], linked: false, on_demand: false });
+                remote: vec![RemotePoolGroup { network: "TP".into(), gssi: 909 }], linked: false, on_demand: false, ..Default::default() });
         }
         let (bs, link) = (Uuid::new_v4(), Uuid::new_v4());
         {
@@ -2984,7 +2984,7 @@ mod e2e {
         let slot = slots(&state)["TP"];
         if let Ok(mut p) = state.pools.write() {
             p.push(TalkgroupPoolConfig { name: "B".into(), enabled: true, both_ways: true, groups: vec![9],
-                remote: vec![RemotePoolGroup { network: "TP".into(), gssi: 909 }], linked: false, on_demand: false });
+                remote: vec![RemotePoolGroup { network: "TP".into(), gssi: 909 }], linked: false, on_demand: false, ..Default::default() });
         }
         let (bs, link) = (Uuid::new_v4(), Uuid::new_v4());
         {
@@ -3074,7 +3074,7 @@ mod e2e {
         cfg.talkgroup_pools.push(TalkgroupPoolConfig {
             name: "TestLink".into(), enabled: true, both_ways: true, groups: vec![9],
             remote: vec![RemotePoolGroup { network: "Loop".into(), gssi: 909 }],
-            linked: false, on_demand: false,
+            linked: false, on_demand: false, ..Default::default()
         });
         let state = Arc::new(AppState::new(cfg, "test.toml".into()).0);
         let app = axum::Router::new()

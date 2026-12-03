@@ -2,6 +2,19 @@
 
 All notable changes to brew-server, newest first.
 
+Version 1.22.20 (talkgroup pools with a schedule) changes:
+
+- **Talkgroup pools: a pool can follow a schedule.** A pool gets time
+  windows (weekdays, from, to, in a time zone of your choice, several
+  windows allowed), e.g. every Wednesday 20:00 to 21:00. It switches only
+  inside them and waits outside, without anyone touching it; a call running
+  at the end keeps its groups until it is over. The pool editor on the
+  Routing page has **Add time window**; the page shows "waiting" and when
+  the pool switches on or off next. The times follow daylight saving time.
+  In the config: `timezone` and `[[talkgroup_pools.schedule]]` (`days`,
+  `from`, `to`), see `docs/Routing.md`. Pools without a schedule work as
+  before.
+
 Version 1.22.19 (position reports to an unknown ISSI) fixes:
 
 - **Multi Network: a position report to an ISSI nobody has was lost when

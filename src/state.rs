@@ -652,7 +652,8 @@ impl AppState {
         let sms_center = crate::sms_center::SmsCenter::open(config.sms_center.clone());
         let dash_users = crate::dash_users::DashUsers::open(&config.dashboard);
         let blocked: HashSet<u32> = config.blacklist.issis.iter().copied().collect();
-        let pools = config.talkgroup_pools.clone();
+        let mut pools = config.talkgroup_pools.clone();
+        crate::pools::mark_paused(&mut pools, jiff::Timestamp::now());
         let networks = config.multi_network.clone();
         let logins = Logins::from_config(&config);
         let locations = config.bts_locations.clone();
