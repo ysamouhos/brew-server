@@ -2,6 +2,17 @@
 
 All notable changes to brew-server, newest first.
 
+Version 1.22.21 (a reconnected station is no longer shown offline) changes:
+
+- **Fleet Control: a station that reconnected is no longer shown offline.**
+  When a station lost its control connection without closing it (a break
+  in the network) it reconnected at once, while the server still held the
+  dead old connection. When that one ended later, it removed the new
+  session and marked the station offline: "not reachable" alarm, a red
+  marker on the map and no commands to it, although the station was
+  connected, sent its metrics and carried calls. An ending connection now
+  only takes the station offline when it is still the one in use.
+
 Version 1.22.20 (talkgroup pools with a schedule) changes:
 
 - **Talkgroup pools: a pool can follow a schedule.** A pool gets time

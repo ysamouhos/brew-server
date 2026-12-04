@@ -418,6 +418,7 @@ async fn session(state: Arc<AppState>, socket: WebSocket, identity: Option<Strin
     let (mut ws_tx, mut ws_rx) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
 
+    let own = tx.clone();
     {
         let mut ctl = state.control.write().await;
         ctl.sessions.insert(id.clone(), ControlSession { tx, pending_handle: HashMap::new(), pending_kick: HashMap::new(), pending_ambience: HashMap::new() });
@@ -443,9 +444,24 @@ async fn session(state: Arc<AppState>, socket: WebSocket, identity: Option<Strin
     }
 
     writer.abort();
-    state.control.write().await.sessions.remove(&id);
-    state.fleet.lock().unwrap_or_else(|e| e.into_inner()).set_online(&id, false, crate::fleet::now_ms());
-    state.fleet_monitor.lock().unwrap_or_else(|e| e.into_inner()).disconnected(&id);
+    end_session(&state, &id, &own).await;
+}
+
+/// The control connection `own` of `id` ended. A station that lost its link
+/// reconnects before the server notices that the old connection is dead; the
+/// old one ending later must not take the new session away or mark the
+/// station offline.
+async fn end_session(state: &Arc<AppState>, id: &str, own: &mpsc::UnboundedSender<Vec<u8>>) {
+    {
+        let mut ctl = state.control.write().await;
+        if !ctl.sessions.get(id).is_some_and(|s| s.tx.same_channel(own)) {
+            info!(bts = %id, "old Basestation control connection closed, a newer one is in use");
+            return;
+        }
+        ctl.sessions.remove(id);
+    }
+    state.fleet.lock().unwrap_or_else(|e| e.into_inner()).set_online(id, false, crate::fleet::now_ms());
+    state.fleet_monitor.lock().unwrap_or_else(|e| e.into_inner()).disconnected(id);
     state.monitor.emit("control_disconnected", serde_json::json!({"id": id}));
     info!(bts = %id, "Basestation control disconnected");
 }
@@ -587,6 +603,26 @@ mod tests {
         assert!(matches!(hello, ControlResponse::StationHello { protocol: 1, fleet_control: true, .. }));
         let res: ControlResponse = serde_json::from_value(serde_json::json!({"CommandResult": {"handle": 3, "ok": false, "code": "fleet_control_off", "message": "off"}})).unwrap();
         assert!(matches!(res, ControlResponse::CommandResult { handle: 3, ok: false, .. }));
+    }
+
+    /// A station reconnects while the server still holds its dead old connection: the old one
+    /// ending afterwards leaves the new session and the station stays online.
+    #[tokio::test]
+    async fn an_old_connection_ending_late_does_not_take_the_new_session_offline() {
+        let state = test_state();
+        let hello = br#"{"StationHello":{"protocol":1,"version":"v1","brew_login":"1000001","mcc":232,"mnc":20,"fleet_control":true,"capabilities":["fleet-v1"]}}"#;
+        let _old_rx = attach_test_session(&state, "bs1").await;
+        deliver_test_response(&state, "bs1", hello).await;
+        let old = state.control.read().await.sessions["bs1"].tx.clone();
+        let _new_rx = attach_test_session(&state, "bs1").await;
+        state.fleet.lock().unwrap().set_online("bs1", true, 5);
+        end_session(&state, "bs1", &old).await;
+        assert!(state.control.read().await.sessions.contains_key("bs1"), "the new session stays");
+        assert!(state.fleet.lock().unwrap().stations().iter().any(|s| s.id == "bs1" && s.online), "and the station stays online");
+        let new = state.control.read().await.sessions["bs1"].tx.clone();
+        end_session(&state, "bs1", &new).await;
+        assert!(!state.control.read().await.sessions.contains_key("bs1"));
+        assert!(state.fleet.lock().unwrap().stations().iter().any(|s| s.id == "bs1" && !s.online), "its own end takes it offline");
     }
 
     #[tokio::test]
