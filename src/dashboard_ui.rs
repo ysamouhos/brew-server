@@ -275,6 +275,39 @@ tr.off td{color:var(--text3)}
 .ml{margin-left:auto}
 
 .bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.gx{display:grid;gap:14px}
+.gx-top{display:grid;grid-template-columns:150px 1fr;gap:10px}
+.gx-sec{border:1px solid var(--border);border-radius:14px;background:var(--bg3)}
+.gx-h{display:flex;align-items:center;gap:10px;padding:12px 14px 10px}
+.gx-ic{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;color:var(--c);background:color-mix(in srgb,var(--c) 15%,transparent);flex:none}
+.gx-ic svg,.gx-t svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.gx-h b{font-size:14px;display:block;line-height:1.2}
+.gx-h .s{font-size:12px;color:var(--text3)}
+.gx-tiles{display:grid;gap:6px;padding:0 14px}
+.gx-t{display:flex;flex-direction:column;align-items:center;gap:5px;padding:10px 4px 9px;border-radius:11px;border:1px solid var(--border);background:var(--bg2);color:var(--text2);font:600 12px var(--sans);cursor:pointer;text-align:center;line-height:1.15;position:relative;min-height:62px}
+.gx-t[aria-checked=true]{color:var(--c);border-color:var(--c);background:color-mix(in srgb,var(--c) 12%,var(--bg2));box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 18%,transparent)}
+.gx-t[aria-checked=true]::after{content:"";position:absolute;top:6px;right:6px;width:7px;height:7px;border-radius:50%;background:var(--c)}
+.gx-t:disabled{cursor:default;opacity:.6}
+.gx-d{padding:10px 14px 12px;font-size:12.5px;color:var(--text2)}
+.gx-box{margin:0 14px 14px;position:relative}
+.gx-list{padding:8px;border-radius:11px;border:1px solid var(--border);background:var(--bg2);display:flex;flex-wrap:wrap;gap:6px;align-items:center;cursor:text}
+.gx-list:focus-within{border-color:var(--c);box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 18%,transparent)}
+.gx-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 3px 3px 9px;border-radius:999px;font:600 12px var(--mono,ui-monospace,monospace);color:var(--c);background:color-mix(in srgb,var(--c) 13%,transparent);border:1px solid color-mix(in srgb,var(--c) 30%,transparent)}
+.gx-chip i{font:500 11.5px var(--sans);font-style:normal;color:var(--text2);max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gx-chip button{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font:600 13px var(--sans);color:var(--text2);background:color-mix(in srgb,var(--text2) 14%,transparent);border:0;cursor:pointer;padding:0}
+.gx-chip svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;margin-left:-2px}
+.gx-chip.g{font-family:var(--sans);border-style:dashed}
+.gx-add{flex:1;min-width:150px;border:0;background:none;color:var(--text);font:13px var(--sans);padding:4px 6px;outline:0}
+.gx-sug{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:5;background:var(--bg2);border:1px solid var(--border);border-radius:11px;box-shadow:0 10px 30px rgba(0,0,0,.35);padding:4px;max-height:230px;overflow:auto}
+.gx-sug span{white-space:nowrap}
+[id^="gx-slot-"] .gx-sug{position:static;margin-top:4px}
+.gx-sug button{display:flex;gap:10px;align-items:center;width:100%;padding:7px 9px;border:0;border-radius:8px;background:none;color:var(--text);font:13px var(--sans);cursor:pointer;text-align:left}
+.gx-sug button:hover,.gx-sug button.on{background:var(--bg3)}
+.gx-sug .m{font-weight:600}
+.gx-sum{display:flex;flex-wrap:wrap;gap:6px;padding:11px 12px;border-radius:12px;background:color-mix(in srgb,var(--accent) 7%,transparent);border:1px dashed color-mix(in srgb,var(--accent) 35%,transparent)}
+.gx-p{display:inline-flex;align-items:center;gap:6px;font:600 12px var(--sans);padding:4px 10px 4px 7px;border-radius:999px;color:var(--c);background:color-mix(in srgb,var(--c) 13%,transparent)}
+.gx-p svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+@media(max-width:520px){.gx-top{grid-template-columns:1fr}.gx-add{font-size:16px}}
 .seg{display:inline-flex;background:var(--bg3);border:1px solid var(--border);border-radius:9px;padding:2px;flex-wrap:wrap}
 .seg button{padding:5px 12px;border-radius:7px;font-size:12.5px;font-weight:600;color:var(--text2);border:0;background:none;cursor:pointer;min-height:28px}
 .seg button[aria-pressed=true]{background:var(--bg2);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.2)}
@@ -710,6 +743,7 @@ async function refreshSlow(){
   tasks.push(getJ('/api/issi-kinds').then(v=>D.ikind=v).catch(()=>{}));
   tasks.push(getJ('/api/gssi-names').then(v=>D.gssi=v).catch(()=>{}));
   tasks.push(getJ('/api/group-access').then(v=>D.access=v).catch(()=>{}));
+  tasks.push(getJ('/api/issi-groups').then(v=>D.igroups=v).catch(()=>{}));
   tasks.push(getJ('/api/talkgroups').then(v=>D.tg=v).catch(()=>{}));
   tasks.push(getJ('/api/callsign-db').then(v=>{if(D.csdb&&(D.csdb.updated_ms!==v.updated_ms||D.csdb.enabled!==v.enabled)){D.cs={};CS_ASKED.clear();}D.csdb=v;}).catch(()=>{}));
   tasks.push(opt('/api/control',v=>D.ctl=v));
@@ -1282,17 +1316,25 @@ R.radioctl=()=>{
   const actions=!ids.length?'<div class="empty">No station control connections. Stations connect here with FlowStation <code>[command]</code>.</div>'
    :`<div style="padding:14px 18px;display:flex;flex-direction:column;gap:10px">
     <div class="bar"><label class="mut" style="font-size:12.5px">Station <select class="f" id="ra-st" aria-label="Station" onchange="UI.ra=this.value;render(true)">${ids.map(x=>`<option value="${esc(x)}" ${x===id?'selected':''}>${esc(infoOf(x)&&infoOf(x)!==x?x+' · '+infoOf(x):x)}</option>`).join('')}</select></label></div>
-    ${mr?`<div class="bar"><input class="f" id="${s}_kick" placeholder="ISSI" inputmode="numeric" style="width:120px"><button class="btn" onclick="ctl(UI.ra,'${s}',{action:'KickMs',issi:+v('${s}_kick')})">Kick radio</button>
-     <input class="f" id="${s}_clr" placeholder="ISSI (0 = all)" inputmode="numeric" style="width:130px"><button class="btn" onclick="ctl(UI.ra,'${s}',{action:'ClearEmergency',issi:+v('${s}_clr')})">Clear emergency</button></div>
-    <div class="bar"><input class="f" id="${s}_sds" placeholder="Live SDS text" style="flex:1;min-width:160px"><input class="f" id="${s}_sdsi" placeholder="from ISSI" inputmode="numeric" style="width:110px"><input class="f" id="${s}_sdsr" placeholder="repeat" value="0" inputmode="numeric" style="width:80px">
+    ${mr?`<div class="bar"><input class="f" id="${s}_kick" placeholder="ISSI or call sign" list="issi-dl" oninput="issiDl(this)" style="width:190px"><button class="btn" onclick="ctl(UI.ra,'${s}',{action:'KickMs',issi:+v('${s}_kick')})">Kick radio</button>
+     <input class="f" id="${s}_clr" placeholder="ISSI or call sign (0 = all)" list="issi-dl" oninput="issiDl(this)" style="width:210px"><button class="btn" onclick="ctl(UI.ra,'${s}',{action:'ClearEmergency',issi:+v('${s}_clr')})">Clear emergency</button></div>
+    <div class="bar"><input class="f" id="${s}_sds" placeholder="Live SDS text" style="flex:1;min-width:160px"><input class="f" id="${s}_sdsi" placeholder="from ISSI or call sign" list="issi-dl" oninput="issiDl(this)" style="width:190px"><input class="f" id="${s}_sdsr" placeholder="repeat" value="0" inputmode="numeric" style="width:80px">
      <button class="btn" onclick="ctl(UI.ra,'${s}',{action:'AddLiveSds',text:v('${s}_sds'),protocol_id:0,source_issi:+v('${s}_sdsi'),repeat_count:+v('${s}_sdsr')})">Add live SDS</button><button class="btn" onclick="ctl(UI.ra,'${s}',{action:'ClearLiveSds'})">Clear live SDS</button></div>
-    <div class="bar"><input class="f" id="${s}_al" placeholder="ISSI" inputmode="numeric" style="width:120px"><button class="btn" onclick="ctl(UI.ra,'${s}',{action:'AmbienceListen',issi:+v('${s}_al'),enable:true})" title="The target radio keys its microphone (with indication on the radio). Needs station support.">Ambience listen</button><button class="btn" onclick="ctl(UI.ra,'${s}',{action:'AmbienceListen',issi:+v('${s}_al'),enable:false})">Stop</button></div>`
+    <div class="bar"><input class="f" id="${s}_al" placeholder="ISSI or call sign" list="issi-dl" oninput="issiDl(this)" style="width:190px"><button class="btn" onclick="ctl(UI.ra,'${s}',{action:'AmbienceListen',issi:+v('${s}_al'),enable:true})" title="The target radio keys its microphone (with indication on the radio). Needs station support.">Ambience listen</button><button class="btn" onclick="ctl(UI.ra,'${s}',{action:'AmbienceListen',issi:+v('${s}_al'),enable:false})">Stop</button></div>`
      :'<div class="mut" style="font-size:12.5px">Sending needs the right <i>DGNA &amp; Radio actions: send</i>.</div>'}
     ${fm&&!inFleet(id)?`<div class="bar"><span class="mut" style="font-size:12.5px">Not in Fleet Control:</span><button class="btn danger" onclick="if(confirm('Restart the service on '+UI.ra+'?'))ctl(UI.ra,'${s}','RestartService')">Restart service</button><button class="btn danger" onclick="if(confirm('Shut the service down on '+UI.ra+'? It does not come back by itself.'))ctl(UI.ra,'${s}','ShutdownService')">Shut down</button></div>`:''}
     ${msgDiv(s+'_res','padding:0')}</div>`;
   return dgnaCard(mr)+dgnaAssignCard(mr)+`<div class="card"><div class="ch"><h2>Radio actions</h2><span class="cnt">${ids.length}</span>${helpBtn('ract')}</div>${helpNote('ract','Commands for one radio, sent to the station you pick over its control connection (FlowStation <code>[command]</code>): <b>Kick radio</b> takes it off the station, <b>Clear emergency</b> ends its emergency (0 = every one on the station), <b>Live SDS</b> adds or clears the text the station sends out, <b>Ambience listen</b> makes the radio key its microphone (with indication on the radio; needs station support). Restart and shut down of a station: Fleet Control (here only for stations that do not use Fleet Control).')}${actions}</div>`;
 };
 const v=id=>($(id)||{}).value||'';
+// Plain ISSI fields (Radio Control): typing a name or call sign offers the radios (Directory, then the call
+// sign database); picking one puts its ISSI into the field.
+async function issiDl(el){let dl=$('issi-dl');if(!dl){dl=document.createElement('datalist');dl.id='issi-dl';document.body.appendChild(dl);}
+  const q=el.value.trim();if(q.length<2||/^\d+$/.test(q)&&q.length>6){dl.innerHTML='';return;}const lq=q.toLowerCase();
+  const local=Object.entries(D.issi||{}).filter(([i,n])=>n.toLowerCase().includes(lq)||i.startsWith(q)).slice(0,10).map(([i,n])=>({issi:+i,name:n}));
+  let db=[];if(!/^\d+$/.test(q)){try{db=await getJ('/api/callsigns/search?q='+encodeURIComponent(q));}catch(e){}}
+  if(el.value.trim()!==q)return;const seen=new Set(local.map(x=>x.issi));
+  dl.innerHTML=local.concat(db.filter(x=>!seen.has(x.issi))).slice(0,16).map(x=>`<option value="${x.issi}" label="${esc(x.name||'')}">${esc(x.name||'')} · ${x.issi}</option>`).join('');}
 
 /* ---------- Fleet Control (docs/Fleet-Control.md) ---------- */
 const FLEET_KIND={fleet_on:['On','a'],fleet_off:['Off','d'],version:['Software','b'],removed:['Removed','w'],update:['Update','b'],update_done:['Updated','a'],update_alarm:['Alarm','d'],update_skip:['Skipped','w'],update_end:['Update run','b'],settings:['Settings','i'],log_clear:['Cleared','i'],maintenance:['Maintenance','w'],restart:['Restart','b'],rf:['RF','w'],restart_alarm:['Alarm','d'],config:['Config','i'],config_alarm:['Alarm','d'],template:['Template','i']};
@@ -2316,9 +2358,10 @@ function editPool(i){
   const p=i>=0?plain(D.pools[i]):{name:'',enabled:true,both_ways:true,groups:[],remote:[],schedule:[],timezone:''};
   PE_SCHED=p.schedule.map(w=>({days:[...w.days],from:w.from,to:w.to}));
   let tz0=p.timezone;if(!tz0){try{tz0=Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch(e){tz0='';}}
+  UI.cf=Object.assign(UI.cf||{},{'pool':{list:p.groups.map(String),kind:'gssi',sync:'pe-groups'}});
   $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">${i>=0?'Edit pool':'New pool'}</h3></div><div class="sb">
    <div><label class="l" for="pe-name">Name</label><input class="f" id="pe-name" maxlength="40" value="${esc(p.name)}" placeholder="e.g. District North"></div>
-   <div><label class="l" for="pe-groups">Groups (GSSI), separated by commas or spaces</label><input class="f" id="pe-groups" value="${p.groups.join(', ')}" placeholder="2321, 2323, 2324, 264" autocomplete="off"></div>
+   <div><label class="l" for="gx-in-pool">Groups (GSSI)</label><input type="hidden" id="pe-groups" value="${p.groups.join(', ')}">${cfBox('pool')}</div>
    ${(D.nets&&D.nets.networks.length)||p.remote.length?`<div><label class="l" for="pe-remote">Groups of other networks (Multi Network), as network:GSSI</label><input class="f" id="pe-remote" value="${esc(p.remote.map(r=>r.network+':'+r.gssi).join(', '))}" placeholder="${esc(((D.nets&&D.nets.networks[0])||{name:'TetraPack'}).name)}:909" autocomplete="off"><div class="mut" style="font-size:12px;margin-top:4px">Makes the pool a bridge: a call on one of its groups is heard on the other network's groups and back, the talker's ISSI is passed on 1:1. ${D.nets?'Networks: '+D.nets.networks.map(n=>esc(n.name)).join(', '):''}</div></div>`:''}
    <div><span class="l" style="display:block;font-size:12px;font-weight:600;color:var(--text2)">Direction</span><div class="seg" role="radiogroup" id="pe-dir" style="margin-top:5px"><button role="radio" aria-pressed="${p.both_ways}" aria-checked="${p.both_ways}" onclick="setDir(true)">⇄ Both ways</button><button role="radio" aria-pressed="${!p.both_ways}" aria-checked="${!p.both_ways}" onclick="setDir(false)">→ One way, from the first group</button></div></div>
    ${(D.nets&&D.nets.networks.length)||p.remote.length?`<label style="display:flex;gap:10px;align-items:center"><button class="tog" role="switch" id="pe-dyn" aria-checked="${!!p.on_demand}" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button> <span>Only on demand: the groups of other networks come only while a radio here is in one of the groups above (off: permanent, their calls always come)</span></label>`:''}
@@ -2334,6 +2377,7 @@ function setDir(b){document.querySelectorAll('#pe-dir button').forEach((x,j)=>{c
 function closeSheet(){$('scrim').classList.remove('on');$('sheet').classList.remove('full');UI.sdsFull=null;}
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeSheet();});
 async function savePool(i){
+  if(!gxFlush('pool')){const m=$('sheet-msg');if(m){m.className='msg err';m.textContent='Groups: pick a group from the list or enter its GSSI.';}return;}
   const groups=$('pe-groups').value.split(/[\s,;]+/).filter(Boolean).map(Number);
   if(groups.some(g=>!Number.isInteger(g))){$('sheet-msg').className='msg err';$('sheet-msg').textContent='Groups must be numbers.';return;}
   const remote=[];
@@ -2569,14 +2613,16 @@ async function delAcc(i){
 const DIR={issi:{api:'/api/issi-names',what:'ISSI',who:'radio',ex:'2320972',exn:'OE4SXM Sebastian',ex2:'2321100, Relay North',file:'issi-directory.csv'},
   gssi:{api:'/api/gssi-names',what:'GSSI',who:'group',ex:'2321',exn:'District North',ex2:'2322, District South',file:'gssi-directory.csv'}};
 const dirK=()=>UI.filter.dirk==='gssi'?'gssi':'issi';
-// Badges for the access entry of a group ([group_access]): "Only N ISSIs" / "N blocked" and "RX only"; '' when open.
-function accChips(a){if(!a)return '';const n=a.issis.length;
-  const join=!n?'':a.mode==='block'?`<span class="chip w" title="${a.issis.join(', ')}">${n} blocked</span>`:`<span class="chip a" title="${a.issis.join(', ')}">Only ${n} ISSI${n===1?'':'s'}</span>`;
-  const rx=!a.rx_only?'':a.rx_only_issis.length?`<span class="chip i" title="${a.rx_only_issis.join(', ')}">${a.rx_only_issis.length} RX only</span>`:'<span class="chip i">RX only</span>';
+// Badges for the access entry of a group ([group_access]): "Only N ISSIs" / "N blocked" and "N may talk" / "RX only"; '' when open.
+function accChips(a){if(!a)return '';const L=(i,g)=>(g||[]).concat(i||[]);const al=L(a.issis,a.issi_groups),n=gxCount(al);
+  const join=!n?'':a.mode==='block'?`<span class="chip w" title="${al.join(', ')}">${n} blocked</span>`:`<span class="chip a" title="${al.join(', ')}">Only ${n} ISSI${n===1?'':'s'}</span>`;
+  const tk=L(a.talk_issis,a.talk_groups),rl=L(a.rx_only_issis,a.rx_only_groups);
+  const rx=tk.length?`<span class="chip a" title="${tk.join(', ')}">${gxCount(tk)} may talk</span>`:!a.rx_only?'':rl.length?`<span class="chip i" title="${rl.join(', ')}">${gxCount(rl)} RX only</span>`:'<span class="chip i">RX only</span>';
   return [join,rx].filter(Boolean).join(' ');}
-const onlyThese=a=>!!(a&&a.mode!=='block'&&a.issis.length);
+const onlyThese=a=>!!(a&&a.mode!=='block'&&(a.issis.length||(a.issi_groups||[]).length));
 const dirNames=()=>D[dirK()]||{};
 R.issis=()=>{
+  if(UI.filter.dirk==='igrp')return igRender();
   const adm=D.who.admin;const K=dirK(),d=DIR[K];const q=UI.filter.issi||'';const f=UI.filter.issif||'all';
   const names=dirNames();const ms=(D.conn&&D.conn.mobile_stations)||[];
   let seen=new Map();
@@ -2594,8 +2640,8 @@ R.issis=()=>{
   const where=K==='issi'?((m,k)=>(m?`<span class="st"><i></i>${esc(m.cell?m.cell.name:(m.basestation_name||'registered'))}</span>`:'<span class="st i"><i></i>not registered</span>')+((m&&m.mode==='Terminal')||kindOver(k)?' '+tKindChip(k):''))
     :(n=>n===undefined?'<span class="st i"><i></i>no radios</span>':`<span class="st"><i></i>${n?n+' radio'+(n===1?'':'s'):'call running'}</span>`);
   const help=K==='issi'?'Names for ISSIs, for example the call sign and first name of a radio\'s user. They show next to the ISSI on Overview, Calls, SDS, Radios, Roaming and Routing. The login of a bridge (Brew login in Network mode, up to 12 digits, for example a link to another network) can be named here too; the name shows under the login on Stations &amp; Cells. Terminals (apps) and base stations are named on the Accounts page. Radios registered right now are listed too, so you can name them. Changes apply at once, without a restart, and are written to the config file (<code>[issi_names]</code>).'
-    :'Names for groups (GSSI), for example the area or the purpose of a talkgroup. They show next to the group on Overview, Calls, Radios and Routing (a name a radio reports for its group comes first). Groups radios are on right now are listed too, so you can name them.<br><br><b>Access</b> decides who may use a group: <i>Open</i> (everyone), <i>Only these</i> (an allow list: only the listed ISSIs) or <i>Block these</i> (everyone but the listed ISSIs). <b>RX only</b> makes radios listeners: all of them with an empty list, or the listed ones (with <i>Only these</i>, listed listeners missing from the allow list are added to it on save); who may talk is then who is admitted and not listen-only. The server records an affiliation only for an admitted radio and drops a group call from a radio that may not talk (emergency calls always pass). A Basestation that supports it (FlowStation with <code>group-access</code>) gets the lists and refuses the attachment or the request to talk on the air itself; on other Basestations the radio can still attach and talk locally, but not across the network. <br><br>Which groups may be used at all (<b>managed talkgroups</b>) is set on the Routing page; naming a group here does not allow it, but a group with <i>Only these</i> counts as allowed there.<br><br><b>✕</b> hides a group without a name from this page while radios are on it (display only); the filter <i>Hidden</i> shows it again. Changes apply at once, without a restart, and are written to the config file (<code>[gssi_names]</code>, <code>[group_access]</code>, <code>[talkgroups]</code>).';
-  return `<div class="bar">${seg('dirk',[['issi','Radios (ISSI)'],['gssi','Groups (GSSI)']])}${seg('issif',[['all','All'],['named','With name'],['unnamed','Without name']].concat(K==='gssi'?[['limited','Limited']].concat(hid.size?[['hidden','Hidden ('+hid.size+')']]:[]):[]))}${searchBox('issi',d.what+' or name…')}<span class="sp"></span>
+    :'Names for groups (GSSI), for example the area or the purpose of a talkgroup. They show next to the group on Overview, Calls, Radios and Routing (a name a radio reports for its group comes first). Groups radios are on right now are listed too, so you can name them.<br><br><b>Access</b> decides who may use a group: <i>Open</i> (everyone), <i>Only these</i> (an allow list: only the listed ISSIs) or <i>Block these</i> (everyone but the listed ISSIs). <b>Talk</b> decides who may press PTT: <i>Everyone</i>, <i>Only these</i> (only the listed radios get the floor, everyone else on the group listens), <i>Not these</i> (the listed radios listen only) or <i>Nobody</i> (listen only for all). With <i>Only these</i> under Access, listed talkers or listeners missing from the allow list are added to it on save. ISSIs are entered as chips: type an ISSI, or a call sign or name and pick from the radios found (a call sign with several radios offers all of them), or the name of an <b>ISSI group</b> (tab <i>ISSI groups</i>: a named list of radios). The server records an affiliation only for an admitted radio and drops a group call from a radio that may not talk (emergency calls always pass). A Basestation that supports it (FlowStation with <code>group-access</code>) gets the lists and refuses the attachment or the request to talk on the air itself; on other Basestations the radio can still attach and talk locally, but not across the network. <br><br>Which groups may be used at all (<b>managed talkgroups</b>) is set on the Routing page; naming a group here does not allow it, but a group with <i>Only these</i> counts as allowed there.<br><br><b>✕</b> hides a group without a name from this page while radios are on it (display only); the filter <i>Hidden</i> shows it again. Changes apply at once, without a restart, and are written to the config file (<code>[gssi_names]</code>, <code>[group_access]</code>, <code>[talkgroups]</code>).';
+  return `<div class="bar">${seg('dirk',DIRK)}${seg('issif',[['all','All'],['named','With name'],['unnamed','Without name']].concat(K==='gssi'?[['limited','Limited']].concat(hid.size?[['hidden','Hidden ('+hid.size+')']]:[]):[]))}${searchBox('issi',d.what+' or name…')}<span class="sp"></span>
     ${adm?`<button class="btn" onclick="exportNames()">Export</button><button class="btn" onclick="importNames()">Import list</button><button class="btn pri" onclick="editName('')">${ic('plus')}${K==='gssi'?'Add group':'Add name'}</button>`:''}</div>
   ${K==='issi'?csCard(adm):''}
   <div class="card"><div class="ch"><h2>${K==='issi'?'Radios':'Groups'}</h2><span class="cnt">${Object.keys(names).length} names</span>${helpBtn('dir'+K)}</div>
@@ -2605,49 +2651,151 @@ R.issis=()=>{
      ${adm?`<td style="text-align:right;white-space:nowrap">${names[k]?`<button class="btn" onclick="editName('${k}')">Edit</button> <button class="btn danger" onclick="delName('${k}')" aria-label="Delete name">${ic('trash')}<span class="hide-s">Delete</span></button>`:acc[k]?`<button class="btn" onclick="editName('${k}')">Edit</button>`:`<button class="btn" onclick="editName('${k}')">${ic('plus')}Name</button>`}${K==='gssi'&&plain(k)?(hid.has(k)?` <button class="btn" onclick="hideGroup('${k}',false)">Show</button>`:` <button class="btn" onclick="hideGroup('${k}',true)" aria-label="Hide group ${k} from this page" title="Hide from this page">✕</button>`):''}</td>`:''}</tr>`).join('')||`<tr><td colspan="5" class="mut">${keys.length?'Nothing matches':'No names yet'}</td></tr>`}
    </tbody></table></div>${rows.length>1000?'<div class="msg mut" style="padding:10px 18px">First 1000 shown, use the search.</div>':''}${msgDiv('issi-msg','padding:10px 18px')}</div>`;
 };
+// ISSI groups (Directory, third tab): named lists of radios that a talkgroup's Access and Talk lists can name.
+const DIRK=[['issi','Radios (ISSI)'],['gssi','Groups (GSSI)'],['igrp','ISSI groups']];
+function igUsers(n){return Object.entries(D.access||{}).filter(([,a])=>[].concat(a.issi_groups||[],a.rx_only_groups||[],a.talk_groups||[]).includes(n)).map(([k])=>k);}
+function igRender(){const adm=D.who.admin,G=D.igroups||{},q=UI.filter.issi||'';
+  const rows=Object.keys(G).sort((a,b)=>a.localeCompare(b)).filter(n=>match(q,n,...G[n],...G[n].map(i=>nameOf(i))));
+  return `<div class="bar">${seg('dirk',DIRK)}${searchBox('issi','Group, ISSI or name…')}<span class="sp"></span>${adm?`<button class="btn pri" onclick="igEdit('')">${ic('plus')}Add ISSI group</button>`:''}</div>
+  <div class="card"><div class="ch"><h2>ISSI groups</h2><span class="cnt">${Object.keys(G).length}</span>${helpBtn('dirigrp')}</div>
+   ${helpNote('dirigrp','An ISSI group is a named list of radios, for example <i>TMOAut_Team</i>. In the Access and Talk lists of a talkgroup (Groups (GSSI), <i>Edit</i>) type its name instead of every single ISSI. Change the group here and every talkgroup that names it follows at once. A group that a talkgroup names cannot be deleted. Names: letters, digits, <code>_</code> and <code>-</code>. Written to the config file (<code>[issi_groups]</code>), no restart; Basestations get the ISSIs written out, so nothing changes for them.')}
+   <div class="tw"><table><thead><tr><th>Name</th><th>Radios</th><th class="hide-s">Used by talkgroup</th>${adm?'<th></th>':''}</tr></thead><tbody>
+   ${rows.map(n=>{const u=igUsers(n);return `<tr><td><b>${esc(n)}</b><div class="mut" style="font-size:12px">${G[n].length} radio${G[n].length===1?'':'s'}</div></td><td><div style="display:flex;flex-wrap:wrap;gap:5px;--c:var(--accent)">${G[n].slice(0,8).map(i=>`<span class="gx-chip" style="padding-right:9px">${i}${nameOf(i)?`<i>${esc(nameOf(i))}</i>`:''}</span>`).join('')}${G[n].length>8?`<span class="mut" style="align-self:center;font-size:12px">+${G[n].length-8} more</span>`:''}</div></td><td class="hide-s">${u.length?u.map(k=>`<span class="chip i" title="${esc((D.gssi||{})[k]||'')}">${k}</span>`).join(' '):'<span class="mut">—</span>'}</td>
+     ${adm?`<td style="text-align:right;white-space:nowrap"><button class="btn" onclick="igEdit('${n}')">Edit</button> <button class="btn danger" onclick="igDel('${n}')" aria-label="Delete ISSI group ${n}" ${u.length?'disabled title="Used by a talkgroup"':''}>${ic('trash')}<span class="hide-s">Delete</span></button></td>`:''}</tr>`;}).join('')||`<tr><td colspan="4" class="mut">${Object.keys(G).length?'Nothing matches':'No ISSI groups yet'}</td></tr>`}
+   </tbody></table></div>${msgDiv('issi-msg','padding:10px 18px')}</div>`;}
+function igEdit(n){const G=D.igroups||{};UI.igFrom=n;UI.gx={only:true,lists:{grp:(G[n]||[]).map(String)},sug:null};
+  $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">${n?'ISSI group '+esc(n):'Add ISSI group'}</h3></div><div class="sb">
+   <div><label class="l" for="ig-name">Name</label><input class="f" id="ig-name" maxlength="32" value="${esc(n)}" placeholder="e.g. TMOAut_Team" autocomplete="off"></div>
+   <div><span class="l">Radios</span><div id="gx-dyn" class="gx"></div></div>
+   <div class="msg" id="sheet-msg" style="padding:0"></div></div>
+   <div class="acts"><button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="igSave()">Save</button></div>`;
+  gxDraw();$('scrim').classList.add('on');setTimeout(()=>(n?$('gx-in-grp'):$('ig-name')).focus(),30);}
+async function igSave(){const m=$('sheet-msg'),g=UI.gx,name=$('ig-name').value.trim(),el=$('gx-in-grp');
+  if(el&&el.value.trim()){const left=el.value.trim().split(/[\s,;]+/);if(!left.every(gxOk)){m.className='msg err';m.textContent=`"${el.value.trim()}" is not an ISSI: pick a radio from the list or enter its number.`;return;}g.lists.grp.push(...left.map(gxNorm).filter(x=>!g.lists.grp.includes(x)));}
+  if(!/^[A-Za-z0-9_-]{1,32}$/.test(name)||!/[A-Za-z]/.test(name)){m.className='msg err';m.textContent='Name: letters, digits, _ and -, with at least one letter (no spaces).';return;}
+  if(!g.lists.grp.length){m.className='msg err';m.textContent='Add at least one radio.';return;}
+  m.className='msg mut';m.textContent='Saving…';
+  try{const r=await postJ('/api/issi-groups/set',Object.assign({name,issis:g.lists.grp.join(' ')},UI.igFrom?{rename_from:UI.igFrom}:{}));D.igroups=r.groups;D.access=r.access;
+    closeSheet();setMsg('issi-msg','ok',`${name} saved.`);render(true);}catch(e){m.className='msg err';m.textContent=e.message;}}
+async function igDel(n){if(!confirm(`Delete the ISSI group ${n}?`))return;
+  try{const r=await postJ('/api/issi-groups/set',{name:n,delete:true});D.igroups=r.groups;D.access=r.access;setMsg('issi-msg','ok',`${n} deleted.`);render(true);}catch(e){setMsg('issi-msg','err',e.message);}}
 // The Directory dialog; from the Routing page it opens with kind 'gssi' (name, access, RX only).
 function editName(k,kind){
   const K=kind||dirK(),d=DIR[K];UI.edK=K;UI.edFrom=kind?'tg-msg':'issi-msg';const n=(D[K]||{})[k]||'';const a=K==='gssi'?(D.access||{})[k]:null;
-  const am=a&&a.issis.length?a.mode:'open';
+  const L=(i,g)=>(g||[]).concat((i||[]).map(String));const al=a?L(a.issis,a.issi_groups):[];
+  const am=al.length?a.mode:'open';
+  if(K==='gssi'){const tk=a?L(a.talk_issis,a.talk_groups):[],rl=a?L(a.rx_only_issis,a.rx_only_groups):[];UI.gx={acc:am,talk:tk.length?'only':a&&a.rx_only?(rl.length?'not':'none'):'all',
+    lists:{acc:al,talk:tk.length?tk:a&&a.rx_only?rl:[]},sug:null};}
   $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">${K==='gssi'?(k?'Group '+k:'Add group'):(k?(n?'Edit name':'Name for '+k):'Add name')}</h3></div><div class="sb">
-   <div><label class="l" for="in-issi">${d.what}</label><input class="f" id="in-issi" value="${k}" ${k?'disabled':''} inputmode="numeric" placeholder="e.g. ${d.ex}"></div>
-   <div><label class="l" for="in-name">Name${K==='gssi'?' (optional)':''}</label><input class="f" id="in-name" maxlength="60" value="${esc(n)}" placeholder="e.g. ${esc(d.exn)}"></div>
+   <div class="${K==='gssi'?'gx-top':''}" style="${K==='gssi'?'':'display:contents'}"><div><label class="l" for="in-issi">${d.what}</label><input class="f" id="in-issi" value="${k}" ${k?'disabled':''} inputmode="numeric" placeholder="e.g. ${d.ex}"></div>
+   <div><label class="l" for="in-name">Name${K==='gssi'?' (optional)':''}</label><input class="f" id="in-name" maxlength="60" value="${esc(n)}" placeholder="e.g. ${esc(d.exn)}"></div></div>
    ${K==='issi'?kindSeg(k):''}
-   ${K==='gssi'?`<div><span class="l" style="display:block;font-size:12px;font-weight:600;color:var(--text2)">Access</span><div class="seg" role="radiogroup" id="in-acc" style="margin-top:5px">${[['open','Open'],['allow','Only these'],['block','Block these']].map(([v,l])=>`<button role="radio" data-v="${v}" aria-pressed="${am===v}" aria-checked="${am===v}" onclick="setAcc('${v}')">${l}</button>`).join('')}</div></div>
-   <div id="in-acc-box" ${am==='open'?'hidden':''}><label class="l" for="in-acc-list" id="in-acc-l">${am==='block'?'ISSIs that may not use the group':'ISSIs that may use the group (no one else)'}</label>
-   <textarea class="f" id="in-acc-list" rows="4" style="width:100%;height:auto;padding:10px;font:13px var(--mono,ui-monospace,monospace)" placeholder="2320972, 2321100">${a?a.issis.join(', '):''}</textarea>
-   <div class="mut" style="font-size:12px;margin-top:4px">Separated by commas, spaces or new lines. An empty list opens the group.</div></div>
-   <label style="display:flex;gap:12px;align-items:center"><button type="button" class="tog" role="switch" id="in-rx" aria-checked="${!!(a&&a.rx_only)}" onclick="const on=this.getAttribute('aria-checked')!=='true';this.setAttribute('aria-checked',on);$('in-rx-box').hidden=!on"></button><span><b style="font-size:13.5px">RX only</b><br><span class="mut" style="font-size:12px">Listen only: these radios may not talk on the group</span></span></label>
-   <div id="in-rx-box" ${a&&a.rx_only?'':'hidden'}><label class="l" for="in-rx-list">Listen-only ISSIs (empty = everyone)</label>
-   <div class="mut" style="font-size:12px;margin:0 0 4px">With <i>Only these</i>, ISSIs missing above are added there when you save (a listener must be allowed on the group).</div>
-   <textarea class="f" id="in-rx-list" rows="3" style="width:100%;height:auto;padding:10px;font:13px var(--mono,ui-monospace,monospace)" placeholder="empty = nobody may talk">${a?a.rx_only_issis.join(', '):''}</textarea></div>`:''}
+   ${K==='gssi'?'<div id="gx-dyn" class="gx"></div>':''}
    <div class="msg" id="sheet-msg" style="padding:0"></div></div>
    <div class="acts"><button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="saveName()">Save</button></div>`;
+  if(K==='gssi')gxDraw();
   $('scrim').classList.add('on');setTimeout(()=>(k?$('in-name'):$('in-issi')).focus(),30);
 }
-function setAcc(v){document.querySelectorAll('#in-acc button').forEach(x=>{const on=x.dataset.v===v;x.setAttribute('aria-pressed',on);x.setAttribute('aria-checked',on);});
-  $('in-acc-box').hidden=v==='open';$('in-acc-l').textContent=v==='block'?'ISSIs that may not use the group':'ISSIs that may use the group (no one else)';}
+// Group dialog: Access (who may select the group) and Talk (who may press PTT) as tiles, the ISSIs as chips.
+const GXI={open:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.200 3 14.800 0 18M12 3c-3 3.200-3 14.800 0 18"/>',allow:'<path d="M12 3l7 3v5c0 4.500-3 8-7 10-4-2-7-5.500-7-10V6z"/><path d="M9 12l2.200 2.200L15 10"/>',block:'<circle cx="12" cy="12" r="9"/><path d="M5.700 5.700l12.600 12.600"/>',
+  all:'<circle cx="8" cy="9" r="3"/><circle cx="16.500" cy="9.500" r="2.500"/><path d="M2.500 19c.5-3.200 2.800-5 5.500-5s5 1.800 5.500 5M15 14.200c2.800-.3 5.500 1.300 6.200 4.800"/>',only:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11a6.500 6.500 0 0013 0M12 17.500V21M9 21h6"/>',
+  not:'<path d="M4 14v-3a8 8 0 0116 0v3"/><rect x="3" y="13.500" width="4" height="6.500" rx="1.500"/><rect x="17" y="13.500" width="4" height="6.500" rx="1.500"/>',none:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11a6.500 6.500 0 0013 0M12 17.500V21M9 21h6M4 4l16 16"/>',
+  door:'<path d="M12 3l7 3v5c0 4.500-3 8-7 10-4-2-7-5.500-7-10V6z"/>',sos:'<path d="M12 3l9.500 17h-19z"/><path d="M12 10v4.500M12 17.500v.010"/>'};
+const gxSvg=k=>`<svg viewBox="0 0 24 24" aria-hidden="true">${GXI[k]}</svg>`;
+const GX_ACC=[['open','Open','Every radio may select the group.'],['allow','Only these','Only the listed radios may select the group. Everyone else is refused.'],['block','Block these','Every radio except the listed ones may select the group.']];
+const GX_TALK=[['all','Everyone','Every radio on the group may talk.'],['only','Only these','Only the listed radios get the floor. Everyone else on the group listens.'],['not','Not these','The listed radios only listen. Everyone else may talk.'],['none','Nobody','Listen only: nobody gets the floor.']];
+// An entry of a list is an ISSI or the name of an ISSI group; gxCount = the radios behind a list.
+const gxGrp=t=>(D.igroups||{})[t];
+const gxCount=l=>{const s=new Set();for(const t of l){const m=gxGrp(t);if(m)m.forEach(i=>s.add(String(i)));else s.add(String(t));}return s.size;};
+// The same chip field outside the group dialog: UI.cf[w]={list,kind:'issi'|'gssi',color,ph,groups,add,del,sync,after}.
+// groups: an ISSI group can be picked and adds its radios. add(tokens)/del(token): the page saves at once and
+// draws again; without them the list is kept here (sync: id of a hidden input that gets the list as text).
+const GXS={sug:null,t:null};
+const gxO=w=>(UI.cf||{})[w]||null;
+const gxL=w=>gxO(w)?gxO(w).list:UI.gx.lists[w];
+const gxColor=w=>gxO(w)?gxO(w).color||'--accent':w==='grp'?'--accent':w==='acc'?(UI.gx.acc==='block'?'--warn':'--accent'):(UI.gx.talk==='not'?'--warn':'--ok');
+const gxShown=w=>w==='acc'?UI.gx.acc!=='open':['only','not'].includes(UI.gx.talk);
+const gxName=(w,i)=>gxO(w)&&gxO(w).kind==='gssi'?(D.gssi||{})[i]||'':nameOf(i);
+function gxBox(w){const o=gxO(w),L=gxL(w);const c=gxColor(w);const gs=o&&o.kind==='gssi';
+  const ph=o?o.ph||(gs?'GSSI or group name…':o.groups?'ISSI, call sign or ISSI group…':'ISSI or call sign…'):UI.gx.only?'ISSI or call sign…':'ISSI, call sign or ISSI group…';
+  return `<div class="gx-box" style="--c:var(${c})${o?';margin:0':''}"><div class="gx-list" onclick="$('gx-in-${w}').focus()">${L.map(i=>!o&&gxGrp(i)?`<span class="gx-chip g" title="${gxGrp(i).join(', ')}">${gxSvg('all')}${esc(i)}<i>${gxGrp(i).length} radio${gxGrp(i).length===1?'':'s'}</i><button type="button" aria-label="Remove ${esc(i)}" onclick="event.stopPropagation();gxDel('${w}','${esc(i)}')">×</button></span>`:`<span class="gx-chip">${esc(i)}${gxName(w,i)?`<i>${esc(gxName(w,i))}</i>`:''}<button type="button" aria-label="Remove ${esc(i)}" onclick="event.stopPropagation();gxDel('${w}','${esc(i)}')">×</button></span>`).join('')}<input class="gx-add" id="gx-in-${w}" autocomplete="off" placeholder="${L.length?'Add '+ph:ph}" aria-label="${gs?'Add GSSI or group name':'Add ISSI or call sign'}" oninput="gxInput('${w}')" onkeydown="gxKey(event,'${w}')" onblur="setTimeout(()=>gxSugOff('${w}'),150)"></div><div id="gx-sug-${w}"></div></div>`;}
+// A chip field of a page or dialog (not the group dialog): the box in its slot, with the hidden input in step.
+const cfBox=w=>`<div id="gx-slot-${w}">${gxBox(w)}</div>`;
+function gxRe(w,focus){const o=gxO(w);if(!o){gxDraw(focus===false?null:w);return;}
+  if(o.sync&&$(o.sync))$(o.sync).value=o.list.join(', ');if(o.after)o.after(o.list);
+  const sl=$('gx-slot-'+w);if(sl){sl.innerHTML=gxBox(w);if(focus!==false&&$('gx-in-'+w))$('gx-in-'+w).focus();}}
+// Text still in a chip field when its form is saved: taken as numbers; false = something is not a number.
+function gxFlush(w){const el=$('gx-in-'+w);if(!el||!el.value.trim())return true;const t=el.value.trim().split(/[\s,;]+/);if(!t.every(x=>gxTok(x,w)))return false;el.value='';gxAdd(w,t);return true;}
+function gxDraw(focus){const g=UI.gx;if(!g||!$('gx-dyn'))return;const ro=!(D.who&&D.who.admin);
+  if(g.only){$('gx-dyn').innerHTML=`<div class="gx-sec" style="--c:var(--accent);padding-top:14px">${gxBox('grp')}</div><div class="gx-sum"><span class="gx-p" style="--c:var(--accent)">${gxSvg('all')}${g.lists.grp.length} radio${g.lists.grp.length===1?'':'s'} in this group</span></div>`;if(focus&&$('gx-in-'+focus))$('gx-in-'+focus).focus();return;}
+  const tiles=(opts,cur,w,c)=>`<div class="gx-tiles" role="radiogroup" style="grid-template-columns:repeat(${opts.length},1fr);--c:var(${c})">${opts.map(([v,l])=>`<button type="button" class="gx-t" role="radio" aria-checked="${cur===v}" ${ro?'disabled':''} onclick="gxSet('${w}','${v}')">${gxSvg(v)}<span>${l}</span></button>`).join('')}</div>`;
+  const nA=gxCount(g.lists.acc),nT=gxCount(g.lists.talk);
+  const sumA={open:'Everyone may select',allow:`${nA} radio${nA===1?'':'s'} may select`,block:`All but ${nA} may select`}[g.acc];
+  const sumT={all:'Everyone talks',only:`${nT} radio${nT===1?'':'s'} talk${nT===1?'s':''}`,not:`${nT} radio${nT===1?'':'s'} listen only`,none:'Nobody talks'}[g.talk];
+  $('gx-dyn').innerHTML=`<div class="gx-sec" style="--c:var(${gxColor('acc')})"><div class="gx-h"><span class="gx-ic">${gxSvg('door')}</span><span><b>Access</b><span class="s">Who may select the group</span></span></div>
+    ${tiles(GX_ACC,g.acc,'acc',gxColor('acc'))}<div class="gx-d">${GX_ACC.find(x=>x[0]===g.acc)[2]}</div>${gxShown('acc')?gxBox('acc'):''}</div>
+   <div class="gx-sec" style="--c:var(${gxColor('talk')})"><div class="gx-h"><span class="gx-ic">${gxSvg('only')}</span><span><b>Talk</b><span class="s">Who may press PTT</span></span></div>
+    ${tiles(GX_TALK,g.talk,'talk',gxColor('talk'))}<div class="gx-d">${GX_TALK.find(x=>x[0]===g.talk)[2]}</div>${gxShown('talk')?gxBox('talk'):''}</div>
+   <div class="gx-sum" aria-live="polite"><span class="gx-p" style="--c:var(${g.acc==='block'?'--warn':'--accent'})">${gxSvg('not')}${sumA}</span><span class="gx-p" style="--c:var(${g.talk==='none'||g.talk==='not'?'--warn':'--ok'})">${gxSvg(g.talk==='none'?'none':'only')}${sumT}</span><span class="gx-p" style="--c:var(--danger)">${gxSvg('sos')}Emergency always passes</span></div>`;
+  if(focus&&$('gx-in-'+focus))$('gx-in-'+focus).focus();}
+function gxSet(w,v){const g=UI.gx;if(w==='acc')g.acc=v;else g.talk=v;gxDraw(gxShown(w)?w:null);}
+const gxOk=t=>/^\d{1,8}$/.test(t)&&+t>=1&&+t<=16777215;
+const gxGrpOk=w=>gxO(w)?!!gxO(w).groups:!UI.gx.only;
+const gxTok=(t,w)=>gxOk(t)||(gxGrpOk(w)&&!!gxGrp(t));const gxNorm=t=>gxOk(t)?String(+t):t;
+function gxAdd(w,list){const o=gxO(w),L=gxL(w);const fresh=[];
+  for(let t of [].concat(list).map(String)){if(!gxTok(t,w))continue;
+    // Outside the group dialog an ISSI group adds its radios (the list itself holds only numbers).
+    for(const x of (o&&gxGrp(t)?gxGrp(t).map(String):[gxNorm(t)]))if(!L.includes(x)&&!fresh.includes(x))fresh.push(x);}
+  GXS.sug=null;
+  if(o&&o.add){if(fresh.length)o.add(fresh);return fresh.length;}
+  L.push(...fresh);gxRe(w);return fresh.length;}
+function gxDel(w,i){const o=gxO(w);if(o&&o.del){o.del(i);return;}if(o)o.list=o.list.filter(x=>x!==i);else UI.gx.lists[w]=UI.gx.lists[w].filter(x=>x!==i);gxRe(w);}
+function gxSugOff(w){const b=$('gx-sug-'+w);if(b)b.innerHTML='';GXS.sug=null;}
+function gxSugDraw(w){const b=$('gx-sug-'+w);if(!b)return;const it=GXS.sug&&GXS.sug.w===w?GXS.sug.items:[];const gs=gxO(w)&&gxO(w).kind==='gssi';
+  if(!it.length){b.innerHTML=GXS.sug&&GXS.sug.w===w&&GXS.sug.none?`<div class="gx-sug"><div class="mut" style="padding:7px 9px;font-size:12.5px">${gs?'No group with this name. Enter its GSSI.':'No radio with this name or call sign. Enter its ISSI.'}</div></div>`:'';return;}
+  const grp=it.filter(x=>x.group);
+  const same={};if(!gs)it.filter(x=>!x.group).forEach(x=>{const k=(x.name||'').trim().split(/\s+/)[0].toUpperCase();if(k)(same[k]=same[k]||[]).push(x.issi);});const multi=Object.entries(same).sort((x,y)=>y[1].length-x[1].length).find(([n,l])=>l.length>1);
+  b.innerHTML=`<div class="gx-sug" role="listbox">${multi?`<button type="button" role="option" onmousedown="event.preventDefault();gxAdd('${w}',[${multi[1].join(',')}])"><span class="chip a">All ${multi[1].length}</span><span>${esc(multi[0])}</span></button>`:''}${grp.map(x=>`<button type="button" role="option" onmousedown="event.preventDefault();gxAdd('${w}',['${x.group}'])"><span class="chip a">ISSI group</span><span class="m">${esc(x.group)}</span><span class="sp"></span><span class="mut">${x.n} radio${x.n===1?'':'s'}</span></button>`).join('')}${it.filter(x=>!x.group).map((x,k)=>`<button type="button" role="option" class="${k===0&&!multi&&!grp.length?'on':''}" onmousedown="event.preventDefault();gxAdd('${w}',[${x.issi}])"><span class="m">${x.issi}</span><span>${esc(x.name||'')}</span>${x.src==='dir'&&!gs?'<span class="sp"></span><span class="chip i">Directory</span>':''}</button>`).join('')}</div>`;}
+function gxInput(w){const el=$('gx-in-'+w);const v=el.value;const gs=gxO(w)&&gxO(w).kind==='gssi';
+  if(/[\s,;]/.test(v)){const t=v.split(/[\s,;]+/).filter(Boolean);const good=t.filter(x=>gxTok(x,w));const rest=t.filter(x=>!gxTok(x,w));
+    if(good.length){gxAdd(w,good);const e2=$('gx-in-'+w);if(e2)e2.value=rest.join(' ');if(!rest.length||!e2)return;}}
+  const q=($('gx-in-'+w)||el).value.trim();clearTimeout(GXS.t);if(q.length<2||/^\d+$/.test(q)&&q.length>6){gxSugOff(w);return;}
+  GXS.t=setTimeout(async()=>{const have=new Set(gxL(w));const lq=q.toLowerCase();
+    const local=Object.entries((gs?D.gssi:D.issi)||{}).filter(([i,n])=>!have.has(i)&&(n.toLowerCase().includes(lq)||i.startsWith(q))).slice(0,8).map(([i,n])=>({issi:+i,name:n,src:'dir'}));
+    let db=[];if(!gs&&!/^\d+$/.test(q)){try{db=await getJ('/api/callsigns/search?q='+encodeURIComponent(q));}catch(e){}}
+    if(!$('gx-in-'+w)||$('gx-in-'+w).value.trim()!==q)return;
+    const seen=new Set(local.map(x=>x.issi));const key=x=>(x.name||'').trim().split(/\s+/)[0].toUpperCase();
+    const groups=!gxGrpOk(w)?[]:Object.keys(D.igroups||{}).filter(n=>!have.has(n)&&n.toLowerCase().includes(lq)).slice(0,6).map(n=>({group:n,n:D.igroups[n].length}));
+    const items=groups.concat(local.concat(db.filter(x=>!seen.has(x.issi)&&!have.has(String(x.issi)))).slice(0,14).sort((x,y)=>key(x)<key(y)?-1:key(x)>key(y)?1:x.issi-y.issi));
+    GXS.sug={w,items,none:!items.length&&!/^\d+$/.test(q)};gxSugDraw(w);},180);}
+function gxKey(e,w){const el=e.target,o=gxO(w);
+  if(e.key==='Enter'){e.preventDefault();const v=el.value.trim();if(gxTok(v,w)){gxAdd(w,[v]);}else if(GXS.sug&&GXS.sug.w===w&&GXS.sug.items.length){const f=GXS.sug.items[0];gxAdd(w,[f.group||f.issi]);}return;}
+  if(e.key==='Backspace'&&!el.value&&gxL(w).length&&!(o&&o.del)){gxL(w).pop();gxRe(w);}
+  if(e.key==='Escape'&&GXS.sug){e.stopPropagation();gxSugOff(w);}}
 async function saveName(){
   const K=UI.edK||dirK();const m=$('sheet-msg');const issi=$('in-issi').value.trim(),name=$('in-name').value.trim();
   let acc=null,added=[];
-  if(K==='gssi'){const b=document.querySelector('#in-acc button[aria-pressed="true"]');const v=b?b.dataset.v:'open';
-    const rx=$('in-rx').getAttribute('aria-checked')==='true';
-    acc={gssi:issi,mode:v==='block'?'block':'allow',issis:v==='open'?'':$('in-acc-list').value,rx_only:rx,rx_only_issis:rx?$('in-rx-list').value:''};
-    if(v!=='open'&&!acc.issis.trim()){m.className='msg err';m.textContent='Enter at least one ISSI, or choose Open.';return;}
-    // Only these + listen-only ISSIs: a listener must be admitted to listen, so add the missing ones to the allowed ISSIs.
-    if(v==='allow'&&rx){const sp=t=>t.split(/[\s,;]+/).filter(Boolean),have=sp(acc.issis),miss=sp(acc.rx_only_issis).filter(i=>!have.includes(i));
-      if(miss.length){acc.issis=have.concat(miss).join(', ');added=miss;}}}
+  if(K==='gssi'){const g=UI.gx,v=g.acc,t=g.talk;
+    // Text still in a field: take it as ISSIs.
+    for(const w of ['acc','talk']){const el=$('gx-in-'+w);if(el&&el.value.trim()){const left=el.value.trim().split(/[\s,;]+/);if(!left.every(x=>gxTok(x,w))){m.className='msg err';m.textContent=`"${el.value.trim()}" is not an ISSI or ISSI group: pick a radio from the list or enter its number.`;return;}g.lists[w].push(...left.map(gxNorm).filter(x=>!g.lists[w].includes(x)));}}
+    let al=v==='open'?[]:g.lists.acc.slice();const tl=['only','not'].includes(t)?g.lists.talk.slice():[];
+    if(v!=='open'&&!al.length){m.className='msg err';m.textContent='Access: add at least one radio, or choose Open.';return;}
+    if(['only','not'].includes(t)&&!tl.length){m.className='msg err';m.textContent=t==='only'?'Talk: add at least one radio that may talk, or choose Everyone.':'Talk: add at least one radio, or choose Nobody.';return;}
+    // Only these (access) + a talk list: a radio on it must be admitted, so add the missing ones.
+    if(v==='allow'&&tl.length){const inA=new Set();al.forEach(t=>(gxGrp(t)||[t]).forEach(i=>inA.add(String(i))));const miss=tl.filter(t=>!al.includes(t)&&!(gxGrp(t)||[t]).every(i=>inA.has(String(i))));if(miss.length){al=al.concat(miss);added=miss;}}
+    if(v==='block'&&t==='only'){const both=tl.filter(i=>al.includes(i));if(both.length){m.className='msg err';m.textContent=`${both.join(', ')}: blocked from the group and on the talk list. Take it off one of them.`;return;}}
+    acc={gssi:issi,mode:v==='block'?'block':'allow',issis:al.join(', '),rx_only:t==='not'||t==='none',rx_only_issis:t==='not'?tl.join(', '):'',talk_issis:t==='only'?tl.join(', '):''};}
   const had=(D[K]||{})[issi]||'';
   const kind=K==='issi'?kindPicked():null,kindChanged=!!kind&&kind!==(kindOver(issi)||'auto');
   if(!name&&kindChanged&&!had){m.className='msg mut';m.textContent='Saving…';
     try{D.ikind=await postJ('/api/issi-kinds/set',{issi,kind});closeSheet();setMsg('issi-msg','ok',`${issi}: ${kind}.`);render(true);}catch(e){m.className='msg err';m.textContent=e.message;}return;}
-  if(!name&&!(K==='gssi'&&(had||acc.issis.trim()||acc.rx_only||(D.access||{})[issi]))){m.className='msg err';m.textContent='Enter a name (or delete it in the list).';return;}
+  if(!name&&!(K==='gssi'&&(had||acc.issis.trim()||acc.rx_only||acc.talk_issis||(D.access||{})[issi]))){m.className='msg err';m.textContent='Enter a name (or delete it in the list).';return;}
   m.className='msg mut';m.textContent='Saving…';
   try{
     if(name||had)D[K]=await postJ(DIR[K].api+'/set',{issi,name});
     if(kindChanged)D.ikind=await postJ('/api/issi-kinds/set',{issi,kind});
     if(acc){D.access=await postJ('/api/group-access/set',acc);D.tg=await getJ('/api/talkgroups').catch(()=>D.tg);}
-    closeSheet();setMsg(UI.edFrom||'issi-msg','ok',`${issi} saved.`+(added.length?` ${added.join(', ')} also added to the allowed ISSIs (listen only).`:''));render(true);
+    closeSheet();setMsg(UI.edFrom||'issi-msg','ok',`${issi} saved.`+(added.length?` ${added.join(', ')} also added to the radios that may select the group.`:''));render(true);
   }catch(e){m.className='msg err';m.textContent=e.message;}
 }
 // Managed talkgroups (Routing page): one card that folds to a thin bar. Off it starts folded (open it to
@@ -2685,7 +2833,7 @@ function tgCard(adm,pools){
   return `<div class="card${open?'':' shut'}"><div class="ch tgh" role="button" tabindex="0" aria-expanded="${open}" onclick="UI.tgOpen=!(${open});render(true)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}">
     <span class="chev" aria-hidden="true">▸</span><h2>Managed talkgroups</h2><span class="cnt">${n} allowed</span>${tg.managed?'<span class="chip a">on</span>':'<span class="chip i">off</span>'}<span onclick="event.stopPropagation()">${helpBtn('tgm')}</span><span class="sp"></span>
     <label style="display:flex;gap:10px;align-items:center;font-size:13px;font-weight:600" onclick="event.stopPropagation()"><button class="tog" role="switch" aria-checked="${!!tg.managed}" ${adm?'':'disabled'} onclick="setManaged(this.getAttribute('aria-checked')!=='true')"></button><span class="hide-s">Only allowed talkgroups</span></label></div>
-   ${helpNote('tgm','<b>Managed talkgroups</b>: a closed set of talkgroups. Switched on, radios may only use the allowed groups: the ones in this list, every group of a talkgroup pool or linked talkgroup, and every group with the access <i>Only these</i> (only the listed ISSIs may use it anyway); these are marked <i>automatic</i>. The badges show the access rules of a group (<i>Only N ISSIs</i>, <i>N blocked</i>, <i>RX only</i>); <i>Edit</i> or <i>Rules</i> opens the same dialog as on the Directory page. The server records no affiliation to any other group and drops its group calls (emergency calls pass); radios already on such a group are dropped from it, and a FlowStation with <code>group-access</code> refuses the attachment on the air. Switched off, every group is open as before and the list is kept, so it can be prepared first. A name given with <i>Allow</i> goes to the Directory. <i>Saved TGs on server</i> lists groups the server knows (with a name or access entry on the Directory page, in use now, or refused) that are not allowed yet. Written to the config file (<code>[talkgroups]</code>), no restart.')}
+   ${helpNote('tgm','<b>Managed talkgroups</b>: a closed set of talkgroups. Switched on, radios may only use the allowed groups: the ones in this list, every group of a talkgroup pool or linked talkgroup, and every group with the access <i>Only these</i> (only the listed ISSIs may use it anyway); these are marked <i>automatic</i>. The badges show the access rules of a group (<i>Only N ISSIs</i>, <i>N blocked</i>, <i>N may talk</i>, <i>RX only</i>); <i>Edit</i> or <i>Rules</i> opens the same dialog as on the Directory page. The server records no affiliation to any other group and drops its group calls (emergency calls pass); radios already on such a group are dropped from it, and a FlowStation with <code>group-access</code> refuses the attachment on the air. Switched off, every group is open as before and the list is kept, so it can be prepared first. A name given with <i>Allow</i> goes to the Directory. <i>Saved TGs on server</i> lists groups the server knows (with a name or access entry on the Directory page, in use now, or refused) that are not allowed yet. Written to the config file (<code>[talkgroups]</code>), no restart.')}
    ${open?`${adm?`<div class="tgadd"><input class="f" id="tg-gssi" placeholder="GSSI" inputmode="numeric" style="width:110px" onkeydown="if(event.key==='Enter')allowTg($('tg-gssi').value,$('tg-name').value)"><input class="f" id="tg-name" maxlength="60" placeholder="Name (optional, goes to the Directory)" style="flex:1;min-width:160px" onkeydown="if(event.key==='Enter')allowTg($('tg-gssi').value,$('tg-name').value)"><button class="btn pri" onclick="allowTg($('tg-gssi').value,$('tg-name').value)">${ic('plus')}Allow</button></div>`:''}
    ${rows.length?`<div class="tw"><table class="tgt">${cols}<thead><tr><th>GSSI</th><th>Name</th><th class="hide-s">Now</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`:`<div class="empty">No talkgroups allowed yet${tg.managed?': radios can use none (except emergency calls)':''}.</div>`}
    <details class="tgsaved" ${UI.tgSaved?'open':''} ontoggle="UI.tgSaved=this.open"><summary>Saved TGs on server <span class="cnt" style="font:600 11.5px var(--mono);color:var(--text3)">${saved.length} not allowed</span></summary>
@@ -3008,15 +3156,13 @@ async function haSave(){
 R.settings=()=>{
   if(!D.who.admin)return adminOnly('Server settings');
   const b=D.blk,a=D.allow,l=D.btsLocs;if(!b||!a||!l)return loading;
-  const issiRows=(list,btn,fn,empty)=>list.map(i=>`<tr><td class="m"><b>${issiTxt(i)}</b></td><td style="text-align:right"><button class="btn" onclick="${fn}(${i})">${btn}</button></td></tr>`).join('')||`<tr><td colspan="2" class="mut">${empty}</td></tr>`;
+  UI.cf=Object.assign(UI.cf||{},{'blk':{list:b.map(String),kind:'issi',color:'--warn',groups:true,ph:'ISSI, call sign or ISSI group to block…',add:t=>issiMany('blacklist','POST',t),del:i=>issiMany('blacklist','DELETE',[i])}});UI.cf=Object.assign(UI.cf||{},{'alw':{list:a.issis.map(String),kind:'issi',color:'--accent',groups:true,ph:'ISSI, call sign or ISSI group to admit…',add:t=>issiMany('allowlist','POST',t),del:i=>issiMany('allowlist','DELETE',[i])}});
   const alState=a.enabled?(a.issis.length?`<span class="chip a">Enforced</span> ${a.issis.length} ISSI${a.issis.length===1?'':'s'} admitted, every other radio is barred.`:'<span class="chip d">Enforced, empty</span> Every radio is barred until one is admitted.'):'<span class="chip i">Not enforced</span> The list is kept, every radio may communicate.';
   return `<div class="card"><div class="ch"><h2>ISSI block list</h2><span class="cnt">${b.length}</span>${helpBtn('blk')}</div>${helpNote('blk','A blocked ISSI cannot transmit to groups, make or receive individual calls, or send or receive SDS through this server. Ambience listening (SS-AL) and LIP position reports still work, and it can still register. Applies at once, no restart (<code>[blacklist]</code>).')}
-    <div class="tgadd"><input class="f" id="blk-issi" placeholder="ISSI to block, e.g. 4013" inputmode="numeric" style="flex:1;min-width:160px" onkeydown="if(event.key==='Enter')issiList('blacklist','POST',this.value)"><button class="btn pri" onclick="issiList('blacklist','POST',$('blk-issi').value)">${ic('plus')}Block</button></div>
-    <div class="tw"><table><tbody>${issiRows(b,'Unblock','unblockIssi','No ISSI is blocked')}</tbody></table></div>${msgDiv('blk-msg','padding:12px 18px')}</div>
+    <div style="padding:14px 18px 4px">${cfBox('blk')}${b.length?'':'<div class="mut" style="font-size:12.5px;margin-top:8px">No ISSI is blocked</div>'}</div>${msgDiv('blk-msg','padding:12px 18px')}</div>
    <div class="card"><div class="ch"><h2>ISSI allow list</h2><span class="cnt">${a.issis.length}</span>${helpBtn('alw')}<span class="sp"></span><label style="display:flex;gap:10px;align-items:center;font-size:13px;font-weight:600">Enforce<button class="tog" role="switch" aria-checked="${!!a.enabled}" aria-label="Enforce the allow list" onclick="allowEnforce(this.getAttribute('aria-checked')!=='true')"></button></label></div>${helpNote('alw','The closed-network counterpart of the block list: while enforced, only the listed ISSIs may transmit to groups, make or receive individual calls, or send or receive SDS through this server, whichever station they are on. Any other radio is barred like a blocked one (SS-AL, LIP and emergency calls still pass, and it can still register). The block list applies on top. Applies at once, no restart.')}
     <div class="svc">${alState}</div>
-    <div class="tgadd"><input class="f" id="al-issi" placeholder="ISSI to admit, e.g. 4013" inputmode="numeric" style="flex:1;min-width:160px" onkeydown="if(event.key==='Enter')issiList('allowlist','POST',this.value)"><button class="btn pri" onclick="issiList('allowlist','POST',$('al-issi').value)">${ic('plus')}Admit</button></div>
-    <div class="tw"><table><tbody>${issiRows(a.issis,'Remove','disallowIssi','No ISSI is on the allow list')}</tbody></table></div>${msgDiv('al-msg','padding:12px 18px')}</div>
+    <div style="padding:14px 18px 4px">${cfBox('alw')}${a.issis.length?'':'<div class="mut" style="font-size:12.5px;margin-top:8px">No ISSI is on the allow list</div>'}</div>${msgDiv('al-msg','padding:12px 18px')}</div>
    <div class="card"><div class="ch"><h2>Station positions (static)</h2><span class="cnt">${l.length}</span>${helpBtn('btsl')}<span class="sp"></span><a data-go="accounts" href="#accounts">Accounts ›</a></div>${helpNote('btsl','Configured names and positions of stations by Brew login (<code>[bts_locations]</code>), shown on the map. A position a station reports over telemetry, or one relayed by another server, comes first. Usually set together with the login on the <a data-go="accounts" href="#accounts">Accounts</a> page. Saving restarts the server.')}
     <div class="tw"><table><thead><tr><th>Login</th><th>Name</th><th>Position</th><th></th></tr></thead><tbody>
     ${l.map(x=>`<tr><td class="m"><b>${esc(x.username)}</b></td><td>${esc(x.name)}</td><td class="m" style="font-size:12px">${(+x.lat).toFixed(4)}, ${(+x.lon).toFixed(4)}</td><td style="text-align:right"><button class="btn danger" onclick="btsLocDel('${esc(x.username)}')">Delete</button></td></tr>`).join('')||'<tr><td colspan="4" class="mut">No static station positions</td></tr>'}
@@ -3140,6 +3286,11 @@ async function issiList(which,method,v){const i=parseInt(String(v).trim(),10);co
   try{await api(`/api/config/${which}/${i}`,{method});setMsg(msg,'ok','Applied at once.');}catch(e){setMsg(msg,'err',e.message);}
   [D.blk,D.allow]=await Promise.all([getJ('/api/config/blacklist'),getJ('/api/config/allowlist')]);render(true);}
 const unblockIssi=i=>issiList('blacklist','DELETE',i),disallowIssi=i=>issiList('allowlist','DELETE',i);
+// Several ISSIs at once (chips: a call sign with several radios, an ISSI group, a pasted list).
+async function issiMany(which,method,list){const msg=which==='blacklist'?'blk-msg':'al-msg';let n=0,err='';
+  for(const i of list){try{await api(`/api/config/${which}/${+i}`,{method});n++;}catch(e){err=e.message;break;}}
+  setMsg(msg,err?'err':'ok',err?(n?`${n} applied, then: ${err}`:err):method==='DELETE'?`${list[0]} removed.`:n===1?`${list[0]} added, applied at once.`:`${n} ISSIs added, applied at once.`);
+  [D.blk,D.allow]=await Promise.all([getJ('/api/config/blacklist'),getJ('/api/config/allowlist')]);render(true);const el=$('gx-in-'+(which==='blacklist'?'blk':'alw'));if(el&&method==='POST')el.focus();}
 async function allowEnforce(v){
   if(v&&D.allow&&!D.allow.issis.length&&!confirm('The allow list is empty: enforcing it bars every radio until one is admitted. Enforce anyway?'))return;
   try{await api('/api/config/allowlist/enabled',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({enabled:v})});setMsg('al-msg','ok','Applied at once.');}catch(e){setMsg('al-msg','err',e.message);}
@@ -3403,7 +3554,31 @@ mod tests {
         assert!(card.contains("onlyThese(acc[k])"), "Only these groups are allowed automatically");
         assert!(card.contains("editName('${k}','gssi')") && card.contains(">Rules</button>"), "Edit / Rules opens the Directory dialog");
         assert!(PAGE_HTML.contains("function editName(k,kind){"));
-        assert!(PAGE_HTML.contains("if(v==='allow'&&rx){"), "listen-only ISSIs are added to an allow list");
+        assert!(PAGE_HTML.contains("if(v==='allow'&&tl.length){"), "talkers and listeners are added to an allow list");
+        assert!(PAGE_HTML.contains("talk_issis:t==='only'?tl.join(', '):''"), "Only these may talk is saved as the talkers list");
+        assert!(PAGE_HTML.contains("/api/callsigns/search?q="), "the ISSI field finds radios by call sign");
+    }
+
+    /// The chip field of the group dialog is used wherever a list of ISSIs
+    /// or GSSIs is entered.
+    #[test]
+    fn issi_and_gssi_lists_are_chip_fields() {
+        for slot in ["cfBox('blk')", "cfBox('alw')", "cfBox('pool')"] {
+            assert!(PAGE_HTML.contains(slot), "{slot}");
+        }
+        assert!(PAGE_HTML.contains("<input type=\"hidden\" id=\"pe-groups\"") && PAGE_HTML.contains("if(!gxFlush('pool'))"), "the pool form still reads its groups from pe-groups");
+        assert!(PAGE_HTML.contains("list=\"issi-dl\" oninput=\"issiDl(this)\""), "Radio Control fields find a radio by name");
+        assert!(PAGE_HTML.contains("for(const x of (o&&gxGrp(t)?gxGrp(t).map(String):[gxNorm(t)]))"), "outside the group dialog an ISSI group adds its radios");
+    }
+
+    /// ISSI groups: a tab on the Directory page, and their names as chips in
+    /// the lists of a talkgroup.
+    #[test]
+    fn issi_groups_have_a_directory_tab_and_chips() {
+        assert!(PAGE_HTML.contains("['igrp','ISSI groups']") && PAGE_HTML.contains("if(UI.filter.dirk==='igrp')return igRender();"));
+        assert!(PAGE_HTML.contains("getJ('/api/issi-groups')") && PAGE_HTML.contains("postJ('/api/issi-groups/set'"));
+        assert!(PAGE_HTML.contains("const gxTok=(t,w)=>gxOk(t)||(gxGrpOk(w)&&!!gxGrp(t));"), "a list entry is an ISSI or a group; a group holds only ISSIs");
+        assert!(PAGE_HTML.contains("<span class=\"chip a\">ISSI group</span>"), "groups are offered while typing");
     }
 
     /// The former classic sub-pages are native pages now: no frame, a renderer each, the SIP

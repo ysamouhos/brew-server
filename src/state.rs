@@ -389,6 +389,8 @@ pub struct AppState {
     pub gssi_names: std::sync::RwLock<std::collections::BTreeMap<String, String>>,
     /// `[group_access]` as it is right now (see `group_access`).
     pub group_access: std::sync::RwLock<std::collections::BTreeMap<String, crate::config::GroupAccessConfig>>,
+    /// `[issi_groups]` as it is right now (see `group_access`).
+    pub issi_groups: std::sync::RwLock<std::collections::BTreeMap<String, Vec<u32>>>,
     /// `[talkgroups]` as it is right now (managed switch, allowed and hidden groups).
     pub talkgroups: std::sync::RwLock<crate::config::TalkgroupsConfig>,
     /// `[callsign_db]` as it is right now, and the loaded list.
@@ -449,14 +451,30 @@ impl AppState {
     /// talkgroups only a listed group)?
     pub fn group_permits(&self, gssi: u32, issi: u32) -> bool {
         self.group_admitted(gssi)
-            && self.group_access.read().map_or(true, |g| g.get(&gssi.to_string()).is_none_or(|a| a.permits(issi)))
+            && self.group_rule(gssi).is_none_or(|a| a.permits(issi))
     }
 
     /// May `issi` talk on `gssi` (`[group_access]`: admitted and not RX only;
     /// with managed talkgroups only on a listed group)?
     pub fn group_may_talk(&self, gssi: u32, issi: u32) -> bool {
         self.group_admitted(gssi)
-            && self.group_access.read().map_or(true, |g| g.get(&gssi.to_string()).is_none_or(|a| a.may_talk(issi)))
+            && self.group_rule(gssi).is_none_or(|a| a.may_talk(issi))
+    }
+
+    /// The rule of `gssi` with its ISSI groups written out (`None` = open).
+    pub fn group_rule(&self, gssi: u32) -> Option<crate::config::GroupAccessConfig> {
+        let rule = self.group_access.read().ok()?.get(&gssi.to_string())?.clone();
+        if rule.issi_groups.is_empty() && rule.rx_only_groups.is_empty() && rule.talk_groups.is_empty() {
+            return Some(rule);
+        }
+        Some(rule.expanded(&*self.issi_groups.read().ok()?))
+    }
+
+    /// `[group_access]` with the ISSI groups written out: what is checked
+    /// and what a Basestation gets.
+    pub fn group_rules(&self) -> std::collections::BTreeMap<String, crate::config::GroupAccessConfig> {
+        let groups = self.issi_groups.read().map(|g| g.clone()).unwrap_or_default();
+        self.group_access.read().map(|g| g.iter().map(|(k, a)| (k.clone(), a.expanded(&groups))).collect()).unwrap_or_default()
     }
 
     /// Whether managed talkgroups are on (`[talkgroups] managed`).
@@ -484,7 +502,7 @@ impl AppState {
     /// Groups with an allow list (`[group_access]` mode allow, ISSIs listed).
     pub fn only_these_groups(&self) -> Vec<u32> {
         self.group_access.read().map(|g| g.iter()
-            .filter(|(_, a)| a.mode == crate::config::GroupAccessMode::Allow && !a.issis.is_empty())
+            .filter(|(_, a)| a.mode == crate::config::GroupAccessMode::Allow && !(a.issis.is_empty() && a.issi_groups.is_empty()))
             .filter_map(|(k, _)| k.parse().ok()).collect()).unwrap_or_default()
     }
 
@@ -591,6 +609,7 @@ impl AppState {
         if let Ok(n) = self.issi_kinds.read() { cfg.issi_kinds = n.clone(); }
         if let Ok(n) = self.gssi_names.read() { cfg.gssi_names = n.clone(); }
         if let Ok(g) = self.group_access.read() { cfg.group_access = g.clone(); }
+        if let Ok(g) = self.issi_groups.read() { cfg.issi_groups = g.clone(); }
         if let Ok(t) = self.talkgroups.read() { cfg.talkgroups = t.clone(); }
         if let Ok(c) = self.callsign_cfg.read() { cfg.callsign_db = c.clone(); }
         if let Ok(m) = self.map_cfg.read() { cfg.map = *m; }
@@ -661,6 +680,7 @@ impl AppState {
         let issi_kinds = config.issi_kinds.clone();
         let gssi_names = config.gssi_names.clone();
         let group_access = config.group_access.clone();
+        let issi_groups = config.issi_groups.clone();
         let talkgroups = config.talkgroups.clone();
         let callsign_cfg = config.callsign_db.clone();
         let callsign_db = crate::callsign_db::Db::default();
@@ -703,6 +723,7 @@ impl AppState {
                 issi_kinds: std::sync::RwLock::new(issi_kinds),
                 gssi_names: std::sync::RwLock::new(gssi_names),
                 group_access: std::sync::RwLock::new(group_access),
+                issi_groups: std::sync::RwLock::new(issi_groups),
                 talkgroups: std::sync::RwLock::new(talkgroups),
                 callsign_cfg: std::sync::RwLock::new(callsign_cfg),
                 map_cfg: std::sync::RwLock::new(map_cfg),

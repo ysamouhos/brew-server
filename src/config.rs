@@ -76,6 +76,10 @@ pub struct Config {
     /// `[group_access."GSSI"]`: which radios may use a group. No entry (or an
     /// empty list) = open to everyone. See `group_access`.
     pub group_access: std::collections::BTreeMap<String, GroupAccessConfig>,
+    /// `[issi_groups]`: named lists of radios (`TMOAut_Team = [2320972, ..]`)
+    /// that a `[group_access]` entry can name instead of single ISSIs.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub issi_groups: std::collections::BTreeMap<String, Vec<u32>>,
     /// `[talkgroups]`: managed talkgroups (only listed groups may be used)
     /// and groups hidden from the Directory page. See `group_access`.
     pub talkgroups: TalkgroupsConfig,
@@ -100,6 +104,8 @@ pub struct Config {
 /// affiliate to it and talk on it, `mode = "block"` keeps the listed ISSIs
 /// out. An empty list leaves the group open. `rx_only` makes radios listeners
 /// only: all of them when `rx_only_issis` is empty, else the listed ones.
+/// `talk_issis` (not empty) is the list of talkers: only these may talk, every
+/// other admitted radio listens.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(default)]
 pub struct GroupAccessConfig {
@@ -107,6 +113,16 @@ pub struct GroupAccessConfig {
     pub issis: Vec<u32>,
     pub rx_only: bool,
     pub rx_only_issis: Vec<u32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub talk_issis: Vec<u32>,
+    /// ISSI groups (`[issi_groups]`, by name) whose radios count as listed
+    /// in `issis`, in `rx_only_issis` and in `talk_issis`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub issi_groups: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rx_only_groups: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub talk_groups: Vec<String>,
 }
 
 /// `[talkgroups]`. `managed = true`: a closed set of talkgroups. Only an
@@ -245,12 +261,37 @@ pub enum GroupAccessMode {
 impl GroupAccessConfig {
     /// Nothing limited: no entry needed.
     pub fn is_open(&self) -> bool {
-        self.issis.is_empty() && !self.rx_only
+        self.issis.is_empty() && !self.rx_only && self.talk_issis.is_empty() && self.issi_groups.is_empty() && self.talk_groups.is_empty()
     }
 
-    /// May `issi` talk on the group (admitted and not a listener only)?
+    /// The rule with its ISSI groups written out: the radios of every named
+    /// group are added to the list that names it, and the names are gone.
+    /// This is what is checked and what a Basestation gets. A name that is
+    /// not in `groups` adds nothing (validation refuses such a config).
+    pub fn expanded(&self, groups: &std::collections::BTreeMap<String, Vec<u32>>) -> Self {
+        let merge = |list: &[u32], names: &[String]| {
+            let mut out = list.to_vec();
+            out.extend(names.iter().filter_map(|n| groups.get(n)).flatten().copied());
+            out.sort_unstable();
+            out.dedup();
+            out
+        };
+        Self {
+            mode: self.mode,
+            issis: merge(&self.issis, &self.issi_groups),
+            rx_only: self.rx_only,
+            rx_only_issis: merge(&self.rx_only_issis, &self.rx_only_groups),
+            talk_issis: merge(&self.talk_issis, &self.talk_groups),
+            ..Default::default()
+        }
+    }
+
+    /// May `issi` talk on the group (admitted, a listed talker when there is
+    /// such a list, and not a listener only)?
     pub fn may_talk(&self, issi: u32) -> bool {
-        self.permits(issi) && !(self.rx_only && (self.rx_only_issis.is_empty() || self.rx_only_issis.contains(&issi)))
+        self.permits(issi)
+            && (self.talk_issis.is_empty() || self.talk_issis.contains(&issi))
+            && !(self.rx_only && (self.rx_only_issis.is_empty() || self.rx_only_issis.contains(&issi)))
     }
 
     /// May `issi` affiliate to (and listen on) the group?
@@ -266,13 +307,38 @@ impl GroupAccessConfig {
     }
 }
 
+/// A name for an ISSI group: 1 to 32 letters, digits, `_` or `-`, with at
+/// least one letter (so it can never be read as an ISSI).
+pub fn issi_group_name_ok(name: &str) -> bool {
+    (1..=32).contains(&name.len()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') && name.chars().any(|c| c.is_ascii_alphabetic())
+}
+
+/// Checks `[issi_groups]` (names, at least one ISSI each, ISSIs 1 to
+/// 16777215) and that every group named in `[group_access]` exists: an
+/// unknown or empty group would silently open an allow list.
+pub fn validate_issi_groups(groups: &std::collections::BTreeMap<String, Vec<u32>>, access: &std::collections::BTreeMap<String, GroupAccessConfig>) -> Result<()> {
+    for (name, issis) in groups {
+        anyhow::ensure!(issi_group_name_ok(name), "issi_groups: '{name}' is not a group name (1 to 32 letters, digits, _ or -, at least one letter)");
+        anyhow::ensure!(!issis.is_empty(), "issi_groups.{name}: needs at least one ISSI");
+        if let Some(i) = issis.iter().find(|i| !(1..=0xFF_FFFF).contains(*i)) {
+            anyhow::bail!("issi_groups.{name}: {i} is not an ISSI (1 to 16777215)");
+        }
+    }
+    for (k, a) in access {
+        if let Some(n) = a.issi_groups.iter().chain(&a.rx_only_groups).chain(&a.talk_groups).find(|n| !groups.contains_key(*n)) {
+            anyhow::bail!("group_access.{k}: ISSI group '{n}' is not in [issi_groups]");
+        }
+    }
+    Ok(())
+}
+
 /// Checks `[group_access]`: keys are GSSIs and the lists hold ISSIs (both 1 to
 /// 16777215).
 pub fn validate_group_access(g: &std::collections::BTreeMap<String, GroupAccessConfig>) -> Result<()> {
     for (k, a) in g {
         let ok = k.trim().parse::<u32>().is_ok_and(|n| (1..=0xFF_FFFF).contains(&n));
         anyhow::ensure!(ok, "group_access: '{k}' is not a GSSI (1 to 16777215)");
-        if let Some(i) = a.issis.iter().chain(&a.rx_only_issis).find(|i| !(1..=0xFF_FFFF).contains(*i)) {
+        if let Some(i) = a.issis.iter().chain(&a.rx_only_issis).chain(&a.talk_issis).find(|i| !(1..=0xFF_FFFF).contains(*i)) {
             anyhow::bail!("group_access.{k}: {i} is not an ISSI (1 to 16777215)");
         }
     }
@@ -1341,6 +1407,7 @@ impl Default for Config {
             issi_kinds: std::collections::BTreeMap::new(),
             gssi_names: std::collections::BTreeMap::new(),
             group_access: std::collections::BTreeMap::new(),
+            issi_groups: std::collections::BTreeMap::new(),
             talkgroups: TalkgroupsConfig::default(),
             callsign_db: CallsignDbConfig::default(),
             map: MapConfig::default(),
@@ -1413,6 +1480,7 @@ impl Config {
         let cfg: Self = toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
         cfg.ha.validate()?;
         validate_group_access(&cfg.group_access)?;
+        validate_issi_groups(&cfg.issi_groups, &cfg.group_access)?;
         Ok(cfg)
     }
 
@@ -1423,6 +1491,7 @@ impl Config {
         let cfg: Self = toml::from_str(text).context("parsing config")?;
         cfg.ha.validate()?;
         validate_group_access(&cfg.group_access)?;
+        validate_issi_groups(&cfg.issi_groups, &cfg.group_access)?;
         Ok(cfg)
     }
 

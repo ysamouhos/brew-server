@@ -2,6 +2,41 @@
 
 All notable changes to brew-server, newest first.
 
+Version 1.22.22 (talkers per group, ISSI groups, ISSI lists as chips) changes:
+
+- **Only these may talk.** A group has a new Talk rule **Only these**: every
+  admitted radio hears the group, only the listed ISSIs get the floor. The
+  server drops a group call of any other radio (emergency calls pass), and a
+  FlowStation that knows the list refuses the request to talk on the air; an
+  older FlowStation still lets the radio talk locally, not across the
+  network (`talk_issis` in `[group_access]` and in the `group-access` table,
+  optional, see `docs/Brew-Extensions.md` section 12).
+- **New group dialog.** Access (who may select the group: Open / Only these /
+  Block these) and Talk (who may press PTT: Everyone / Only these / Not these
+  / Nobody) are two cards with one short description of the chosen rule,
+  and a summary at the bottom. *Not these* and *Nobody* are the former
+  "RX only" with and without a list; saved rules are unchanged.
+- **ISSIs as chips, with call sign search.** ISSIs are entered as chips with
+  the Directory name and an × to remove. Typing a call sign or name finds
+  the radios in the Directory and the call sign database; a call sign with
+  several radios offers all of them at once.
+- **ISSI groups.** The Directory page has a new tab **ISSI groups**: named
+  lists of radios, for example `TMOAut_Team`. In the Access and Talk lists
+  of a talkgroup type the name of an ISSI group instead of every single
+  ISSI; single ISSIs can stand next to it. Changing an ISSI group changes
+  every talkgroup that names it at once. A group cannot be deleted while a
+  talkgroup names it, and renaming it renames it there too. Basestations get
+  the ISSIs written out, so nothing changes for them (`[issi_groups]`, and
+  `issi_groups` / `talk_groups` / `rx_only_groups` in `[group_access]`).
+- **The same chip field on the other pages.** The **ISSI block list** and
+  **ISSI allow list** (Settings; several radios at once, for example every
+  radio of a call sign) and the groups of a **talkgroup pool** (GSSI chips
+  with the group name). On the block and allow list an ISSI group can be
+  picked too: it adds its radios as they are now.
+- **Radio Control finds a radio by name.** The ISSI fields for *Kick radio*,
+  *Clear emergency*, *Ambience listen* and the live SDS sender offer the
+  radios while a name or call sign is typed.
+
 Version 1.22.21 (a reconnected station is no longer shown offline) changes:
 
 - **Fleet Control: a station that reconnected is no longer shown offline.**

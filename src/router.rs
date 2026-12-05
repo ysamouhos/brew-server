@@ -3085,7 +3085,7 @@ mod group_access_tests {
 
         let r = crate::group_access::set(
             axum::extract::State(state.clone()),
-            axum::Json(crate::group_access::AccessRequest { gssi: "2321".into(), mode: GroupAccessMode::Allow, issis: String::new(), rx_only: true, rx_only_issis: "4014".into() }),
+            axum::Json(crate::group_access::AccessRequest { gssi: "2321".into(), mode: GroupAccessMode::Allow, issis: String::new(), rx_only: true, rx_only_issis: "4014".into(), talk_issis: String::new() }),
         ).await;
         assert_eq!(r.status(), axum::http::StatusCode::OK);
         assert_eq!(lists(&mut a_rx), vec![serde_json::json!({"groups":[{"gssi":2321,"mode":"allow","issis":[],"rx_only":true,"rx_only_issis":[4014]}]})]);
@@ -3127,7 +3127,7 @@ mod group_access_tests {
         config.storage.enabled = false;
         config.sms_center.enabled = false;
         config.group_access.insert("2321".into(), GroupAccessConfig { mode: GroupAccessMode::Allow, issis: vec![4013, 5000], ..Default::default() });
-        config.group_access.insert("9".into(), GroupAccessConfig { mode: GroupAccessMode::Block, issis: vec![5000, 6000], rx_only: true, rx_only_issis: vec![4013] });
+        config.group_access.insert("9".into(), GroupAccessConfig { mode: GroupAccessMode::Block, issis: vec![5000, 6000], rx_only: true, rx_only_issis: vec![4013], ..Default::default() });
         let state = Arc::new(AppState::new(config, path.clone()).0);
         let terminal = |state: Arc<AppState>| async move {
             let (tx, rx) = mpsc::unbounded_channel();
@@ -3151,7 +3151,7 @@ mod group_access_tests {
 
         let r = crate::group_access::set(
             axum::extract::State(state.clone()),
-            axum::Json(crate::group_access::AccessRequest { gssi: "2321".into(), mode: GroupAccessMode::Block, issis: "4013 7000".into(), rx_only: false, rx_only_issis: String::new() }),
+            axum::Json(crate::group_access::AccessRequest { gssi: "2321".into(), mode: GroupAccessMode::Block, issis: "4013 7000".into(), rx_only: false, rx_only_issis: String::new(), talk_issis: String::new() }),
         ).await;
         assert_eq!(r.status(), axum::http::StatusCode::OK);
         assert_eq!(lists(&mut app_rx), vec![serde_json::json!({"groups":[{"gssi":9,"access":"listen"},{"gssi":2321,"access":"refused"}]})]);
@@ -3175,7 +3175,7 @@ mod group_access_tests {
         assert_eq!(affiliated(&state).await.len(), 25);
         let r = crate::group_access::set(
             axum::extract::State(state.clone()),
-            axum::Json(crate::group_access::AccessRequest { gssi: GSSI.to_string(), mode: GroupAccessMode::Allow, issis: "5000\n5001".into(), rx_only: false, rx_only_issis: String::new() }),
+            axum::Json(crate::group_access::AccessRequest { gssi: GSSI.to_string(), mode: GroupAccessMode::Allow, issis: "5000\n5001".into(), rx_only: false, rx_only_issis: String::new(), talk_issis: String::new() }),
         ).await;
         assert_eq!(r.status(), axum::http::StatusCode::OK);
         assert_eq!(affiliated(&state).await, vec![5000, 5001]);
@@ -3184,6 +3184,64 @@ mod group_access_tests {
         assert_eq!(heard, vec![0, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
         let saved = crate::config::Config::load(path.to_str().unwrap()).unwrap();
         assert_eq!(saved.group_access[&GSSI.to_string()].issis, vec![5000, 5001]);
+        crate::CONFIG_WRITE_APPLIED_LIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+        let _ = std::fs::remove_file(&path);
+    }
+    /// ISSI groups: a talkgroup's lists can name a group of radios; the rule
+    /// that is checked (and sent to a Basestation) has the ISSIs written out,
+    /// and follows the group when it changes.
+    #[tokio::test]
+    async fn issi_groups_are_written_out_and_followed() {
+        use crate::group_access::{set, set_issi_group, AccessRequest, IssiGroupRequest};
+        let path = std::env::temp_dir().join(format!("brew-igroups-{}.toml", uuid::Uuid::new_v4().simple()));
+        let mut config = crate::config::Config::default();
+        config.storage.enabled = false;
+        config.sms_center.enabled = false;
+        config.fallback_broadcast_when_no_affiliations = false;
+        let state = Arc::new(AppState::new(config, path.clone()).0);
+        let _st = network(&state).await;
+        let group = |name: &str, issis: &str, rename_from: Option<&str>, delete: bool| {
+            set_issi_group(axum::extract::State(state.clone()), axum::Json(IssiGroupRequest { name: name.into(), issis: issis.into(), rename_from: rename_from.map(Into::into), delete }))
+        };
+        let access = |issis: &str, talk: &str| {
+            set(axum::extract::State(state.clone()), axum::Json(AccessRequest { gssi: GSSI.to_string(), mode: GroupAccessMode::Allow, issis: issis.into(), rx_only: false, rx_only_issis: String::new(), talk_issis: talk.into() }))
+        };
+        let ok = axum::http::StatusCode::OK;
+        let bad = axum::http::StatusCode::BAD_REQUEST;
+        assert_eq!(group("bad name", "5000", None, false).await.status(), bad, "no spaces in a name");
+        assert_eq!(group("123", "5000", None, false).await.status(), bad, "a name needs a letter, or it reads as an ISSI");
+        assert_eq!(group("Team", "", None, false).await.status(), bad, "an empty group would open an allow list");
+        assert_eq!(group("Team", "5000 5001", None, false).await.status(), ok);
+        assert_eq!(group("Team", "5000", None, false).await.status(), bad, "the name is taken");
+        assert_eq!(access("Nobody_Knows", "").await.status(), bad, "an unknown group is refused");
+        assert_eq!(access("Team 5003", "5000").await.status(), ok);
+        let rule = state.group_rule(GSSI).unwrap();
+        assert_eq!(rule.issis, vec![5000, 5001, 5003], "group and single ISSIs together");
+        assert!(rule.issi_groups.is_empty(), "the written-out rule names no group");
+        assert_eq!(affiliated(&state).await, vec![5000, 5001, 5003]);
+        assert!(state.group_may_talk(GSSI, 5000) && !state.group_may_talk(GSSI, 5001));
+        assert!(state.only_these_groups().contains(&GSSI));
+        // The table for a Basestation carries plain ISSIs.
+        assert_eq!(state.group_rules()[&GSSI.to_string()].issis, vec![5000, 5001, 5003]);
+        // Changing the group changes the talkgroup at once.
+        assert_eq!(group("Team", "5000", Some("Team"), false).await.status(), ok);
+        assert_eq!(affiliated(&state).await, vec![5000, 5003], "5001 left the group, so it left the talkgroup");
+        // In use: not deleted; renamed: the talkgroup follows.
+        assert_eq!(group("Team", "", None, true).await.status(), bad);
+        assert_eq!(group("Crew", "5000", Some("Team"), false).await.status(), ok);
+        let saved = crate::config::Config::load(path.to_str().unwrap()).unwrap();
+        assert_eq!(saved.issi_groups["Crew"], vec![5000]);
+        assert!(!saved.issi_groups.contains_key("Team"));
+        assert_eq!(saved.group_access[&GSSI.to_string()].issi_groups, vec!["Crew".to_string()]);
+        assert_eq!(saved.group_access[&GSSI.to_string()].issis, vec![5003], "the file keeps the name, not the radios");
+        // A group as the list of talkers.
+        assert_eq!(access("", "Crew").await.status(), ok);
+        assert!(state.group_may_talk(GSSI, 5000) && !state.group_may_talk(GSSI, 5003) && state.group_permits(GSSI, 5003));
+        assert_eq!(access("", "").await.status(), ok);
+        assert_eq!(group("Crew", "", None, true).await.status(), ok, "no longer used");
+        // A config that names a missing group does not load.
+        assert!(crate::config::Config::parse("[group_access.\"9\"]\nissi_groups = [\"Gone\"]\n").is_err());
+        assert!(crate::config::Config::parse("[issi_groups]\nTeam = [1, 2]\n[group_access.\"9\"]\ntalk_groups = [\"Team\"]\n").is_ok());
         crate::CONFIG_WRITE_APPLIED_LIVE.store(false, std::sync::atomic::Ordering::SeqCst);
         let _ = std::fs::remove_file(&path);
     }
@@ -3255,7 +3313,7 @@ mod group_access_tests {
         config.talkgroups.managed = true;
         config.talkgroups.allowed = vec![GSSI];
         // 2321: only 5000-5002 admitted, 5001 listens only. 4000: not allowed.
-        config.group_access.insert(GSSI.to_string(), GroupAccessConfig { mode: GroupAccessMode::Allow, issis: vec![5000, 5001, 5002], rx_only: true, rx_only_issis: vec![5001] });
+        config.group_access.insert(GSSI.to_string(), GroupAccessConfig { mode: GroupAccessMode::Allow, issis: vec![5000, 5001, 5002], rx_only: true, rx_only_issis: vec![5001], ..Default::default() });
         let state = Arc::new(AppState::new(config, path.clone()).0);
         let mut st = network(&state).await;
         assert_eq!(affiliated(&state).await, vec![5000, 5001, 5002], "allowed, admitted radios only");
