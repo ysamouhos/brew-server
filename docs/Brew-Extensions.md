@@ -868,8 +868,14 @@ on calls that stay local to one Basestation.
   `block`: every ISSI but these. An empty `issis` admits everyone.
 - `rx_only` `true`: radios listen only; with `rx_only_issis` empty that is
   every radio, otherwise only the listed ones.
+- `talk_issis` (optional, absent = empty): when not empty, only these ISSIs
+  may talk; every other admitted radio listens. The server sends it with
+  `rx_only` `false`.
+- The server's ISSI groups (named lists of radios in its config) never
+  appear here: the server writes their ISSIs into `issis`, `rx_only_issis`
+  and `talk_issis`.
 - An ISSI may *talk* (start a call on the group, get the floor) when it is
-  admitted and not listen-only.
+  admitted, in `talk_issis` if that list is not empty, and not listen-only.
 - Emergency calls (call priority 15, "pre-emptive priority 4 (Emergency)", table 14.46) always pass.
 - A group without an entry is open.
 - Managed talkgroups (server option): only the listed groups may be used at
@@ -886,7 +892,8 @@ table each time; open groups are left out, so `{"groups":[]}` opens all.
 ```json
 {"groups":[
  {"gssi":2321,"mode":"allow","issis":[2320972,2321100],"rx_only":false,"rx_only_issis":[]},
- {"gssi":9,"mode":"block","issis":[4013],"rx_only":true,"rx_only_issis":[2320972]}]}
+ {"gssi":9,"mode":"block","issis":[4013],"rx_only":true,"rx_only_issis":[2320972]},
+ {"gssi":2324,"mode":"allow","issis":[],"rx_only":false,"rx_only_issis":[],"talk_issis":[2320972,2320973]}]}
 ```
 
 | Field | Required | Meaning |
@@ -894,7 +901,7 @@ table each time; open groups are left out, so `{"groups":[]}` opens all.
 | `groups` | yes | 0 to 4096 entries, sorted by GSSI |
 | `gssi` | yes | 1 to 16777215 |
 | `mode` | no | `allow` (default) or `block` |
-| `issis`, `rx_only_issis` | no | ISSIs, 1 to 16777215 each; absent = empty |
+| `issis`, `rx_only_issis`, `talk_issis` | no | ISSIs, 1 to 16777215 each; absent = empty. `talk_issis` is only sent when not empty; a Basestation that does not know it lets every admitted radio talk locally, and the server still drops the call of a radio that is not listed |
 | `rx_only` | no | default `false` |
 | `managed` | no | `true`: managed talkgroups, only the groups in `listed` may be attached and talked on; absent or `false` = not managed |
 | `listed` | no | with `managed`: the listed GSSIs (1 to 16777215, at most 4096) |

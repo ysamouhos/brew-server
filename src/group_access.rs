@@ -49,11 +49,12 @@ pub const CAPABILITY: &str = "group-access";
 /// `SERVICE_GROUP_ACCESS` for every Basestation that announced the
 /// `group-access` capability (or only for `only`): the whole table,
 /// `{"groups":[{"gssi":N,"mode":"allow"|"block","issis":[..],"rx_only":bool,
-/// "rx_only_issis":[..]}]}`, groups sorted by GSSI. An empty list means every
+/// "rx_only_issis":[..],"talk_issis":[..]}]}`, groups sorted by GSSI
+/// (`talk_issis` only when the group has a list of talkers). An empty list means every
 /// group is open. With managed talkgroups also `"managed":true` and
 /// `"listed":[GSSI,..]`: no other group may be attached.
 pub fn updates(state: &AppState, inner: &Inner, only: Option<ClientId>) -> Vec<(ClientId, Vec<u8>)> {
-    let table = state.group_access.read().map(|g| g.clone()).unwrap_or_default();
+    let table = state.group_rules();
     let mut groups: Vec<(u32, GroupAccessConfig)> = table.into_iter().filter_map(|(k, a)| Some((k.trim().parse().ok()?, a))).filter(|(_, a)| !a.is_open()).collect();
     groups.sort_by_key(|(g, _)| *g);
     let managed = state.talkgroups_managed().then(|| state.listed_groups());
@@ -64,9 +65,13 @@ pub fn updates(state: &AppState, inner: &Inner, only: Option<ClientId>) -> Vec<(
         }
         crate::protocol::build_service(crate::protocol::SERVICE_GROUP_ACCESS, &body.to_string())
     };
-    let full = with_managed(serde_json::json!({ "groups": groups.iter().map(|(gssi, a)| serde_json::json!({
-        "gssi": gssi, "mode": a.mode, "issis": a.issis, "rx_only": a.rx_only, "rx_only_issis": a.rx_only_issis,
-    })).collect::<Vec<_>>() }));
+    let full = with_managed(serde_json::json!({ "groups": groups.iter().map(|(gssi, a)| {
+        let mut g = serde_json::json!({ "gssi": gssi, "mode": a.mode, "issis": a.issis, "rx_only": a.rx_only, "rx_only_issis": a.rx_only_issis });
+        if !a.talk_issis.is_empty() {
+            g["talk_issis"] = serde_json::json!(a.talk_issis);
+        }
+        g
+    }).collect::<Vec<_>>() }));
     // A terminal gets only the verdict for its own ISSIs: groups it may not
     // join ("refused") or only listen to ("listen"); open ones are left out.
     let verdicts = |own: &[u32]| {
@@ -133,6 +138,105 @@ pub fn parse_issis(text: &str) -> Result<Vec<u32>, String> {
     Ok(out)
 }
 
+/// A list as typed on the dashboard: ISSIs and names of ISSI groups
+/// (`[issi_groups]`), separated like `parse_issis`. A name must exist.
+fn parse_list(text: &str, groups: &BTreeMap<String, Vec<u32>>) -> Result<(Vec<u32>, Vec<String>), String> {
+    let (mut numbers, mut names) = (Vec::new(), Vec::new());
+    for t in text.split([',', ';', ' ', '\t', '\n', '\r']).map(str::trim).filter(|t| !t.is_empty()) {
+        if t.chars().all(|c| c.is_ascii_digit()) {
+            numbers.push(t);
+        } else if groups.contains_key(t) {
+            if !names.iter().any(|n| n == t) { names.push(t.to_owned()); }
+        } else {
+            return Err(format!("'{t}' is neither an ISSI nor an ISSI group"));
+        }
+    }
+    names.sort();
+    Ok((parse_issis(&numbers.join(" "))?, names))
+}
+
+fn issi_groups_snapshot(state: &AppState) -> BTreeMap<String, Vec<u32>> {
+    state.issi_groups.read().map(|g| g.clone()).unwrap_or_default()
+}
+
+/// `GET /api/issi-groups`: name -> ISSIs.
+pub async fn issi_groups(State(state): State<Arc<AppState>>) -> Json<BTreeMap<String, Vec<u32>>> {
+    Json(issi_groups_snapshot(&state))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct IssiGroupRequest {
+    pub name: String,
+    /// ISSIs as text (commas, spaces or new lines); at least one.
+    #[serde(default)]
+    pub issis: String,
+    /// The name the group had: renames it, also where a talkgroup names it.
+    #[serde(default)]
+    pub rename_from: Option<String>,
+    /// Deletes the group; refused while a talkgroup names it.
+    #[serde(default)]
+    pub delete: bool,
+}
+
+/// `POST /api/issi-groups/set` (admins): creates, changes, renames or
+/// deletes one ISSI group. Talkgroups that name it follow at once.
+pub async fn set_issi_group(State(state): State<Arc<AppState>>, Json(req): Json<IssiGroupRequest>) -> Response {
+    let bad = |m: String| (StatusCode::BAD_REQUEST, m).into_response();
+    let name = req.name.trim().to_owned();
+    let users = |n: &str| -> Vec<String> {
+        snapshot(&state).iter().filter(|(_, a)| a.issi_groups.iter().chain(&a.rx_only_groups).chain(&a.talk_groups).any(|g| g == n)).map(|(k, _)| k.clone()).collect()
+    };
+    if req.delete {
+        let used = users(&name);
+        if !used.is_empty() {
+            return bad(format!("'{name}' is used by talkgroup {}: take it out there first", used.join(", ")));
+        }
+        if state.issi_groups.write().ok().and_then(|mut g| g.remove(&name)).is_none() {
+            return bad(format!("no ISSI group '{name}'"));
+        }
+        tracing::warn!(name, "ISSI group deleted from the dashboard");
+    } else {
+        if !crate::config::issi_group_name_ok(&name) {
+            return bad("name: 1 to 32 letters, digits, _ or -, with at least one letter".into());
+        }
+        let issis = match parse_issis(&req.issis) { Ok(i) => i, Err(e) => return bad(e) };
+        if issis.is_empty() {
+            return bad("an ISSI group needs at least one ISSI".into());
+        }
+        let from = req.rename_from.as_deref().map(str::trim).filter(|f| !f.is_empty() && *f != name);
+        {
+            let Ok(mut g) = state.issi_groups.write() else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
+            if let Some(f) = from {
+                if g.contains_key(&name) { return bad(format!("an ISSI group '{name}' already exists")); }
+                if g.remove(f).is_none() { return bad(format!("no ISSI group '{f}'")); }
+            } else if req.rename_from.is_none() && g.contains_key(&name) {
+                return bad(format!("an ISSI group '{name}' already exists"));
+            }
+            if g.len() >= 500 && !g.contains_key(&name) { return bad("at most 500 ISSI groups".into()); }
+            g.insert(name.clone(), issis.clone());
+        }
+        if let (Some(f), Ok(mut a)) = (from, state.group_access.write()) {
+            for rule in a.values_mut() {
+                for list in [&mut rule.issi_groups, &mut rule.rx_only_groups, &mut rule.talk_groups] {
+                    for n in list.iter_mut().filter(|n| *n == f) { *n = name.clone(); }
+                    list.sort();
+                }
+            }
+        }
+        tracing::warn!(name, issis = issis.len(), renamed_from = ?from, "ISSI group changed from the dashboard");
+    }
+    refresh(&state).await;
+    let cfg = state.config_snapshot();
+    crate::CONFIG_WRITE_APPLIED_LIVE.store(true, std::sync::atomic::Ordering::SeqCst);
+    match crate::dashboard::save_config(&state, &cfg).await {
+        Ok(_) => Json(serde_json::json!({ "groups": issi_groups_snapshot(&state), "access": snapshot(&state) })).into_response(),
+        Err(e) => {
+            crate::CONFIG_WRITE_APPLIED_LIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+            (StatusCode::INTERNAL_SERVER_ERROR, format!("applied, but writing the config file failed: {e}")).into_response()
+        }
+    }
+}
+
 /// Forgets the affiliations of radios on this server's own stations to
 /// groups that no longer admit them (`[group_access]`, managed talkgroups),
 /// so their calls stop going to a station only for them. Federation peers are
@@ -179,7 +283,8 @@ pub struct AccessRequest {
     pub gssi: String,
     #[serde(default)]
     pub mode: GroupAccessMode,
-    /// ISSIs as text (commas, spaces or new lines). Empty: everyone may join.
+    /// ISSIs and names of ISSI groups as text (commas, spaces or new lines).
+    /// Empty: everyone may join.
     #[serde(default)]
     pub issis: String,
     /// Listeners only: all radios, or those in `rx_only_issis`.
@@ -187,6 +292,9 @@ pub struct AccessRequest {
     pub rx_only: bool,
     #[serde(default)]
     pub rx_only_issis: String,
+    /// Talkers: when not empty only these may talk (then `rx_only` is off).
+    #[serde(default)]
+    pub talk_issis: String,
 }
 
 /// `POST /api/group-access/set` (admins): sets the list of one group; an
@@ -196,9 +304,13 @@ pub async fn set(State(state): State<Arc<AppState>>, Json(req): Json<AccessReque
         Ok(n) if (1..=0xFF_FFFF).contains(&n) => n,
         _ => return (StatusCode::BAD_REQUEST, format!("'{}' is not a GSSI (1 to 16777215)", req.gssi.trim())).into_response(),
     };
-    let issis = match parse_issis(&req.issis) { Ok(i) => i, Err(e) => return (StatusCode::BAD_REQUEST, e).into_response() };
-    let rx_only_issis = match parse_issis(&req.rx_only_issis) { Ok(i) => i, Err(e) => return (StatusCode::BAD_REQUEST, e).into_response() };
-    let entry = GroupAccessConfig { mode: req.mode, issis, rx_only: req.rx_only, rx_only_issis };
+    let known = issi_groups_snapshot(&state);
+    let (issis, issi_groups) = match parse_list(&req.issis, &known) { Ok(i) => i, Err(e) => return (StatusCode::BAD_REQUEST, e).into_response() };
+    let (rx_only_issis, rx_only_groups) = match parse_list(&req.rx_only_issis, &known) { Ok(i) => i, Err(e) => return (StatusCode::BAD_REQUEST, e).into_response() };
+    let (talk_issis, talk_groups) = match parse_list(&req.talk_issis, &known) { Ok(i) => i, Err(e) => return (StatusCode::BAD_REQUEST, e).into_response() };
+    // One rule for talking: a list of talkers, or listeners, never both.
+    let (rx_only, rx_only_issis, rx_only_groups) = if talk_issis.is_empty() && talk_groups.is_empty() { (req.rx_only, rx_only_issis, rx_only_groups) } else { (false, Vec::new(), Vec::new()) };
+    let entry = GroupAccessConfig { mode: req.mode, issis, rx_only, rx_only_issis, talk_issis, issi_groups, rx_only_groups, talk_groups };
     if let Ok(mut g) = state.group_access.write() {
         if entry.is_open() {
             g.remove(&gssi.to_string());
@@ -209,7 +321,7 @@ pub async fn set(State(state): State<Arc<AppState>>, Json(req): Json<AccessReque
     if state.group_listed(gssi) {
         if let Ok(mut r) = state.refused_groups.write() { r.remove(&gssi); }
     }
-    tracing::warn!(gssi, mode = ?entry.mode, issis = entry.issis.len(), rx_only = entry.rx_only, rx_only_issis = entry.rx_only_issis.len(), "group access changed from the dashboard");
+    tracing::warn!(gssi, mode = ?entry.mode, issis = entry.issis.len(), rx_only = entry.rx_only, rx_only_issis = entry.rx_only_issis.len(), talk_issis = entry.talk_issis.len(), "group access changed from the dashboard");
     refresh(&state).await;
     let cfg = state.config_snapshot();
     crate::CONFIG_WRITE_APPLIED_LIVE.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -334,7 +446,7 @@ mod tests {
         // RX only: everyone listens, nobody talks; with a list only those listen only.
         let rx_all = GroupAccessConfig { rx_only: true, ..Default::default() };
         assert!(rx_all.permits(5) && !rx_all.may_talk(5) && !rx_all.is_open());
-        let rx_some = GroupAccessConfig { mode: GroupAccessMode::Block, issis: vec![7], rx_only: true, rx_only_issis: vec![6] };
+        let rx_some = GroupAccessConfig { mode: GroupAccessMode::Block, issis: vec![7], rx_only: true, rx_only_issis: vec![6], ..Default::default() };
         assert!(!rx_some.may_talk(6) && rx_some.permits(6) && rx_some.may_talk(5) && !rx_some.may_talk(7));
         assert!(GroupAccessConfig { rx_only_issis: vec![6], ..Default::default() }.is_open(), "a list without the switch changes nothing");
         assert_eq!(parse_issis("2321100, 2320972\n2320972;9").unwrap(), vec![9, 2320972, 2321100]);

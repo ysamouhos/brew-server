@@ -230,10 +230,31 @@ Two more pages of the new dashboard, both for admins:
   no longer admits; opening it again takes effect when the radios affiliate
   again.
 
-  **RX only** makes radios listeners on the group: with the list empty every
-  radio, otherwise only the listed ISSIs. A listener is admitted (it may
-  attach and hears the calls) but the server drops its group calls, so it
-  gets no floor. Talking needs both: admitted by Access and not listen-only.
+  **Talk** decides who may press PTT on the group: *Everyone*, *Only
+  these* (only the listed ISSIs get the floor, everyone else on the group
+  listens; `talk_issis`), *Not these* (the listed ISSIs listen only;
+  `rx_only` with `rx_only_issis`) or *Nobody* (listen only for all;
+  `rx_only` with an empty list). A listener is admitted (it may attach and
+  hears the calls) but the server drops its group calls, so it gets no
+  floor. Talking needs both: admitted by Access and allowed by Talk. With
+  *Only these* under Access, listed talkers or listeners missing from the
+  allow list are added to it on save.
+
+  ISSIs are entered as chips: type an ISSI, or a call sign or name (two
+  characters or more) and pick from the radios found in the Directory and
+  the call sign database; a call sign with several radios offers all of
+  them at once.
+
+  **ISSI groups** (Directory, tab *ISSI groups*) are named lists of radios,
+  for example `TMOAut_Team`. Type the name into the Access or Talk list of a
+  talkgroup instead of every single ISSI; single ISSIs can stand next to it.
+  Changing an ISSI group changes every talkgroup that names it at once
+  (radios that are no longer admitted lose the affiliation). A group needs
+  at least one radio, and it cannot be deleted while a talkgroup names it;
+  renaming it renames it there too. Names: 1 to 32 letters, digits, `_` and
+  `-`, with at least one letter. Basestations get the ISSIs written out
+  (`SERVICE_GROUP_ACCESS` is unchanged), so every FlowStation with
+  `group-access` works with them.
 
   A Basestation that announces the `group-access` capability (FlowStation)
   gets the lists live and refuses on the air itself: the attachment of a
@@ -249,6 +270,14 @@ Two more pages of the new dashboard, both for admins:
   issis = [2320972, 2321100]
   rx_only = true            # optional
   rx_only_issis = [2321100] # optional, empty = everyone listens only
+  talk_issis = [2320972]    # optional: only these may talk (instead of rx_only)
+  issi_groups = ["TMOAut_Team"]   # optional: ISSI groups counted into issis
+  talk_groups = ["Leitstelle"]    # optional: ... into talk_issis
+  rx_only_groups = []             # optional: ... into rx_only_issis
+
+  [issi_groups]
+  TMOAut_Team = [2320972, 2320973, 2320856]
+  Leitstelle = [232888]
   ```
 
   Unnamed groups radios are on can be hidden from the Directory with ✕
@@ -259,7 +288,7 @@ Two more pages of the new dashboard, both for admins:
   card's list, every group of a talkgroup pool or linked talkgroup, and
   every group with the access *Only these* (only its ISSIs may use it
   anyway); these are listed as *automatic*. Each row shows the access
-  badges of the group (*Only N ISSIs*, *N blocked*, *RX only*), and *Edit*
+  badges of the group (*Only N ISSIs*, *N blocked*, *N may talk*, *RX only*), and *Edit*
   (group with rules) or *Rules* (open group) opens the same dialog as on the
   Directory page. The server records no affiliation to any other
   group and drops its group calls (emergency calls pass); radios already on

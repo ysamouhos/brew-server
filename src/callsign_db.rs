@@ -49,6 +49,13 @@ impl Db {
         self.names.read().ok()?.get(&issi).cloned()
     }
 
+    /// Calls `f` with every ISSI and its name, without copying the list.
+    pub fn scan(&self, mut f: impl FnMut(u32, &str)) {
+        if let Ok(n) = self.names.read() {
+            n.iter().for_each(|(i, v)| f(*i, v));
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.names.read().map_or(0, |n| n.len())
     }
@@ -285,6 +292,43 @@ pub async fn lookup(State(state): State<Arc<AppState>>, Query(q): Query<LookupQu
 }
 
 #[derive(Debug, Deserialize)]
+pub struct SearchQuery { #[serde(default)] q: String }
+
+/// Most matches of a search.
+const MAX_SEARCH: usize = 20;
+
+/// The ISSIs whose call sign starts with `q` (first) or holds it, ignoring case, at most
+/// `MAX_SEARCH`, sorted by call sign then ISSI. `q` under 2 characters: nothing.
+pub fn search(db: &Db, q: &str) -> Vec<(u32, String)> {
+    let q = q.trim().to_ascii_uppercase();
+    if q.len() < 2 {
+        return Vec::new();
+    }
+    let (mut first, mut rest) = (Vec::new(), Vec::new());
+    db.scan(|issi, name| {
+        let n = name.to_ascii_uppercase();
+        if n.starts_with(&q) {
+            first.push((issi, name.to_string()));
+        } else if rest.len() < MAX_SEARCH && n.contains(&q) {
+            rest.push((issi, name.to_string()));
+        }
+    });
+    first.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+    rest.sort_by_key(|r| r.0);
+    first.extend(rest);
+    first.truncate(MAX_SEARCH);
+    first
+}
+
+/// `GET /api/callsigns/search?q=OE4`: ISSIs of the list by call sign, for the ISSI fields of
+/// the dashboard (`[{"issi":N,"name":".."}]`; empty while switched off).
+pub async fn search_api(State(state): State<Arc<AppState>>, Query(q): Query<SearchQuery>) -> Json<serde_json::Value> {
+    let on = state.callsign_cfg.read().is_ok_and(|c| c.enabled);
+    let hits = if on { search(&state.callsign_db, &q.q) } else { Vec::new() };
+    Json(serde_json::json!(hits.into_iter().map(|(issi, name)| serde_json::json!({"issi": issi, "name": name})).collect::<Vec<_>>()))
+}
+
+#[derive(Debug, Deserialize)]
 pub struct SetRequest {
     #[serde(default)] enabled: Option<bool>,
     #[serde(default)] url: Option<String>,
@@ -343,6 +387,17 @@ pub async fn update_now(State(state): State<Arc<AppState>>) -> Response {
 mod tests {
     use super::*;
     use crate::config::CallsignDbConfig;
+
+    #[test]
+    fn search_finds_every_issi_of_a_call_sign() {
+        let db = Db::default();
+        *db.names.write().unwrap() = parse(b"2320972;OE4SXM;\n2320973;OE4SXM;\n2321100;OE1ABC;\n2620001;DO4SXM;\n");
+        assert_eq!(search(&db, "oe4sxm"), vec![(2320972, "OE4SXM".to_string()), (2320973, "OE4SXM".to_string())]);
+        assert_eq!(search(&db, "4SXM").iter().map(|h| h.0).collect::<Vec<_>>(), vec![2320972, 2320973, 2620001], "a part of the call sign finds it too");
+        assert_eq!(search(&db, "DO").iter().map(|h| h.0).collect::<Vec<_>>(), vec![2620001]);
+        assert_eq!(search(&db, "OE").len(), 3);
+        assert!(search(&db, "O").is_empty() && search(&db, "  ").is_empty(), "too short");
+    }
 
     #[test]
     fn parses_dmrid_lines() {

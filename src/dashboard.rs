@@ -111,6 +111,7 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/gssi-names/set", axum::routing::post(crate::issi_names::set_gssi))
         .route("/api/gssi-names/import", axum::routing::post(crate::issi_names::import_gssi))
         .route("/api/group-access/set", axum::routing::post(crate::group_access::set))
+        .route("/api/issi-groups/set", axum::routing::post(crate::group_access::set_issi_group))
         .route("/api/talkgroups/set", axum::routing::post(crate::group_access::set_talkgroups))
         .route("/api/history/clear", axum::routing::post(history_clear))
         .route("/api/callsign-db/set", axum::routing::post(crate::callsign_db::set))
@@ -143,8 +144,10 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/issi-kinds", get(crate::issi_names::list_kinds))
         .route("/api/gssi-names", get(crate::issi_names::list_gssi))
         .route("/api/group-access", get(crate::group_access::list))
+        .route("/api/issi-groups", get(crate::group_access::issi_groups))
         .route("/api/talkgroups", get(crate::group_access::talkgroups))
         .route("/api/callsigns", get(crate::callsign_db::lookup))
+        .route("/api/callsigns/search", get(crate::callsign_db::search_api))
         .route("/api/callsign-db", get(crate::callsign_db::status))
         .route("/api/pools", get(crate::routing_api::pools_get))
         .route("/calls", get(calls_page))
@@ -308,7 +311,7 @@ enum Need {
 /// `dash_users::PAGES`). Routes not listed are for admins.
 fn need(path: &str) -> Need {
     const ANY: &[&str] = &[
-        "/", "/ui", "/favicon.svg", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/api/whoami", "/api/live", "/api/names", "/api/network-names", "/api/issi-names", "/api/issi-kinds", "/api/gssi-names", "/api/callsigns",
+        "/", "/ui", "/favicon.svg", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/api/whoami", "/api/live", "/api/names", "/api/network-names", "/api/issi-names", "/api/issi-kinds", "/api/gssi-names", "/api/callsigns", "/api/callsigns/search",
         "/api/callsign-db", "/api/talkgroups", "/api/pools", "/api/emergencies", "/api/ha", "/api/password",
     ];
     if ANY.contains(&path) {
@@ -333,7 +336,7 @@ fn need(path: &str) -> Need {
         "/api/rssi" | "/api/ms-cells" => &["overview", "stations", "radios", "roaming", "map"],
         "/api/registrations" | "/registrations" => &["radios"],
         "/api/positions" | "/api/bts-locations" | "/api/map" | "/api/map/track" | "/map" => &["map", "stations", "overview"],
-        "/api/group-access" => &["routing", "issis", "radios"],
+        "/api/group-access" | "/api/issi-groups" => &["routing", "issis", "radios"],
         "/api/accounts" => &["accounts"],
         "/sip" | "/api/sip" => &["sip"],
         "/sip-config" | "/api/sip/config" => &["sipcfg"],
