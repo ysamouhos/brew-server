@@ -323,6 +323,11 @@ pub struct RssiReading {
 #[derive(Debug, Clone, Serialize)]
 pub struct TelemetryBts {
     pub id: String,
+    /// Which telemetry connection this picture belongs to. A station that
+    /// reconnects before its old connection is seen to end gets a new entry;
+    /// the old connection must not remove it when it ends (`detach`).
+    #[serde(skip)]
+    pub conn: u64,
     /// Remote IP address of the Basestation's telemetry connection, e.g.
     /// "10.19.144.201". `None` if the peer address could not be determined.
     pub ip: Option<String>,
@@ -441,6 +446,7 @@ impl TelemetryBts {
     fn new(id: String, ip: Option<String>) -> Self {
         Self {
             id,
+            conn: 0,
             ip,
             version: None,
             build: None,
@@ -1074,10 +1080,7 @@ pub async fn run(state: Arc<AppState>) -> anyhow::Result<()> {
 async fn session(state: Arc<AppState>, socket: WebSocket, identity: Option<String>, peer: Option<std::net::SocketAddr>) {
     let id = identity.unwrap_or_else(|| format!("telemetry-{}", uuid::Uuid::new_v4().simple()));
     let ip = peer.map(|p| p.ip().to_string());
-    {
-        let mut t = state.telemetry.write().await;
-        t.stations.insert(id.clone(), TelemetryBts::new(id.clone(), ip.clone()));
-    }
+    let conn = attach(&state, &id, ip.clone()).await;
     info!(bts = %id, ip = ip.as_deref().unwrap_or("unknown"), "Basestation telemetry connected");
 
     let (_tx, mut ws_rx) = socket.split();
@@ -1091,12 +1094,41 @@ async fn session(state: Arc<AppState>, socket: WebSocket, identity: Option<Strin
         }
     }
 
-    let removed = state.telemetry.write().await.stations.remove(&id);
+    if detach(&state, &id, conn).await {
+        info!(bts = %id, "Basestation telemetry disconnected");
+    } else {
+        info!(bts = %id, "old Basestation telemetry connection ended, the station is connected again already");
+    }
+}
+
+/// A new telemetry connection of station `id`: a fresh picture, replacing the
+/// one of an older connection. Returns the connection's number for `detach`.
+async fn attach(state: &Arc<AppState>, id: &str, ip: Option<String>) -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static CONN: AtomicU64 = AtomicU64::new(1);
+    let conn = CONN.fetch_add(1, Ordering::Relaxed);
+    let mut bts = TelemetryBts::new(id.to_string(), ip);
+    bts.conn = conn;
+    state.telemetry.write().await.stations.insert(id.to_string(), bts);
+    conn
+}
+
+/// Telemetry connection `conn` of station `id` ended. The station's picture
+/// goes only when it still belongs to this connection: after a heartbeat
+/// timeout the station is back within seconds, while the server sees the old
+/// connection end much later, and that must not take the new one's picture
+/// (the server would then ignore the station's telemetry until its next
+/// reconnect). Returns whether the station is gone.
+async fn detach(state: &Arc<AppState>, id: &str, conn: u64) -> bool {
+    let removed = {
+        let mut t = state.telemetry.write().await;
+        if t.stations.get(id).is_some_and(|b| b.conn == conn) { t.stations.remove(id) } else { return false }
+    };
     if removed.is_some_and(|b| b.site_location.is_some()) {
-        crate::fedroute::advertise_bts(&state, &id, "", 0.0, 0.0, false).await;
+        crate::fedroute::advertise_bts(state, id, "", 0.0, 0.0, false).await;
     }
     state.monitor.emit("telemetry_disconnected", serde_json::json!({"id": id}));
-    info!(bts = %id, "Basestation telemetry disconnected");
+    true
 }
 
 async fn handle_event(state: &Arc<AppState>, id: &str, data: &[u8]) {
@@ -1841,6 +1873,32 @@ mod roaming_tests {
         let t = state.tracks.lock().unwrap().track(2_320_972);
         assert_eq!(t.len(), 2, "both reports in the track");
         assert!((t[1].lat - 47.9461).abs() < 1e-9);
+    }
+
+    /// A station is back after a heartbeat timeout before the server sees its
+    /// old connection end (field log 2026-12-05: new connection 23:01:19 UTC,
+    /// old one reset 23:01:49): the late end of the old connection leaves the
+    /// new connection's picture alone and the station's telemetry keeps counting.
+    #[tokio::test]
+    async fn a_late_end_of_the_old_connection_keeps_the_reconnected_station() {
+        let mut config = crate::config::Config::default();
+        config.storage.enabled = false;
+        let (state, _rx) = AppState::new(config, std::path::PathBuf::from("test.toml"));
+        let state = Arc::new(state);
+        let msg = |v: serde_json::Value| serde_json::to_vec(&v).unwrap();
+        let old = attach(&state, "1000001", None).await;
+        let new = attach(&state, "1000001", None).await;
+        assert_ne!(old, new);
+        handle_event(&state, "1000001", &msg(serde_json::json!({"MsRegistration": {"issi": 2_320_972}}))).await;
+
+        assert!(!detach(&state, "1000001", old).await, "the old connection's end is not the station's end");
+        assert!(state.telemetry.read().await.stations.contains_key("1000001"), "the station is still listed");
+        handle_event(&state, "1000001", &msg(serde_json::json!({"MsRegistration": {"issi": 2_320_973}}))).await;
+        assert_eq!(state.telemetry.read().await.stations["1000001"].registrations.len(), 2, "its telemetry still counts");
+
+        assert!(detach(&state, "1000001", new).await, "the live connection's end removes it");
+        assert!(!state.telemetry.read().await.stations.contains_key("1000001"));
+        assert!(!detach(&state, "1000001", new).await, "nothing left to remove");
     }
 
     /// A visitor's (V)ASSI is drawn under its home ISSI on the map, with its track.
