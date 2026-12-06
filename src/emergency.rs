@@ -109,6 +109,31 @@ pub async fn track(state: &Arc<AppState>, seen: &mut std::collections::HashSet<u
     });
 }
 
+/// `SERVICE_EMERGENCY_END` (`emergency-end`): a Basestation reports that the
+/// user of a radio registered over it ended the emergency at the radio. The
+/// held emergency of that radio goes at once instead of waiting for its next
+/// ordinary call. From any other login, or for a radio that is not registered
+/// over that connection, the message is ignored.
+pub async fn handle_end(state: &Arc<AppState>, source: crate::state::ClientId, json: &str) {
+    let mut inner = state.inner.write().await;
+    if inner.clients.get(&source).map(|c| c.mode) != Some(crate::state::ClientMode::Basestation) {
+        tracing::debug!(%source, "SERVICE_EMERGENCY_END from a login that is not a Basestation ignored");
+        return;
+    }
+    let issi = serde_json::from_str::<serde_json::Value>(json.trim()).ok()
+        .and_then(|v| v.get("issi").and_then(|i| i.as_u64())).and_then(|i| u32::try_from(i).ok());
+    let Some(issi) = issi else {
+        tracing::warn!(%source, json, "malformed emergency end service message");
+        return;
+    };
+    if !inner.subscribers.get(&issi).is_some_and(|s| s.client_id == source) {
+        tracing::warn!(%source, issi, "SERVICE_EMERGENCY_END for an ISSI not registered over this connection");
+        return;
+    }
+    let held = inner.emergency_holds.remove(&issi).is_some();
+    tracing::info!(%source, issi, held, "emergency over: ended at the radio");
+}
+
 /// An operator takes a held emergency off the list ("Dismiss"). True when there was one.
 pub async fn dismiss(state: &Arc<AppState>, issi: u32) -> bool {
     state.inner.write().await.emergency_holds.remove(&issi).is_some()
@@ -749,6 +774,30 @@ mod tests {
         n.state.inner.write().await.emergency_holds.get_mut(&5013).unwrap().last_ms -= HOLD_MAX_MS;
         track(&n.state, &mut seen).await;
         assert!(n.state.inner.read().await.emergency_holds.is_empty());
+    }
+
+    /// Ten Basestations, 25 radios, three apps. Radio 5013 (station 3) made an
+    /// emergency call and is held. Only its own station can report that the
+    /// user ended the emergency at the radio (`emergency-end`): then the hold
+    /// goes at once. An app, another station and a malformed message change nothing.
+    #[tokio::test]
+    async fn a_station_reporting_the_end_at_the_radio_takes_the_hold_away() {
+        let n = net().await;
+        let end = |issi: &str| protocol::build_service(protocol::SERVICE_EMERGENCY_END, &format!("{{\"issi\":{issi}}}"));
+        let call = uuid::Uuid::new_v4();
+        packet(&n.state, n.bs[3].0, protocol::build_group_tx(&call, 5013, 91, 15)).await;
+        packet(&n.state, n.bs[3].0, protocol::build_call_cause(protocol::CALL_GROUP_IDLE, &call, 0)).await;
+        assert_eq!(list(&snapshot(&n.state).await), vec![(5013, "held", Some(91), false)]);
+        for (from, json) in [(n.apps[0].0, end("5013")), (n.bs[4].0, end("5013")), (n.bs[3].0, end("\"x\"")), (n.bs[3].0, end("5003"))] {
+            packet(&n.state, from, json).await;
+            assert_eq!(list(&snapshot(&n.state).await), vec![(5013, "held", Some(91), false)]);
+        }
+        packet(&n.state, n.bs[3].0, end("5013")).await;
+        assert!(snapshot(&n.state).await.is_empty(), "ended at the radio");
+        // A new emergency call is an emergency again.
+        let call = uuid::Uuid::new_v4();
+        packet(&n.state, n.bs[3].0, protocol::build_group_tx(&call, 5013, 91, 15)).await;
+        assert_eq!(snapshot(&n.state).await.len(), 1);
     }
 
     #[tokio::test]

@@ -2,6 +2,15 @@
 
 All notable changes to brew-server, newest first.
 
+Version 1.22.27 (an emergency ended at the radio ends here at once) changes:
+
+- **Emergency ended at the radio.** A FlowStation that supports it reports
+  when the user ends the emergency at the radio (the radio releases its own
+  emergency call). The radio then leaves the emergency ribbon and the map at
+  once instead of staying red until its next ordinary call. New Brew
+  extension `emergency-end`, protocol in docs/Brew-Extensions.md 12k. With
+  an older station nothing changes.
+
 Version 1.22.26 (an emergency stays until the radio's next ordinary call, text on End emergency) changes:
 
 - **An emergency of a radio stays in the list.** A radio that raised an
@@ -13,6 +22,8 @@ Version 1.22.26 (an emergency stays until the radio's next ordinary call, text o
   itself 4 hours after the last alarm or emergency call. The network cannot
   take a radio out of its emergency mode, only its user can. Apps are not
   held: an app says itself when its SOS is over.
+- *End emergency* and *Dismiss* ask and answer in the dashboard's own dialog
+  instead of the browser's message box.
 - **Text on End emergency.** Server settings → Emergency: the radio gets a
   text message (SDS) in German or English that dispatch ended the emergency
   and that it should leave its emergency mode. Off by default; it needs a
