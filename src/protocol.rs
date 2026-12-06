@@ -204,6 +204,16 @@ pub const SERVICE_SDS_TIME: u8 = 0x2B;
 /// Name of that extension in `X-Brew-Extensions`.
 pub const EXT_SDS_TIME: &str = "sds-time";
 
+/// `CLASS_SERVICE` type of the `emergency-end` extension (Basestation →
+/// server): `{"issi":N}` when the user of radio N ended the emergency at the
+/// radio, that is when the radio, owner of its emergency call (call priority
+/// 15), released it with U-DISCONNECT "user requested disconnection"
+/// (TS 100 392-2 V3.10.1 clause 14.5.2.3.1). Unknown fields are ignored.
+pub const SERVICE_EMERGENCY_END: u8 = 0x2C;
+
+/// Name of that extension in `X-Brew-Extensions`.
+pub const EXT_EMERGENCY_END: &str = "emergency-end";
+
 /// Builds a `CLASS_SERVICE` message: class, type, NUL-terminated JSON.
 pub fn build_service(service_type: u8, json: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(3 + json.len());

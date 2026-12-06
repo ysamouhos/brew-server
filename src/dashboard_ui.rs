@@ -729,17 +729,17 @@ async function refreshFast(){
 const EMG_RESULT={sent:'The app was told to end its SOS.',unsupported:'Emergency call ended. This app does not know the remote stop and may send again at once.',station:'Sent to the station: alarm cleared and emergency call ended. The radio stays in its emergency mode and stays in the list until its next ordinary call.',no_control:'Emergency call ended. The station of this radio has no control connection here, so its alarm stays until the radio stops.',remote:'This emergency belongs to another server and is ended there.',not_found:'This radio is not registered here and has no emergency here.'};
 async function emgEnd(issi){
   const n=nameOf(issi);
-  if(!confirm(`End the emergency of ISSI ${issi}${n?' ('+n+')':''}? Its emergency call ends.`))return;
+  if(!await askSheet('End emergency',`End the emergency of ISSI ${issi}${n?' ('+n+')':''}? Its emergency call ends.`,'End emergency',true))return;
   try{const r=await postJ('/api/emergencies/clear',{issi});
-    alert((EMG_RESULT[r.result]||r.result)+(r.result==='sent'?(r.cleared===true?' The app confirmed it.':r.cleared===false?' The app reports that no SOS was active.':' No confirmation from the app yet.'):''));
-  }catch(e){alert('End emergency failed: '+e.message);}
+    tellSheet('End emergency',(EMG_RESULT[r.result]||r.result)+(r.result==='sent'?(r.cleared===true?' The app confirmed it.':r.cleared===false?' The app reports that no SOS was active.':' No confirmation from the app yet.'):''));
+  }catch(e){tellSheet('End emergency failed',e.message);}
   refreshFast();
 }
 // "Dismiss" on a held emergency (POST /api/emergencies/dismiss): off the list, nothing is sent.
 async function emgDismiss(issi){
   const n=nameOf(issi);
-  if(!confirm(`Take ISSI ${issi}${n?' ('+n+')':''} off the emergency list? Nothing is sent to the radio. A new emergency of the radio shows again.`))return;
-  try{await postJ('/api/emergencies/dismiss',{issi});}catch(e){alert('Dismiss failed: '+e.message);}
+  if(!await askSheet('Dismiss',`Take ISSI ${issi}${n?' ('+n+')':''} off the emergency list? Nothing is sent to the radio. A new emergency of the radio shows again.`,'Dismiss'))return;
+  try{await postJ('/api/emergencies/dismiss',{issi});}catch(e){tellSheet('Dismiss failed',e.message);}
   refreshFast();
 }
 async function refreshSlow(){
@@ -2402,7 +2402,20 @@ function editPool(i){
   $('scrim').classList.add('on');setTimeout(()=>$('pe-name').focus(),30);
 }
 function setDir(b){document.querySelectorAll('#pe-dir button').forEach((x,j)=>{const on=(j===0)===b;x.setAttribute('aria-pressed',on);x.setAttribute('aria-checked',on);});}
-function closeSheet(){$('scrim').classList.remove('on');$('sheet').classList.remove('full');UI.sdsFull=null;}
+function closeSheet(){$('scrim').classList.remove('on');$('sheet').classList.remove('full');UI.sdsFull=null;if(UI.ask){const r=UI.ask;UI.ask=null;r(false);}}
+// A question or a result in the dashboard's own dialog instead of the browser's confirm / alert.
+// askSheet resolves true on the action button, false on Cancel, Escape or a tap beside the dialog.
+function askSheet(title,text,ok,danger){
+  if(UI.ask){const r=UI.ask;UI.ask=null;r(false);}
+  return new Promise(res=>{
+    UI.ask=res;
+    $('sheet').classList.remove('full');
+    $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">${esc(title)}</h3></div><div class="sb"><div style="font-size:14px;line-height:1.5">${esc(text)}</div></div><div class="acts">${ok?`<button class="btn" onclick="closeSheet()">Cancel</button><button class="btn ${danger?'danger':'pri'}" id="ask-ok">${esc(ok)}</button>`:`<button class="btn pri" id="ask-ok">Close</button>`}</div>`;
+    $('ask-ok').onclick=()=>{UI.ask=null;closeSheet();res(true);};
+    $('scrim').classList.add('on');setTimeout(()=>{const b=$('ask-ok');if(b)b.focus();},0);
+  });
+}
+const tellSheet=(title,text)=>askSheet(title,text,null);
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeSheet();});
 async function savePool(i){
   if(!gxFlush('pool')){const m=$('sheet-msg');if(m){m.className='msg err';m.textContent='Groups: pick a group from the list or enter its GSSI.';}return;}
