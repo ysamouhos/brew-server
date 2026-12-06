@@ -93,6 +93,10 @@ pub struct Config {
     /// `parrot`). Edited live on the Server settings page (no restart).
     #[serde(skip_serializing_if = "ParrotConfig::is_unset")]
     pub parrot: ParrotConfig,
+    /// `[emergency]`: the text a radio gets when dispatch ends its emergency
+    /// (see `emergency`). Edited live on the Server settings page (no restart).
+    #[serde(skip_serializing_if = "EmergencyConfig::is_unset")]
+    pub emergency: EmergencyConfig,
     /// `[multi_network]`: other Brew networks this server connects to itself
     /// and bridges talkgroups with (see `netlink`). Edited live from the
     /// dashboard (no restart).
@@ -228,6 +232,45 @@ impl ParrotConfig {
         if self.delay_ms > Self::MAX_DELAY_MS { return Err(format!("delay: 0 to {} ms", Self::MAX_DELAY_MS)); }
         if self.tail_ms > Self::MAX_TAIL_MS { return Err(format!("tail: 0 to {} ms", Self::MAX_TAIL_MS)); }
         if !(1..=Self::MAX_SECS).contains(&self.max_secs) { return Err(format!("maximum length: 1 to {} s", Self::MAX_SECS)); }
+        Ok(())
+    }
+}
+
+/// `[emergency]`. `end_text`: the text message (SDS) a radio at a Basestation
+/// gets when dispatch ends its emergency with "End emergency": `"off"`
+/// (default), `"de"` or `"en"`. `sender_issi`: the number the message comes
+/// from (needed while the text is on).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct EmergencyConfig {
+    pub end_text: EmergencyEndText,
+    pub sender_issi: u32,
+}
+
+/// Language of the "emergency ended" text, or none.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum EmergencyEndText {
+    #[default]
+    Off,
+    De,
+    En,
+}
+
+impl EmergencyConfig {
+    pub fn is_unset(&self) -> bool { *self == Self::default() }
+    /// The text to send and its sender, `None` while it is off.
+    pub fn end_text(&self) -> Option<(u32, &'static str)> {
+        let text = match self.end_text {
+            EmergencyEndText::Off => return None,
+            EmergencyEndText::De => "Notruf von der Leitstelle beendet. Bitte Notruf-Modus am Gerät beenden.",
+            EmergencyEndText::En => "Emergency ended by dispatch. Please leave emergency mode on your radio.",
+        };
+        (self.sender_issi != 0).then_some((self.sender_issi, text))
+    }
+    pub fn validate(&self) -> Result<(), String> {
+        if self.sender_issi > 0xFF_FFFF { return Err("sender ISSI: 1 to 16777215".into()); }
+        if self.end_text != EmergencyEndText::Off && self.sender_issi == 0 { return Err("sender ISSI: 1 to 16777215 (the number the text comes from)".into()); }
         Ok(())
     }
 }
@@ -1412,6 +1455,7 @@ impl Default for Config {
             callsign_db: CallsignDbConfig::default(),
             map: MapConfig::default(),
             parrot: ParrotConfig::default(),
+            emergency: EmergencyConfig::default(),
             multi_network: MultiNetworkConfig::default(),
         }
     }

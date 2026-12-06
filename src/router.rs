@@ -281,6 +281,8 @@ async fn handle_group_tx(state: &Arc<AppState>, source: ClientId, id: uuid::Uuid
         }
         return;
     }
+    // An emergency stays in the list until the radio's next ordinary call.
+    if !parrot { crate::emergency::note_call(&mut inner, source, gt.source, gt.destination, gt.priority); }
     let mut preempted = None;
 
     if !state.config.allow_multiple_calls_per_group {
@@ -801,6 +803,7 @@ async fn handle_private_setup(state: &Arc<AppState>, source: ClientId, id: uuid:
         return;
     }
     crate::fedroute::note_call(&mut inner, id, source_issi, source, now);
+    crate::emergency::note_call(&mut inner, source, source_issi, destination, priority);
     // Blacklist: a blacklisted caller is refused and a blacklisted callee only
     // accepts dispatch's ambience-listening (SS-AL) call -- except an emergency
     // call, which always goes through.

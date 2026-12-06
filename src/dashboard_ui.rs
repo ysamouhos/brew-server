@@ -188,7 +188,7 @@ main{flex:1;min-width:0;display:flex;flex-direction:column;height:100vh;height:1
 .emg{display:none;align-items:center;gap:10px;flex-wrap:wrap;background:var(--danger);color:#fff;padding:10px 28px;font-weight:700}
 .emg.on{display:flex}
 .emg .c{background:rgba(255,255,255,.2);border-radius:5px;padding:2px 8px;font-weight:600;font-size:13px}
-.emg .c{display:inline-flex;align-items:center;gap:8px}.emg-end{background:#fff;color:var(--danger);border:0;border-radius:4px;padding:2px 8px;font:inherit;font-size:12px;font-weight:700;cursor:pointer}.emg-end:hover{background:#ffe1e1}
+.emg .c{display:inline-flex;align-items:center;gap:8px}.emg-end{background:#fff;color:var(--danger);border:0;border-radius:4px;padding:2px 8px;font:inherit;font-size:12px;font-weight:700;cursor:pointer}.emg-end:hover{background:#ffe1e1}.emg-held{font-weight:600;font-size:12px;opacity:.9;border:1px solid rgba(255,255,255,.6);border-radius:4px;padding:1px 6px}
 
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px}
 .tile{background:var(--bg2);border:1px solid var(--border);border-radius:12px;padding:14px 16px;box-shadow:var(--shadow),var(--hair);cursor:default}
@@ -722,17 +722,24 @@ async function refreshFast(){
   $('live').className='pill'+(ok?'':' d');$('live').lastChild.textContent=ok?'Live':'Offline';
   if(['sip','sms','ha'].includes(UI.page)&&can(UI.page))loadPageData(UI.page,false);
   $('emg').classList.toggle('on',D.emg.length>0);
-  $('emg-list').innerHTML=D.emg.map(e=>`<span class="c">ISSI ${e.issi}${nameOf(e.issi)?' · '+esc(nameOf(e.issi)):''}${e.destination!=null?' → '+e.destination:''}${e.bts?' · '+esc(e.bts):''}${mayRadio()&&!e.remote?`<button class="emg-end" onclick="emgEnd(${e.issi})" title="End this emergency">End emergency</button>`:''}</span>`).join('');
+  $('emg-list').innerHTML=D.emg.map(e=>`<span class="c">ISSI ${e.issi}${nameOf(e.issi)?' · '+esc(nameOf(e.issi)):''}${e.destination!=null?' → '+e.destination:''}${e.bts?' · '+esc(e.bts):''}${e.kind==='held'?`<span class="emg-held" title="No alarm and no emergency call right now. The radio stays in the list until its next ordinary call (PTT without emergency priority).">${e.ended?'ended by dispatch · ':''}radio still in emergency mode</span>`:''}${mayRadio()&&!e.remote?`<button class="emg-end" onclick="emgEnd(${e.issi})" title="End this emergency">End emergency</button>`:''}${mayRadio()&&e.kind==='held'?`<button class="emg-end" onclick="emgDismiss(${e.issi})" title="Take it off the list. Nothing is sent to the radio.">Dismiss</button>`:''}</span>`).join('');
   render();
 }
 // "End emergency" in the red ribbon (POST /api/emergencies/clear, right "DGNA & Radio actions" sending).
-const EMG_RESULT={sent:'The app was told to end its SOS.',unsupported:'Emergency call ended. This app does not know the remote stop and may send again at once.',station:'Sent to the station: alarm cleared and emergency call ended. The radio itself can transmit again.',no_control:'Emergency call ended. The station of this radio has no control connection here, so its alarm stays until the radio stops.',remote:'This emergency belongs to another server and is ended there.',not_found:'This radio is not registered here and has no emergency here.'};
+const EMG_RESULT={sent:'The app was told to end its SOS.',unsupported:'Emergency call ended. This app does not know the remote stop and may send again at once.',station:'Sent to the station: alarm cleared and emergency call ended. The radio stays in its emergency mode and stays in the list until its next ordinary call.',no_control:'Emergency call ended. The station of this radio has no control connection here, so its alarm stays until the radio stops.',remote:'This emergency belongs to another server and is ended there.',not_found:'This radio is not registered here and has no emergency here.'};
 async function emgEnd(issi){
   const n=nameOf(issi);
   if(!confirm(`End the emergency of ISSI ${issi}${n?' ('+n+')':''}? Its emergency call ends.`))return;
   try{const r=await postJ('/api/emergencies/clear',{issi});
     alert((EMG_RESULT[r.result]||r.result)+(r.result==='sent'?(r.cleared===true?' The app confirmed it.':r.cleared===false?' The app reports that no SOS was active.':' No confirmation from the app yet.'):''));
   }catch(e){alert('End emergency failed: '+e.message);}
+  refreshFast();
+}
+// "Dismiss" on a held emergency (POST /api/emergencies/dismiss): off the list, nothing is sent.
+async function emgDismiss(issi){
+  const n=nameOf(issi);
+  if(!confirm(`Take ISSI ${issi}${n?' ('+n+')':''} off the emergency list? Nothing is sent to the radio. A new emergency of the radio shows again.`))return;
+  try{await postJ('/api/emergencies/dismiss',{issi});}catch(e){alert('Dismiss failed: '+e.message);}
   refreshFast();
 }
 async function refreshSlow(){
@@ -2963,7 +2970,7 @@ function loadPageData(p,first){
   if(p==='sipcfg'){set('sipc','/api/sip/config');if(first&&D.who.admin)set('sipFull','/api/config/sip/full');}
   if(p==='sms')set('smsc','/api/sms-center');
   if(p==='ha'){set('ha','/api/ha');if(first&&D.who.admin)set('haCfg','/api/config/ha');}
-  if(p==='settings'&&first&&D.who.admin){set('dusers','/api/dashboard-users');set('blk','/api/config/blacklist');set('allow','/api/config/allowlist');set('btsLocs','/api/bts-locations?config_only=1');set('mapSet','/api/map');set('parrot','/api/parrot');}
+  if(p==='settings'&&first&&D.who.admin){set('dusers','/api/dashboard-users');set('blk','/api/config/blacklist');set('allow','/api/config/allowlist');set('btsLocs','/api/bts-locations?config_only=1');set('mapSet','/api/map');set('parrot','/api/parrot');set('emgSet','/api/emergencies/settings');}
   if(t.length)Promise.all(t).then(()=>{if(UI.page===p)render(first);});
 }
 const adminOnly=what=>`<div class="card"><div class="empty">${what} is for admins. <button class="btn" onclick="openLogin(false)">Log in</button></div></div>`;
@@ -3190,6 +3197,7 @@ R.settings=()=>{
     </tbody></table></div>${msgDiv('btsl-msg','padding:12px 18px')}</div>
    ${mapSettingsCard()}
    ${parrotCard()}
+   ${emergencyCard()}
    ${updatesRepoCard()}
    ${fleetCfgSettingsCard()}
    ${fleetMonSettingsCard()}
@@ -3235,6 +3243,19 @@ function parrotSep(){
 async function saveParrot(){
   const on=x=>$(x).getAttribute('aria-checked')==='true';
   try{const c=await postJ('/api/parrot/set',{enabled:on('par-on'),issi:Number(v('par-issi'))||0,separate_gssi:on('par-sep'),gssi:Number(v('par-gssi'))||0,delay_ms:Number(v('par-delay')),tail_ms:Number(v('par-tail')),max_secs:Number(v('par-max'))});D.parrot=c;setMsg('par-msg','ok','Saved');render(true);}catch(e){setMsg('par-msg','err',e.message);}
+}
+// Server settings: the text a radio gets on "End emergency" ([emergency], live, no restart).
+function emergencyCard(){
+  const c=D.emgSet;if(!c)return '';
+  const o=(val,l)=>`<option value="${val}"${c.end_text===val?' selected':''}>${l}</option>`;
+  return `<div class="card"><div class="ch"><h2>Emergency</h2>${helpBtn('emgset')}</div>${helpNote('emgset','A radio that raised an emergency stays red in the ribbon and on the map until its next ordinary call (PTT without emergency priority), also after <i>End emergency</i>: the network cannot take a radio out of its emergency mode, only its user can. <i>Dismiss</i> in the ribbon takes it off the list by hand. <i>Text on End emergency</i>: the radio gets a text message (SDS) that dispatch ended the emergency and that it should leave its emergency mode. German: <i>Notruf von der Leitstelle beendet. Bitte Notruf-Modus am Gerät beenden.</i> English: <i>Emergency ended by dispatch. Please leave emergency mode on your radio.</i> <i>Sender ISSI</i>: the number the text comes from. Apps are told by the app itself and get no text. Applies at once, no restart (<code>[emergency]</code>).')}
+   <div class="svc" style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));align-items:end">
+    <div><label class="l" for="emg-text">Text on End emergency</label><select class="f" id="emg-text" style="width:100%">${o('off','Off')}${o('de','German')}${o('en','English')}</select></div>
+    <div><label class="l" for="emg-issi">Sender ISSI</label><input class="f" id="emg-issi" type="number" min="1" max="16777215" inputmode="numeric" value="${c.sender_issi||''}" placeholder="e.g. 9000" style="width:100%"></div>
+    <button class="btn pri" onclick="saveEmergency()">Save</button></div>${msgDiv('emg-msg','padding:0 18px 12px')}</div>`;
+}
+async function saveEmergency(){
+  try{const c=await postJ('/api/emergencies/settings',{end_text:v('emg-text'),sender_issi:Number(v('emg-issi'))||0});D.emgSet=c;setMsg('emg-msg','ok','Saved');render(true);}catch(e){setMsg('emg-msg','err',e.message);}
 }
 // Server settings: the reference source for Fleet Control updates (hint only, stations keep their own).
 function updatesRepoCard(){

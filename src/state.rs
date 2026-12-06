@@ -224,6 +224,9 @@ pub struct Inner {
     /// Last confirmation of a remote emergency end per ISSI: whether an SOS
     /// was active (`cleared`) and when it came (ms, `telemetry::now_ms`).
     pub emergency_clear_acks: HashMap<u32, (bool, u64)>,
+    /// Radios whose emergency is kept in the list after its alarm or call
+    /// ended, until their next ordinary call (see `emergency::Hold`).
+    pub emergency_holds: HashMap<u32, crate::emergency::Hold>,
 }
 
 impl Inner {
@@ -403,6 +406,8 @@ pub struct AppState {
     pub callsign_cfg: std::sync::RwLock<crate::config::CallsignDbConfig>,
     /// `[map]` as it is right now (see `map_track`).
     pub map_cfg: std::sync::RwLock<crate::config::MapConfig>,
+    /// `[emergency]` as it is right now (see `emergency`).
+    pub emergency_cfg: std::sync::RwLock<crate::config::EmergencyConfig>,
     /// The last positions per radio for the map (`map_track`).
     pub tracks: std::sync::Mutex<crate::map_track::Tracks>,
     /// `[parrot]` and its recordings (see `parrot`).
@@ -620,6 +625,7 @@ impl AppState {
         if let Ok(c) = self.callsign_cfg.read() { cfg.callsign_db = c.clone(); }
         if let Ok(m) = self.map_cfg.read() { cfg.map = *m; }
         cfg.parrot = self.parrot.config();
+        if let Ok(e) = self.emergency_cfg.read() { cfg.emergency = *e; }
         
         cfg.auth.enabled = self.brew_auth_enabled();
         let (enabled, issis) = self.allowlist_snapshot();
@@ -698,6 +704,7 @@ impl AppState {
         let fleet_path = (config.storage.enabled && !cfg!(test)).then(|| crate::fleet::Fleet::path_for(&config.storage.path));
         // Graphs and alarms next to it.
         let map_cfg = config.map;
+        let emergency_cfg = config.emergency;
         let tracks = crate::map_track::Tracks::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()), map_cfg.track_points as usize);
         let parrot = crate::parrot::Parrot::new(config.parrot);
         let dgna = crate::dgna_registry::DgnaRegistry::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()));
@@ -733,6 +740,7 @@ impl AppState {
                 talkgroups: std::sync::RwLock::new(talkgroups),
                 callsign_cfg: std::sync::RwLock::new(callsign_cfg),
                 map_cfg: std::sync::RwLock::new(map_cfg),
+                emergency_cfg: std::sync::RwLock::new(emergency_cfg),
                 tracks: std::sync::Mutex::new(tracks),
                 parrot,
                 dgna: std::sync::Mutex::new(dgna),

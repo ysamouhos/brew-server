@@ -2,6 +2,22 @@
 
 All notable changes to brew-server, newest first.
 
+Version 1.22.26 (an emergency stays until the radio's next ordinary call, text on End emergency) changes:
+
+- **An emergency of a radio stays in the list.** A radio that raised an
+  emergency (emergency status or a call with priority 15) stays red in the
+  ribbon and on the map after its alarm and its call are over, also after
+  *End emergency*, marked *radio still in emergency mode* (and *ended by
+  dispatch*). The radio's next ordinary call (PTT without emergency priority)
+  ends it; *Dismiss* in the ribbon takes it off by hand, and it goes by
+  itself 4 hours after the last alarm or emergency call. The network cannot
+  take a radio out of its emergency mode, only its user can. Apps are not
+  held: an app says itself when its SOS is over.
+- **Text on End emergency.** Server settings → Emergency: the radio gets a
+  text message (SDS) in German or English that dispatch ended the emergency
+  and that it should leave its emergency mode. Off by default; it needs a
+  sender ISSI (`[emergency]`, applies without a restart).
+
 Version 1.22.25 (late text SDS keep their time, update lost in a station restart) changes:
 
 - **Time of a late text SDS.** A FlowStation from v0.7.3 on keeps the text SDS

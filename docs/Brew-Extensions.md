@@ -1011,6 +1011,19 @@ What the server does on "End emergency" (`POST /api/emergencies/clear`
 - In every case the running emergency calls (priority 15) of the ISSI end:
   `CALL_GROUP_IDLE` / `CALL_RELEASE` to the other participants with cause 14
   ("SwMI requested disconnection", TS 100 392-2 V3.10.1 clause 14.8.18).
+- A radio at a Basestation stays in the emergency list after that, marked as
+  ended by dispatch, until its next ordinary call (a `GROUP_TX` or setup
+  with a priority below 15 from its station), until `POST
+  /api/emergencies/dismiss` `{"issi":N}` or 4 hours after its last alarm or
+  emergency call: TS 100 392-2 V3.10.1 has the status "Emergency" (clause
+  14.8.34) and call priority 15 (clause 14.8.12) but no message that takes a
+  radio out of its emergency mode. `GET /api/emergencies` lists it with
+  `"kind":"held"` and `"ended":true|false`; consoles get it in
+  `SERVICE_EMERGENCY` like any other. An over of another radio on the same
+  group with priority 15 is an answer and is not held.
+- With `[emergency] end_text = "de" | "en"` and `sender_issi` set, that radio
+  gets a text message from `sender_issi` (SDS-TL text, protocol identifier
+  0x82, Latin 1, no report asked). Apps get none.
 - An emergency of a radio behind a federation peer is ended on its own
   server (`remote`, nothing done); `not_found` when the ISSI is not
   registered here and has no emergency here.

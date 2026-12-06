@@ -161,6 +161,8 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/telemetry", get(telemetry_snapshot))
         .route("/api/emergencies", get(emergencies_snapshot))
         .route("/api/emergencies/clear", axum::routing::post(emergency_clear))
+        .route("/api/emergencies/dismiss", axum::routing::post(emergency_dismiss))
+        .route("/api/emergencies/settings", get(emergency_settings).post(emergency_settings_set))
         .route("/api/rssi", get(brew_rssi_snapshot))
         .route("/api/ms-cells", get(ms_cells_snapshot))
         .route("/api/registrations", get(registration_log))
@@ -333,7 +335,7 @@ fn need(path: &str) -> Need {
         "/api/radios" => &["overview", "radios", "routing", "issis", "roaming", "radioctl"],
         "/api/control" => &["radioctl", "fleet"],
         // Same right as "Clear emergency" towards a station (`emergency_clear`).
-        "/api/emergencies/clear" => &["radioctl_manage"],
+        "/api/emergencies/clear" | "/api/emergencies/dismiss" => &["radioctl_manage"],
         "/api/dgna" | "/api/dgna/forget" => &["radioctl_manage"],
         "/api/dgna/assignments" => &["radioctl"],
         "/api/rssi" | "/api/ms-cells" => &["overview", "stations", "radios", "roaming", "map"],
@@ -1066,6 +1068,42 @@ pub async fn emergency_clear(State(state): State<Arc<AppState>>, headers: Header
         None
     };
     Json(serde_json::json!({"result": result, "cleared": cleared})).into_response()
+}
+
+/// `POST /api/emergencies/dismiss` `{"issi":N}`: takes a held emergency (the
+/// radio made no ordinary call since its emergency, see `emergency::Hold`)
+/// off the list. Nothing is sent to the radio. Same right as "End emergency".
+/// Answers `{"dismissed":bool}`.
+pub async fn emergency_dismiss(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<EmergencyClearRequest>) -> Response {
+    let a = access(&state, &headers);
+    if !a.manages_radios() {
+        return (StatusCode::FORBIDDEN, "Forbidden: this needs the right DGNA & Radio actions (sending)\n").into_response();
+    }
+    let dismissed = crate::emergency::dismiss(&state, req.issi).await;
+    tracing::info!(issi = req.issi, dismissed, user = a.user.as_deref().unwrap_or("-"), "dashboard: held emergency dismissed");
+    Json(serde_json::json!({"dismissed": dismissed})).into_response()
+}
+
+/// `GET /api/emergencies/settings` (admins): `[emergency]`.
+pub async fn emergency_settings(State(state): State<Arc<AppState>>) -> Json<crate::config::EmergencyConfig> {
+    Json(state.emergency_cfg.read().map(|c| *c).unwrap_or_default())
+}
+
+/// `POST /api/emergencies/settings` (admins): `[emergency]`, applied at once
+/// and written to the config file without a restart.
+pub async fn emergency_settings_set(State(state): State<Arc<AppState>>, Json(req): Json<crate::config::EmergencyConfig>) -> Response {
+    if let Err(e) = req.validate() { return (StatusCode::BAD_REQUEST, e).into_response(); }
+    if let Ok(mut c) = state.emergency_cfg.write() { *c = req; }
+    tracing::warn!(end_text = ?req.end_text, sender_issi = req.sender_issi, "emergency settings changed");
+    let cfg = state.config_snapshot();
+    crate::CONFIG_WRITE_APPLIED_LIVE.store(true, std::sync::atomic::Ordering::SeqCst);
+    match save_config(&state, &cfg).await {
+        Ok(_) => Json(req).into_response(),
+        Err(e) => {
+            crate::CONFIG_WRITE_APPLIED_LIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+            (StatusCode::INTERNAL_SERVER_ERROR, format!("applied, but writing the config file failed: {e}")).into_response()
+        }
+    }
 }
 
 pub async fn telemetry_snapshot(State(state): State<Arc<AppState>>) -> Json<Vec<TelemetryBts>> {
@@ -1912,8 +1950,15 @@ async function refreshEmergencies(){
     const list=await(await fetch('/api/emergencies')).json();
     const b=$('emergency-banner');
     b.classList.toggle('on',list.length>0);
-    $('emergency-list').innerHTML=list.map(e=>`<span class=emg-chip>ISSI ${e.issi}${e.destination!=null?' &rarr; '+e.destination+' &middot; emergency call':''}${e.bts?' &middot; '+esc(e.bts):''}${e.blacklisted?' &middot; blacklisted':''}${e.remote?'':` <button class="emg-end admin-only" onclick="emgEnd(${e.issi})">End emergency</button>`}</span>`).join('');
+    $('emergency-list').innerHTML=list.map(e=>`<span class=emg-chip>ISSI ${e.issi}${e.destination!=null?' &rarr; '+e.destination+' &middot; emergency call':''}${e.bts?' &middot; '+esc(e.bts):''}${e.blacklisted?' &middot; blacklisted':''}${e.kind==='held'?' &middot; '+(e.ended?'ended by dispatch, ':'')+'radio still in emergency mode':''}${e.remote?'':` <button class="emg-end admin-only" onclick="emgEnd(${e.issi})">End emergency</button>`}${e.kind==='held'?` <button class="emg-end admin-only" onclick="emgDismiss(${e.issi})" title="Take it off the list. Nothing is sent to the radio.">Dismiss</button>`:''}</span>`).join('');
   }catch(e){}
+}
+async function emgDismiss(issi){
+  if(!confirm('Take ISSI '+issi+' off the emergency list? Nothing is sent to the radio.'))return;
+  try{const r=await fetch('/api/emergencies/dismiss',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({issi})});
+    if(!r.ok)alert('Dismiss failed: '+(await r.text()));
+  }catch(e){alert('Dismiss failed: '+e);}
+  refreshEmergencies();
 }
 async function emgEnd(issi){
   if(!confirm('End the emergency of ISSI '+issi+'? Its emergency call ends.'))return;
