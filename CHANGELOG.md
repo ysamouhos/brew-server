@@ -2,6 +2,17 @@
 
 All notable changes to brew-server, newest first.
 
+Version 1.22.28 (an emergency ended by dispatch can leave the list by itself) changes:
+
+- **Ended by dispatch: off the list after a set time.** Server settings →
+  Emergency has a new field under the text: the minutes after which an
+  emergency that dispatch ended with *End emergency* leaves the ribbon and
+  the map by itself (1 to 240; empty or 0 keeps it until the radio's next
+  ordinary call, as before). A radio whose user leaves the emergency mode
+  after *End emergency* sends nothing, so without this the entry stays until
+  its next call or *Dismiss*. A new alarm or emergency call of the radio
+  starts over (`[emergency] ended_minutes`, applies without a restart).
+
 Version 1.22.27 (an emergency ended at the radio ends here at once) changes:
 
 - **Emergency ended at the radio.** A FlowStation that supports it reports

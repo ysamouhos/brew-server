@@ -1025,6 +1025,10 @@ What the server does on "End emergency" (`POST /api/emergencies/clear`
 - With `[emergency] end_text = "de" | "en"` and `sender_issi` set, that radio
   gets a text message from `sender_issi` (SDS-TL text, protocol identifier
   0x82, Latin 1, no report asked). Apps get none.
+- With `[emergency] ended_minutes` (1 to 240; 0 = off, the default) a held
+  entry that dispatch ended leaves the list that many minutes after *End
+  emergency* and after its last alarm or emergency call. A new alarm or
+  emergency call makes it a running emergency again.
 - An emergency of a radio behind a federation peer is ended on its own
   server (`remote`, nothing done); `not_found` when the ISSI is not
   registered here and has no emergency here.
