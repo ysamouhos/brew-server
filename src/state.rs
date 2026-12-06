@@ -218,6 +218,12 @@ pub struct Inner {
     /// Terminal connections (apps) that asked for `SERVICE_GROUP_ACCESS`
     /// (see `group_access::handle_terminal_request`).
     pub group_access_terminals: HashSet<ClientId>,
+    /// Terminal connections (apps) that accepted `emergency-clear` with an
+    /// empty `SERVICE_EMERGENCY_CLEAR` (see `emergency::handle_service`).
+    pub emergency_clear_terminals: HashSet<ClientId>,
+    /// Last confirmation of a remote emergency end per ISSI: whether an SOS
+    /// was active (`cleared`) and when it came (ms, `telemetry::now_ms`).
+    pub emergency_clear_acks: HashMap<u32, (bool, u64)>,
 }
 
 impl Inner {
@@ -830,6 +836,7 @@ impl AppState {
         inner.fed.bts_links.remove(&id);
         inner.consoles.remove(&id);
         inner.group_access_terminals.remove(&id);
+        inner.emergency_clear_terminals.remove(&id);
         inner.fed.ms_links.remove(&id);
         inner.fed.em_links.remove(&id);
         let announced_cells = inner.carriers.info(id).is_some();

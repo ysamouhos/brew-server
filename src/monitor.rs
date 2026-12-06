@@ -35,6 +35,11 @@ pub struct NetTag {
     /// telemetry). Absent when the station sent no reading during the call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rssi_dbfs: Option<f32>,
+    /// For an SDS that came late (extension `sds-time`): when its station
+    /// received it from the radio, Unix time in milliseconds. The record's
+    /// own time is when it reached this server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub received_ms: Option<u64>,
 }
 
 /// One line of the networks file `<history path>.nets` (JSON lines): the
@@ -278,6 +283,20 @@ impl Monitor {
         }).await;
     }
 
+    /// Notes when the station received the late SDS `uuid` (`sds-time`). Only
+    /// for an SDS that reached this server within the last minute, with a
+    /// time before that and at most a day back. True when it was taken.
+    pub async fn note_received(&self, uuid: Uuid, received_ms: u64) -> bool {
+        let now = now_ms();
+        let known = self.inner.read().await.sds.iter().any(|r| {
+            r.uuid == uuid && now.saturating_sub(r.at_ms) <= 60_000 && received_ms <= r.at_ms && r.at_ms - received_ms <= 86_400_000
+        });
+        if known {
+            self.update_tag(uuid, |tag| { tag.received_ms.get_or_insert(received_ms); }).await;
+        }
+        known
+    }
+
     /// Notes the protocol identifier of SDS `uuid` (the first one stays).
     pub async fn note_protocol(&self, uuid: Uuid, pid: u8) {
         self.update_tag(uuid, |tag| { tag.pid.get_or_insert(pid); }).await;
@@ -472,7 +491,7 @@ mod persist_tests {
         {
             let m = Monitor::with_store(Arc::new(crate::store::Store::open(&path).unwrap()));
             let snap = m.snapshot(0, 0, 0).await;
-            assert_eq!(snap.recent_calls[0].nets, NetTag { from: Some("Heim".into()), to: vec!["TetraPack".into()], pid: None, rssi_dbfs: None });
+            assert_eq!(snap.recent_calls[0].nets, NetTag { from: Some("Heim".into()), to: vec!["TetraPack".into()], pid: None, rssi_dbfs: None, received_ms: None });
             let tag = |u: Uuid| snap.recent_sds.iter().find(|s| s.uuid == u).unwrap().nets.clone();
             assert_eq!(tag(sds).to, vec!["TetraPack".to_string()]);
             assert_eq!(tag(sds).pid, Some(0x0A), "the protocol identifier survives, the first one stays");

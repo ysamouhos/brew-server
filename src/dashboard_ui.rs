@@ -188,6 +188,7 @@ main{flex:1;min-width:0;display:flex;flex-direction:column;height:100vh;height:1
 .emg{display:none;align-items:center;gap:10px;flex-wrap:wrap;background:var(--danger);color:#fff;padding:10px 28px;font-weight:700}
 .emg.on{display:flex}
 .emg .c{background:rgba(255,255,255,.2);border-radius:5px;padding:2px 8px;font-weight:600;font-size:13px}
+.emg .c{display:inline-flex;align-items:center;gap:8px}.emg-end{background:#fff;color:var(--danger);border:0;border-radius:4px;padding:2px 8px;font:inherit;font-size:12px;font-weight:700;cursor:pointer}.emg-end:hover{background:#ffe1e1}
 
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px}
 .tile{background:var(--bg2);border:1px solid var(--border);border-radius:12px;padding:14px 16px;box-shadow:var(--shadow),var(--hair);cursor:default}
@@ -721,8 +722,18 @@ async function refreshFast(){
   $('live').className='pill'+(ok?'':' d');$('live').lastChild.textContent=ok?'Live':'Offline';
   if(['sip','sms','ha'].includes(UI.page)&&can(UI.page))loadPageData(UI.page,false);
   $('emg').classList.toggle('on',D.emg.length>0);
-  $('emg-list').innerHTML=D.emg.map(e=>`<span class="c">ISSI ${e.issi}${e.destination!=null?' → '+e.destination:''}${e.bts?' · '+esc(e.bts):''}</span>`).join('');
+  $('emg-list').innerHTML=D.emg.map(e=>`<span class="c">ISSI ${e.issi}${nameOf(e.issi)?' · '+esc(nameOf(e.issi)):''}${e.destination!=null?' → '+e.destination:''}${e.bts?' · '+esc(e.bts):''}${mayRadio()&&!e.remote?`<button class="emg-end" onclick="emgEnd(${e.issi})" title="End this emergency">End emergency</button>`:''}</span>`).join('');
   render();
+}
+// "End emergency" in the red ribbon (POST /api/emergencies/clear, right "DGNA & Radio actions" sending).
+const EMG_RESULT={sent:'The app was told to end its SOS.',unsupported:'Emergency call ended. This app does not know the remote stop and may send again at once.',station:'Sent to the station: alarm cleared and emergency call ended. The radio itself can transmit again.',no_control:'Emergency call ended. The station of this radio has no control connection here, so its alarm stays until the radio stops.',remote:'This emergency belongs to another server and is ended there.',not_found:'This radio is not registered here and has no emergency here.'};
+async function emgEnd(issi){
+  const n=nameOf(issi);
+  if(!confirm(`End the emergency of ISSI ${issi}${n?' ('+n+')':''}? Its emergency call ends.`))return;
+  try{const r=await postJ('/api/emergencies/clear',{issi});
+    alert((EMG_RESULT[r.result]||r.result)+(r.result==='sent'?(r.cleared===true?' The app confirmed it.':r.cleared===false?' The app reports that no SOS was active.':' No confirmation from the app yet.'):''));
+  }catch(e){alert('End emergency failed: '+e.message);}
+  refreshFast();
 }
 async function refreshSlow(){
   if(document.body.classList.contains('locked'))return;
@@ -1032,7 +1043,7 @@ function sdsNetList(){const st=D.status,q=UI.filter.sds||'';
   return st.recent_sds.filter(s=>kindOk('sdsk',s.protocol_id)&&match(q,s.source,s.destination,nameOf(s.source),nameOf(s.destination),s.from_network,(s.to_networks||[]).join(' ')));}
 function sdsNetTable(list){const nc=hasNet(list);
   return `<table><thead><tr><th>Time</th><th>Kind</th><th>From</th><th>To</th>${nc?'<th>Network</th>':''}<th>Reports</th></tr></thead><tbody>
-  ${list.map(s=>`<tr><td class="m">${tmd(s.at_ms)}</td><td>${sdsChip(s.protocol_id)||'<span class="mut">—</span>'}</td><td>${issiCell(s.source)}</td><td>${issiCell(s.destination)}</td>${nc?`<td>${netChips(s)}</td>`:''}<td class="num">${s.reports}</td></tr>`).join('')||`<tr><td colspan="${nc?6:5}" class="mut">No SDS yet</td></tr>`}</tbody></table>`;}
+  ${list.map(s=>`<tr><td class="m">${tmd(s.received_ms||s.at_ms)}${s.received_ms?` <span class="chip i" title="Sent while the server could not be reached. The station received it at ${tmd(s.received_ms)} and passed it on at ${tmd(s.at_ms)}.">late</span>`:''}</td><td>${sdsChip(s.protocol_id)||'<span class="mut">—</span>'}</td><td>${issiCell(s.source)}</td><td>${issiCell(s.destination)}</td>${nc?`<td>${netChips(s)}</td>`:''}<td class="num">${s.reports}</td></tr>`).join('')||`<tr><td colspan="${nc?6:5}" class="mut">No SDS yet</td></tr>`}</tbody></table>`;}
 const sdsTeleOn=()=>can('tsds')&&Array.isArray(D.tele);
 function sdsTeleAll(){return D.tele.flatMap(s=>(s.recent_sds_out||[]).map(x=>({...x,bts:s.id}))).sort((a,b)=>b.at_ms-a.at_ms).slice(0,100);}
 function sdsTeleList(){const q=UI.filter.sds||'';
@@ -1317,14 +1328,14 @@ R.radioctl=()=>{
    :`<div style="padding:14px 18px;display:flex;flex-direction:column;gap:10px">
     <div class="bar"><label class="mut" style="font-size:12.5px">Station <select class="f" id="ra-st" aria-label="Station" onchange="UI.ra=this.value;render(true)">${ids.map(x=>`<option value="${esc(x)}" ${x===id?'selected':''}>${esc(infoOf(x)&&infoOf(x)!==x?x+' · '+infoOf(x):x)}</option>`).join('')}</select></label></div>
     ${mr?`<div class="bar"><input class="f" id="${s}_kick" placeholder="ISSI or call sign" list="issi-dl" oninput="issiDl(this)" style="width:190px"><button class="btn" onclick="ctl(UI.ra,'${s}',{action:'KickMs',issi:+v('${s}_kick')})">Kick radio</button>
-     <input class="f" id="${s}_clr" placeholder="ISSI or call sign (0 = all)" list="issi-dl" oninput="issiDl(this)" style="width:210px"><button class="btn" onclick="ctl(UI.ra,'${s}',{action:'ClearEmergency',issi:+v('${s}_clr')})">Clear emergency</button></div>
+     <input class="f" id="${s}_clr" placeholder="ISSI or call sign (0 = all)" list="issi-dl" oninput="issiDl(this)" style="width:210px"><button class="btn" onclick="raClear()" title="An ISSI is ended wherever it is: an app is told to stop its SOS, a radio's station gets Clear emergency. 0 = every emergency on the station picked above.">Clear emergency</button></div>
     <div class="bar"><input class="f" id="${s}_sds" placeholder="Live SDS text" style="flex:1;min-width:160px"><input class="f" id="${s}_sdsi" placeholder="from ISSI or call sign" list="issi-dl" oninput="issiDl(this)" style="width:190px"><input class="f" id="${s}_sdsr" placeholder="repeat" value="0" inputmode="numeric" style="width:80px">
      <button class="btn" onclick="ctl(UI.ra,'${s}',{action:'AddLiveSds',text:v('${s}_sds'),protocol_id:0,source_issi:+v('${s}_sdsi'),repeat_count:+v('${s}_sdsr')})">Add live SDS</button><button class="btn" onclick="ctl(UI.ra,'${s}',{action:'ClearLiveSds'})">Clear live SDS</button></div>
     <div class="bar"><input class="f" id="${s}_al" placeholder="ISSI or call sign" list="issi-dl" oninput="issiDl(this)" style="width:190px"><button class="btn" onclick="ctl(UI.ra,'${s}',{action:'AmbienceListen',issi:+v('${s}_al'),enable:true})" title="The target radio keys its microphone (with indication on the radio). Needs station support.">Ambience listen</button><button class="btn" onclick="ctl(UI.ra,'${s}',{action:'AmbienceListen',issi:+v('${s}_al'),enable:false})">Stop</button></div>`
      :'<div class="mut" style="font-size:12.5px">Sending needs the right <i>DGNA &amp; Radio actions: send</i>.</div>'}
     ${fm&&!inFleet(id)?`<div class="bar"><span class="mut" style="font-size:12.5px">Not in Fleet Control:</span><button class="btn danger" onclick="if(confirm('Restart the service on '+UI.ra+'?'))ctl(UI.ra,'${s}','RestartService')">Restart service</button><button class="btn danger" onclick="if(confirm('Shut the service down on '+UI.ra+'? It does not come back by itself.'))ctl(UI.ra,'${s}','ShutdownService')">Shut down</button></div>`:''}
     ${msgDiv(s+'_res','padding:0')}</div>`;
-  return dgnaCard(mr)+dgnaAssignCard(mr)+`<div class="card"><div class="ch"><h2>Radio actions</h2><span class="cnt">${ids.length}</span>${helpBtn('ract')}</div>${helpNote('ract','Commands for one radio, sent to the station you pick over its control connection (FlowStation <code>[command]</code>): <b>Kick radio</b> takes it off the station, <b>Clear emergency</b> ends its emergency (0 = every one on the station), <b>Live SDS</b> adds or clears the text the station sends out, <b>Ambience listen</b> makes the radio key its microphone (with indication on the radio; needs station support). Restart and shut down of a station: Fleet Control (here only for stations that do not use Fleet Control).')}${actions}</div>`;
+  return dgnaCard(mr)+dgnaAssignCard(mr)+`<div class="card"><div class="ch"><h2>Radio actions</h2><span class="cnt">${ids.length}</span>${helpBtn('ract')}</div>${helpNote('ract','Commands for one radio, sent to the station you pick over its control connection (FlowStation <code>[command]</code>): <b>Kick radio</b> takes it off the station, <b>Clear emergency</b> ends its emergency wherever the radio or app is, like <i>End emergency</i> in the red ribbon (0 = every one on the station), <b>Live SDS</b> adds or clears the text the station sends out, <b>Ambience listen</b> makes the radio key its microphone (with indication on the radio; needs station support). Restart and shut down of a station: Fleet Control (here only for stations that do not use Fleet Control).')}${actions}</div>`;
 };
 const v=id=>($(id)||{}).value||'';
 // Plain ISSI fields (Radio Control): typing a name or call sign offers the radios (Directory, then the call
@@ -1985,6 +1996,16 @@ function fleetInfo(){
    <div class="acts"><button class="btn" data-go="fleet" onclick="closeSheet()">Fleet Control</button><button class="btn pri" onclick="closeSheet()">OK</button></div>`;
   $('scrim').classList.add('on');
 }
+// "Clear emergency" under Radio actions: an ISSI goes the same way as "End emergency" in the ribbon
+// (the server finds the app or the radio's station); 0, or an ISSI the server does not know, goes to the picked station.
+async function raClear(){const issi=+v('ra_clr');
+  if(!issi){ctl(UI.ra,'ra',{action:'ClearEmergency',issi:0});return;}
+  setMsg('ra_res','mut','Sending…');
+  try{const r=await postJ('/api/emergencies/clear',{issi});
+    if(r.result==='not_found'){ctl(UI.ra,'ra',{action:'ClearEmergency',issi});return;}
+    setMsg('ra_res',r.result==='remote'?'err':'ok',(EMG_RESULT[r.result]||r.result)+(r.result==='sent'?(r.cleared===true?' The app confirmed it.':r.cleared===false?' The app reports that no SOS was active.':' No confirmation from the app yet.'):''));
+  }catch(e){setMsg('ra_res','err',e.message);}
+  refreshFast();}
 async function ctl(id,s,cmd){const body=typeof cmd==='string'?{action:cmd}:cmd;setMsg(s+'_res','mut','Sending…');
   try{const r=await postJ('/api/control/'+encodeURIComponent(id),body);setMsg(s+'_res','ok','Sent'+(r&&r.response?': '+JSON.stringify(r.response):''));}catch(e){setMsg(s+'_res','err',e.message);}}
 

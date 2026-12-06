@@ -87,7 +87,8 @@ actions: send).
 ## Radio actions
 
 Pick the station, then: **Kick radio** (takes the ISSI off the station),
-**Clear emergency** (0 = every emergency on the station), **Add / Clear live
+**Clear emergency** (an ISSI is ended wherever the radio or app is, like
+*End emergency* in the red ribbon; 0 = every emergency on the station), **Add / Clear live
 SDS**, **Ambience listen** / **Stop** (the radio keys its microphone, with
 indication; needs station support). Each goes over the station's control
 connection. Restart and shut down of a station are on Fleet Control; only
