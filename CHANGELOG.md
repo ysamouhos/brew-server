@@ -13,6 +13,8 @@ Version 1.22.26 (an emergency stays until the radio's next ordinary call, text o
   itself 4 hours after the last alarm or emergency call. The network cannot
   take a radio out of its emergency mode, only its user can. Apps are not
   held: an app says itself when its SOS is over.
+- *End emergency* and *Dismiss* ask and answer in the dashboard's own dialog
+  instead of the browser's message box.
 - **Text on End emergency.** Server settings → Emergency: the radio gets a
   text message (SDS) in German or English that dispatch ended the emergency
   and that it should leave its emergency mode. Off by default; it needs a
