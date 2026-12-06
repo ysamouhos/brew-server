@@ -180,6 +180,12 @@ pub async fn handle_packet(state: Arc<AppState>, source: ClientId, raw: Vec<u8>)
         BrewMessage::Service(svc) if svc.service_type == protocol::SERVICE_GROUP_ACCESS => {
             crate::group_access::handle_terminal_request(&state, source).await;
         }
+        BrewMessage::Service(svc) if svc.service_type == protocol::SERVICE_SDS_TIME => {
+            handle_sds_time(&state, source, &svc.json_data).await;
+        }
+        BrewMessage::Service(svc) if svc.service_type == protocol::SERVICE_EMERGENCY_CLEAR => {
+            crate::emergency::handle_service(&state, source, &svc.json_data).await;
+        }
         BrewMessage::Service(svc) if svc.service_type == protocol::SERVICE_MS_NETWORK => {
             crate::visitors::handle_ms_network(&state, source, &svc.json_data).await;
         }
@@ -275,6 +281,8 @@ async fn handle_group_tx(state: &Arc<AppState>, source: ClientId, id: uuid::Uuid
         }
         return;
     }
+    // An emergency stays in the list until the radio's next ordinary call.
+    if !parrot { crate::emergency::note_call(&mut inner, source, gt.source, gt.destination, gt.priority); }
     let mut preempted = None;
 
     if !state.config.allow_multiple_calls_per_group {
@@ -642,6 +650,25 @@ async fn handle_sds_transfer(state: &Arc<AppState>, source: ClientId, id: uuid::
     }
 }
 
+/// `SERVICE_SDS_TIME` (`sds-time`): a Basestation names the time it received
+/// the SDS it just sent late, because this server could not be reached. The
+/// SDS log then shows that time next to the time of arrival.
+async fn handle_sds_time(state: &Arc<AppState>, source: ClientId, json: &str) {
+    #[derive(serde::Deserialize)]
+    struct SdsTime { uuid: uuid::Uuid, received_ms: u64 }
+    if state.inner.read().await.clients.get(&source).map(|c| c.mode) != Some(crate::state::ClientMode::Basestation) {
+        debug!(%source, "SERVICE_SDS_TIME from a login that is not a Basestation ignored");
+        return;
+    }
+    match serde_json::from_str::<SdsTime>(json.trim()) {
+        Ok(t) => {
+            let taken = state.monitor.note_received(t.uuid, t.received_ms).await;
+            info!(%source, uuid=%t.uuid, received_ms = t.received_ms, taken, "late SDS: time the station received it");
+        }
+        Err(e) => warn!(%source, error = %e, json, "malformed SDS time service message"),
+    }
+}
+
 /// Hands an undeliverable SDS to the SMS Center and, when the sender asked
 /// for an SDS-TL report, tells it the message was stored.
 async fn store_offline_sds(state: &Arc<AppState>, source: ClientId, id: uuid::Uuid, source_issi: u32, destination: u32, raw: &[u8]) {
@@ -776,6 +803,7 @@ async fn handle_private_setup(state: &Arc<AppState>, source: ClientId, id: uuid:
         return;
     }
     crate::fedroute::note_call(&mut inner, id, source_issi, source, now);
+    crate::emergency::note_call(&mut inner, source, source_issi, destination, priority);
     // Blacklist: a blacklisted caller is refused and a blacklisted callee only
     // accepts dispatch's ambience-listening (SS-AL) call -- except an emergency
     // call, which always goes through.
@@ -2160,6 +2188,50 @@ mod forwarding_tests {
         }
         assert_eq!(drain(&mut dest_rx), vec![header, payload], "delivered once");
         assert!(drain(&mut second_rx).is_empty());
+    }
+
+    /// `sds-time`: ten Basestations with 25 radios; one of them sends a text
+    /// SDS late and names the time it received it. The SDS log shows that
+    /// time for this SDS only. A time from a Terminal login, for an unknown
+    /// SDS, in the future or more than a day back is not taken.
+    #[tokio::test]
+    async fn a_late_sds_carries_the_time_its_station_received_it() {
+        let state = AppState::for_test();
+        let mut stations = Vec::new();
+        for _ in 0..10 { stations.push(connect(&state, ConnVersion::V0).await); }
+        for n in 0..25u32 {
+            handle_packet(state.clone(), stations[(n % 10) as usize].0, protocol::build_subscriber_message(SUB_REGISTER, 7000 + n, &[])).await;
+        }
+        let (app, _app_rx) = connect_as(&state, ClientMode::Terminal).await;
+        let send = |from: usize, id: uuid::Uuid, src: u32, dst: u32| {
+            let (state, client) = (state.clone(), stations[from].0);
+            async move {
+                handle_packet(state.clone(), client, protocol::build_short_transfer(&id, src, dst)).await;
+                handle_packet(state.clone(), client, protocol::build_sds_transfer_frame(&id, 48, &[0x82, 0x00, 0x01, 0x01, b'h', b'i'])).await;
+            }
+        };
+        let time = |id: uuid::Uuid, ms: u64| protocol::build_service(protocol::SERVICE_SDS_TIME, &serde_json::json!({"uuid": id.to_string(), "received_ms": ms}).to_string());
+        let now = crate::telemetry::now_ms();
+        let (late, on_time, future, old, by_app) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4(), uuid::Uuid::new_v4(), uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        send(0, late, 7000, 7001).await;
+        handle_packet(state.clone(), stations[0].0, time(late, now - 240_000)).await;
+        handle_packet(state.clone(), stations[0].0, time(late, now - 10)).await;
+        send(1, on_time, 7001, 7002).await;
+        send(2, future, 7002, 7003).await;
+        handle_packet(state.clone(), stations[2].0, time(future, now + 3_600_000)).await;
+        send(3, old, 7003, 7004).await;
+        handle_packet(state.clone(), stations[3].0, time(old, now - 90_000_000)).await;
+        send(4, by_app, 7004, 7005).await;
+        handle_packet(state.clone(), app, time(by_app, now - 60_000)).await;
+        handle_packet(state.clone(), stations[5].0, time(uuid::Uuid::new_v4(), now - 60_000)).await;
+        handle_packet(state.clone(), stations[5].0, protocol::build_service(protocol::SERVICE_SDS_TIME, "{\"uuid\":7}")).await;
+        let snap = state.monitor.snapshot(0, 0, 0).await;
+        let received = |id: uuid::Uuid| serde_json::to_value(snap.recent_sds.iter().find(|s| s.rec.uuid == id).unwrap()).unwrap()["received_ms"].clone();
+        assert_eq!(received(late), serde_json::json!(now - 240_000), "the first time stays");
+        for id in [on_time, future, old, by_app] {
+            assert_eq!(received(id), serde_json::Value::Null);
+        }
+        assert_eq!(snap.recent_sds.len(), 5);
     }
 
     /// The destination's SDS_REPORT ends a unicast route before the copy over

@@ -110,6 +110,8 @@ to a Basestation that named the capability in its last `SERVICE_BTS_INFO`
 | `0x22` | `SERVICE_GROUP_NETWORK` | Basestation → server | `mni` | `mni` |
 | `0x23` | `SERVICE_CALL_NETWORK` | both | `mni` | `mni` |
 | `0x24` | `SERVICE_ISSI_CHECK` | Basestation → server → Basestation | `issi-check` | – |
+| `0x2A` | `SERVICE_EMERGENCY_CLEAR` | server → Terminal app → server (12.4) | `emergency-clear` (Terminal logins only) | – |
+| `0x2B` | `SERVICE_SDS_TIME` | Basestation → server (12j) | `sds-time` | – |
 
 A minimal server can implement `bts-info` and `handover-v1` alone (announced
 reselection), and add the others one by one; each is independent except where
@@ -979,6 +981,58 @@ or only listen to. It enforces nothing; the server refuses as in 12.2.
   instead. From a peer the empty message is ignored, and a connection that
   never sent it gets none.
 
+### 12.4 Emergency clear (`emergency-clear`)
+
+A dispatcher can end the emergency (SOS) of an app from the dashboard. The
+app switches its SOS mode off, shows it and confirms it to the server. It is
+a Brew extension between server and app only: no air-interface content.
+
+| Item | Rule |
+| --- | --- |
+| Name in `X-Brew-Extensions` | `emergency-clear` |
+| Offer | on the 101 of every Terminal upgrade (`group-access[, mni], emergency-clear`); never to a Basestation |
+| Acceptance by the app | an empty `SERVICE_EMERGENCY_CLEAR` (`{}`) after its `SUB_REGISTER`. Only then does the server send the message to that connection; the acceptance ends with the connection |
+| Message type | `SERVICE_EMERGENCY_CLEAR` = `0x2A`, class `CLASS_SERVICE` (`0xF4`), NUL-terminated JSON like the other service messages |
+| Server → app | `{"issi":2320997,"by":"dispatch"}`. `issi` is registered over this connection; `by` is a short free text for the display and may be missing |
+| App → server (confirmation) | `{"issi":2320997,"cleared":true}`; `cleared` is `false` when no SOS was active |
+| Unknown fields | ignored on both sides |
+
+What the server does on "End emergency" (`POST /api/emergencies/clear`
+`{"issi":N}`, right "DGNA & Radio actions" sending):
+
+- App that accepted: sends the message above → result `sent`; the answer
+  carries the app's confirmation (`cleared`, waited for up to 3 s).
+- App that did not accept (older or other app): sends nothing → `unsupported`.
+  Such an app may key up again at once; the server does not block it, so a
+  real new emergency is never refused.
+- Radio at a Basestation: `ClearEmergency { issi }` over the control channel
+  to the station it is registered on and to every station reporting an alarm
+  for it → `station` (`no_control` without a control channel).
+- In every case the running emergency calls (priority 15) of the ISSI end:
+  `CALL_GROUP_IDLE` / `CALL_RELEASE` to the other participants with cause 14
+  ("SwMI requested disconnection", TS 100 392-2 V3.10.1 clause 14.8.18).
+- A radio at a Basestation stays in the emergency list after that, marked as
+  ended by dispatch, until its next ordinary call (a `GROUP_TX` or setup
+  with a priority below 15 from its station), until `POST
+  /api/emergencies/dismiss` `{"issi":N}` or 4 hours after its last alarm or
+  emergency call: TS 100 392-2 V3.10.1 has the status "Emergency" (clause
+  14.8.34) and call priority 15 (clause 14.8.12) but no message that takes a
+  radio out of its emergency mode. `GET /api/emergencies` lists it with
+  `"kind":"held"` and `"ended":true|false`; consoles get it in
+  `SERVICE_EMERGENCY` like any other. An over of another radio on the same
+  group with priority 15 is an answer and is not held.
+- With `[emergency] end_text = "de" | "en"` and `sender_issi` set, that radio
+  gets a text message from `sender_issi` (SDS-TL text, protocol identifier
+  0x82, Latin 1, no report asked). Apps get none.
+- An emergency of a radio behind a federation peer is ended on its own
+  server (`remote`, nothing done); `not_found` when the ISSI is not
+  registered here and has no emergency here.
+
+A `SERVICE_EMERGENCY_CLEAR` from a Basestation or a peer link is ignored, and
+so is a confirmation for an ISSI not registered over that connection. A
+server without the extension (TetraPack, older servers) offers nothing, and
+an app without it behaves as before.
+
 ## 12a. ISSI check (`issi-check`)
 
 Used by a server that connects to another Brew network as a Basestation
@@ -1170,6 +1224,32 @@ an app of this network can join groups of a linked network.
 - A terminal that never sent `SERVICE_MS_NETWORK` gets none of these messages,
   and its `SERVICE_GROUP_NETWORK` / `SERVICE_CALL_NETWORK` are ignored.
 
+## 12j. Time of a late SDS (`sds-time`)
+
+A Basestation may keep text SDS that its radios send towards the network
+while the Brew connection is down, and send them once it is back (FlowStation
+does: text messaging only, protocol identifiers `0x02`, `0x09` and the
+SDS-TRANSFER of `0x82` / `0x89`, ETSI TS 100 392-2 V3.10.1 clauses 29.4.3.8
+and 29.4.3.9; at most 200 messages, none older than 30 minutes). Such an SDS
+goes out like any other (`CALL_STATE_SHORT_TRANSFER`, then the SDS frame), so
+every server takes it.
+
+**Only to a server that offers `sds-time`**, the Basestation sends right
+after the SDS frame:
+
+| | |
+|---|---|
+| Message type | `SERVICE_SDS_TIME` = `0x2B`, class `CLASS_SERVICE` (`0xF4`), NUL-terminated JSON |
+| JSON | `{"uuid":"<session of the SDS>","received_ms":1796565698000}` |
+| `received_ms` | Unix time in milliseconds at which the Basestation received the SDS from the radio |
+
+The server keeps the time with the SDS and shows it in the SDS log (marked
+"late") next to the time the SDS reached it. It takes the message only from
+a Basestation login, for an SDS that reached it within the last minute, and
+only a time before the arrival and at most a day back; the first time named
+for an SDS stays. Routing and delivery of the SDS do not change, and nothing
+is added to the SDS itself. Unknown fields are ignored.
+
 ## 12c. Fleet Control (`fleet-control`)
 
 Not a Brew message type. A server that offers `fleet-control` lets
@@ -1239,6 +1319,15 @@ Server:
 - [ ] Optional: `mni` (12b): visitor table, home registration, group calls
       both ways with `SERVICE_CALL_NETWORK`, individual calls and SDS by
       `calling` / `called`.
+- [ ] Optional: `emergency-clear` (12.4): offer it to Terminal logins, keep
+      who accepted, send `SERVICE_EMERGENCY_CLEAR` only to those, end the
+      ISSI's emergency calls with cause 14.
+
+Terminal app:
+
+- [ ] Optional: `emergency-clear` (12.4): accept with `{}` after
+      `SUB_REGISTER` when offered; on a message for the own ISSI switch SOS
+      off, release PTT, show it, answer with `{"issi":N,"cleared":bool}`.
 
 Basestation:
 

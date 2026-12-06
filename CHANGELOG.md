@@ -2,6 +2,53 @@
 
 All notable changes to brew-server, newest first.
 
+Version 1.22.26 (an emergency stays until the radio's next ordinary call, text on End emergency) changes:
+
+- **An emergency of a radio stays in the list.** A radio that raised an
+  emergency (emergency status or a call with priority 15) stays red in the
+  ribbon and on the map after its alarm and its call are over, also after
+  *End emergency*, marked *radio still in emergency mode* (and *ended by
+  dispatch*). The radio's next ordinary call (PTT without emergency priority)
+  ends it; *Dismiss* in the ribbon takes it off by hand, and it goes by
+  itself 4 hours after the last alarm or emergency call. The network cannot
+  take a radio out of its emergency mode, only its user can. Apps are not
+  held: an app says itself when its SOS is over.
+- **Text on End emergency.** Server settings → Emergency: the radio gets a
+  text message (SDS) in German or English that dispatch ended the emergency
+  and that it should leave its emergency mode. Off by default; it needs a
+  sender ISSI (`[emergency]`, applies without a restart).
+
+Version 1.22.25 (late text SDS keep their time, update lost in a station restart) changes:
+
+- **Time of a late text SDS.** A FlowStation from v0.7.3 on keeps the text SDS
+  its radios send while this server cannot be reached, and sends them once
+  the link is back. With the new Brew extension `sds-time` it names the time
+  it received each of them; the SDS log shows that time with a *late* mark
+  (the tooltip has the time it arrived here). Delivery does not change.
+  Protocol in docs/Brew-Extensions.md 12j.
+- **Fleet Control: an update that did not survive a restart of the station**
+  (power lost, service restarted by hand) no longer stays on its last step,
+  for example "Build 76 %", for ever. A station that says hello while an
+  update is shown as running and sends no progress within a minute gets the
+  update marked as failed ("interrupted: the station restarted during the
+  update"), in a run with the usual alarm line, and can be updated again.
+
+Version 1.22.24 (end an app's emergency from the dashboard) changes:
+
+- **End emergency.** Each entry of the red emergency ribbon now has an
+  *End emergency* button (with a question first) for users with the right
+  "DGNA & Radio actions" sending. For an app (Terminal login) that supports
+  the new Brew extension `emergency-clear`, the app switches its SOS off and
+  confirms it; the dashboard says so. For a radio at a FlowStation the
+  station gets *Clear emergency* over the control channel. In both cases the
+  running emergency call ends, so the group is free again. An older app does
+  not know the stop and may send again at once; the dashboard says that too.
+  Emergencies of another server are ended there and show no button. Needs
+  nothing on the config; protocol in docs/Brew-Extensions.md 12.4.
+- **Clear emergency under Radio actions** goes the same way now: with an
+  ISSI the server finds the app or the radio's station itself; 0 still clears
+  every emergency on the station picked.
+
 Version 1.22.23 (a station keeps its telemetry after a quick reconnect) changes:
 
 - **A station that reconnects its telemetry link quickly no longer goes

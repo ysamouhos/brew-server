@@ -65,6 +65,11 @@ pub struct Station {
     /// Last `UpdateProgress` of an OTA run (whoever started it), phase 2.
     #[serde(default)]
     pub progress: Option<ProgressInfo>,
+    /// The station said hello while `progress` showed a running update: when no report
+    /// follows, the update did not survive (see `tick_stations`). Not kept over a restart;
+    /// the hello after it sets it again.
+    #[serde(skip)]
+    pub progress_check_ms: Option<u64>,
     /// Maintenance flag set from here (`maintenance-v1`), phase 3.
     #[serde(default)]
     pub maintenance: Option<MaintenanceInfo>,
@@ -132,6 +137,20 @@ pub struct ProgressInfo {
     pub percent: u8,
     pub message: String,
 }
+
+impl ProgressInfo {
+    /// A step of a run that has not ended (download, build, install).
+    pub fn is_running(&self) -> bool {
+        !matches!(self.stage.as_str(), "restart" | "failed" | "up_to_date")
+    }
+}
+
+/// A station that is still updating reports every 10 s, and at once on a new connection. A
+/// hello that no report follows within this time means the update is gone (power lost, service
+/// restarted by hand).
+pub const UPDATE_LOST_MS: u64 = 60_000;
+/// What the station's progress then says.
+pub const UPDATE_LOST_REASON: &str = "interrupted: the station restarted during the update";
 
 /// Server setting "Updates repo": the reference source the Fleet Manager
 /// compares the stations' OTA sources with (empty: the product repository,
@@ -367,6 +386,8 @@ impl Fleet {
             // A check is only valid for the software it was made with.
             check: entry.as_ref().and_then(|s| s.check.clone()).filter(|c| c.current == h.version),
             progress: entry.as_ref().and_then(|s| s.progress.clone()),
+            // A running update reports again within seconds of a new connection.
+            progress_check_ms: entry.as_ref().and_then(|s| s.progress.as_ref()).filter(|p| p.is_running()).map(|_| now_ms),
             maintenance: entry.as_ref().and_then(|s| s.maintenance.clone()),
             restart: None,
             cfg: entry.as_ref().map(|s| s.cfg.clone()).unwrap_or_default(),
@@ -458,6 +479,7 @@ impl Fleet {
     pub fn progress(&mut self, id: &str, stage: &str, percent: u8, message: &str, _version: &str, now_ms: u64, names: &dyn Fn(&str) -> Option<String>) {
         let Some(s) = self.data.stations.get_mut(id) else { return };
         s.progress = Some(ProgressInfo { at_ms: now_ms, stage: stage.to_owned(), percent, message: message.to_owned() });
+        s.progress_check_ms = None;
         let in_job = self.data.job.as_ref().is_some_and(|j| !j.is_finished() && j.items.iter().any(|i| i.id == id));
         let events = match self.data.job.as_mut() {
             Some(j) if in_job => j.progress(id, stage, percent, message, now_ms),
@@ -547,9 +569,34 @@ impl Fleet {
                 logs.push((s.id.clone(), label.clone(), "restart_alarm", format!("ALARM Basestation {label}: not back 10 min after the {}", if host { "reboot" } else { "service restart" })));
             }
         }
-        let changed = !logs.is_empty();
+        // An update that did not survive a restart of the station: no report since its hello.
+        let mut lost = Vec::new();
+        for s in self.data.stations.values_mut() {
+            if !s.progress_check_ms.is_some_and(|at| now_ms.saturating_sub(at) >= UPDATE_LOST_MS) {
+                continue;
+            }
+            s.progress_check_ms = None;
+            if let Some(p) = s.progress.as_mut().filter(|p| p.is_running()) {
+                *p = ProgressInfo { at_ms: now_ms, stage: "failed".to_owned(), percent: p.percent, message: UPDATE_LOST_REASON.to_owned() };
+                lost.push((s.id.clone(), label(names, &s.id, s.brew_login.as_deref())));
+            }
+        }
+        let mut changed = !logs.is_empty() || !lost.is_empty();
         for (id, label, kind, text) in logs {
             self.push(now_ms, &id, label, None, kind, text);
+        }
+        for (id, label) in lost {
+            let in_job = self.data.job.as_ref().is_some_and(|j| !j.is_finished() && j.items.iter().any(|i| i.id == id));
+            let events = match self.data.job.as_mut() {
+                Some(j) if in_job => j.progress(&id, "failed", 0, UPDATE_LOST_REASON, now_ms),
+                _ => vec![],
+            };
+            if events.is_empty() {
+                self.push(now_ms, &id, label.clone(), None, "update_alarm", format!("ALARM Basestation {label}: update {UPDATE_LOST_REASON}"));
+            } else {
+                self.apply(now_ms, events);
+            }
+            changed = true;
         }
         if changed {
             self.save();
@@ -1377,6 +1424,44 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+
+    /// A station loses power in the middle of an update and comes back with the old software:
+    /// its progress must not stay on "build 76 %". A reconnect during a build that goes on
+    /// (the station reports again) changes nothing.
+    #[test]
+    fn an_update_lost_in_a_station_restart_is_marked_as_failed() {
+        let mut f = Fleet::load(None, 0);
+        let mut h = hello(true, "v1");
+        h.capabilities.push(UPDATE_CAPABILITY.into());
+        h.capabilities.push(LIVE_UPDATE_CAPABILITY.into());
+        for id in ["bs1", "bs2", "local"] {
+            f.hello(id, &h, 1, &no_names);
+        }
+        let live = crate::fleet_update::LiveSource { repo: "r".into(), branch: "main".into() };
+        let o = crate::fleet_update::Options { mode: crate::fleet_update::Mode::Parallel, during_call: false, interrupt_min: 10, live: Some(live) };
+        f.start_job(&["bs1".into(), "bs2".into()], o, None, 2, &no_names).unwrap();
+        assert_eq!(f.tick_job(1_000).len(), 2);
+        for id in ["bs1", "bs2", "local"] {
+            f.progress(id, "build", 76, "still working", "", 60_000, &no_names);
+        }
+        // All three reconnect with the old software; only bs2 is still building.
+        for id in ["bs1", "bs2", "local"] {
+            f.set_online(id, false, 100_000);
+            f.hello(id, &h, 120_000, &no_names);
+        }
+        f.progress("bs2", "build", 77, "still working", "", 121_000, &no_names);
+        assert!(!f.tick_stations(120_000 + UPDATE_LOST_MS - 1, &no_names), "the station gets time to report");
+        assert!(f.tick_stations(120_000 + UPDATE_LOST_MS, &no_names));
+        let st = |id: &str| f.stations().into_iter().find(|s| s.id == id).unwrap().progress.unwrap();
+        assert_eq!((st("bs1").stage.as_str(), st("bs1").message.as_str()), ("failed", UPDATE_LOST_REASON));
+        assert_eq!(st("local").stage, "failed", "also an update the server did not start");
+        assert_eq!((st("bs2").stage.as_str(), st("bs2").percent), ("build", 77), "a build that goes on is left alone");
+        let job = f.job().unwrap();
+        assert!(matches!(&job.items[0].state, crate::fleet_update::ItemState::Failed { reason } if reason == UPDATE_LOST_REASON));
+        assert!(matches!(job.items[1].state, crate::fleet_update::ItemState::Running { .. }));
+        assert_eq!(f.log().iter().filter(|e| e.kind == "update_alarm").count(), 2);
+        assert!(!f.tick_stations(10_000_000, &no_names), "told once");
+    }
 
     #[test]
     fn live_update_needs_no_check_but_the_live_capability() {

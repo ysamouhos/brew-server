@@ -160,6 +160,9 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/live", get(live))
         .route("/api/telemetry", get(telemetry_snapshot))
         .route("/api/emergencies", get(emergencies_snapshot))
+        .route("/api/emergencies/clear", axum::routing::post(emergency_clear))
+        .route("/api/emergencies/dismiss", axum::routing::post(emergency_dismiss))
+        .route("/api/emergencies/settings", get(emergency_settings).post(emergency_settings_set))
         .route("/api/rssi", get(brew_rssi_snapshot))
         .route("/api/ms-cells", get(ms_cells_snapshot))
         .route("/api/registrations", get(registration_log))
@@ -331,6 +334,8 @@ fn need(path: &str) -> Need {
         "/telemetry-sds" => &["tsds"],
         "/api/radios" => &["overview", "radios", "routing", "issis", "roaming", "radioctl"],
         "/api/control" => &["radioctl", "fleet"],
+        // Same right as "Clear emergency" towards a station (`emergency_clear`).
+        "/api/emergencies/clear" | "/api/emergencies/dismiss" => &["radioctl_manage"],
         "/api/dgna" | "/api/dgna/forget" => &["radioctl_manage"],
         "/api/dgna/assignments" => &["radioctl"],
         "/api/rssi" | "/api/ms-cells" => &["overview", "stations", "radios", "roaming", "map"],
@@ -1039,6 +1044,68 @@ pub async fn emergencies_snapshot(State(state): State<Arc<AppState>>) -> Json<Ve
     Json(crate::emergency::snapshot(&state).await)
 }
 
+#[derive(serde::Deserialize)]
+pub struct EmergencyClearRequest {
+    pub issi: u32,
+}
+
+/// `POST /api/emergencies/clear` `{"issi":N}`: ends the emergency of a radio
+/// (see `emergency::clear`), with the right "DGNA & Radio actions" sending
+/// like "Clear emergency" towards a station. Answers
+/// `{"result":"sent|unsupported|station|no_control|remote|not_found","cleared":bool|null}`;
+/// `cleared` is the app's confirmation (waited for up to 3 s after `sent`).
+pub async fn emergency_clear(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<EmergencyClearRequest>) -> Response {
+    let a = access(&state, &headers);
+    if !a.manages_radios() {
+        return (StatusCode::FORBIDDEN, "Forbidden: this needs the right DGNA & Radio actions (sending)\n").into_response();
+    }
+    let since = crate::telemetry::now_ms();
+    let result = crate::emergency::clear(&state, req.issi, Some("dispatch")).await;
+    tracing::info!(issi = req.issi, ?result, user = a.user.as_deref().unwrap_or("-"), "dashboard: end emergency");
+    let cleared = if result == crate::emergency::ClearResult::Sent {
+        crate::emergency::wait_for_ack(&state, req.issi, since, std::time::Duration::from_secs(3)).await
+    } else {
+        None
+    };
+    Json(serde_json::json!({"result": result, "cleared": cleared})).into_response()
+}
+
+/// `POST /api/emergencies/dismiss` `{"issi":N}`: takes a held emergency (the
+/// radio made no ordinary call since its emergency, see `emergency::Hold`)
+/// off the list. Nothing is sent to the radio. Same right as "End emergency".
+/// Answers `{"dismissed":bool}`.
+pub async fn emergency_dismiss(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<EmergencyClearRequest>) -> Response {
+    let a = access(&state, &headers);
+    if !a.manages_radios() {
+        return (StatusCode::FORBIDDEN, "Forbidden: this needs the right DGNA & Radio actions (sending)\n").into_response();
+    }
+    let dismissed = crate::emergency::dismiss(&state, req.issi).await;
+    tracing::info!(issi = req.issi, dismissed, user = a.user.as_deref().unwrap_or("-"), "dashboard: held emergency dismissed");
+    Json(serde_json::json!({"dismissed": dismissed})).into_response()
+}
+
+/// `GET /api/emergencies/settings` (admins): `[emergency]`.
+pub async fn emergency_settings(State(state): State<Arc<AppState>>) -> Json<crate::config::EmergencyConfig> {
+    Json(state.emergency_cfg.read().map(|c| *c).unwrap_or_default())
+}
+
+/// `POST /api/emergencies/settings` (admins): `[emergency]`, applied at once
+/// and written to the config file without a restart.
+pub async fn emergency_settings_set(State(state): State<Arc<AppState>>, Json(req): Json<crate::config::EmergencyConfig>) -> Response {
+    if let Err(e) = req.validate() { return (StatusCode::BAD_REQUEST, e).into_response(); }
+    if let Ok(mut c) = state.emergency_cfg.write() { *c = req; }
+    tracing::warn!(end_text = ?req.end_text, sender_issi = req.sender_issi, "emergency settings changed");
+    let cfg = state.config_snapshot();
+    crate::CONFIG_WRITE_APPLIED_LIVE.store(true, std::sync::atomic::Ordering::SeqCst);
+    match save_config(&state, &cfg).await {
+        Ok(_) => Json(req).into_response(),
+        Err(e) => {
+            crate::CONFIG_WRITE_APPLIED_LIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+            (StatusCode::INTERNAL_SERVER_ERROR, format!("applied, but writing the config file failed: {e}")).into_response()
+        }
+    }
+}
+
 pub async fn telemetry_snapshot(State(state): State<Arc<AppState>>) -> Json<Vec<TelemetryBts>> {
     Json(state.telemetry.read().await.snapshot())
 }
@@ -1712,7 +1779,7 @@ const STYLE: &str = r#"<style>
 :root{font-family:Inter,system-ui,sans-serif;color:#e7edf5;background:#09111c}*{box-sizing:border-box}body{margin:0}header{padding:22px 28px;border-bottom:1px solid #203047;display:flex;justify-content:space-between;align-items:center}h1{font-size:20px;margin:0}h1.srvname{text-transform:uppercase}.muted{color:#8fa2b8}.wrap{padding:24px;max-width:1500px;margin:auto}.cards{display:grid;grid-template-columns:repeat(6,1fr);gap:12px}.card,.panel{background:#101b2a;border:1px solid #203047;border-radius:12px}.card{padding:16px}.n{font-size:28px;font-weight:700;margin-top:6px}.panel{margin-top:16px;padding:18px}h2{font-size:14px;text-transform:uppercase;letter-spacing:.08em;color:#8fa2b8;margin:0 0 14px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid #1c2a3c;font-size:13px}th{color:#8fa2b8}.pill{padding:3px 8px;border-radius:99px;background:#203047}.live{display:inline-block;width:8px;height:8px;border-radius:50%;background:#52d273;margin-right:7px}.hdr-status{display:flex;flex-direction:column;align-items:flex-end;gap:2px}.ver{font-size:11px;color:#8fa2b8}.hdr-user{display:flex;align-items:center;gap:8px;font-size:12px;color:#cfe0f2}#logout-btn,#login-btn{display:none;background:#203047;color:#e7edf5;border:1px solid #2c405c;border-radius:6px;padding:3px 9px;font-size:11px;cursor:pointer}#logout-btn:hover,#login-btn:hover{background:#2c405c}body.not-admin .admin-only{display:none!important}@media(max-width:900px){.cards{grid-template-columns:repeat(2,1fr)}.wrap{padding:12px}}
 .health-ok{background:#173822;color:#52d273}.health-degraded{background:#3a2f12;color:#e8b93d}.health-critical{background:#3a1414;color:#f2545b}.health-unknown{background:#203047;color:#8fa2b8}
 .bts-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}.bts-grid.wide{grid-template-columns:repeat(auto-fill,minmax(min(480px,100%),1fr))}.bts-card{min-width:0}.bts-card{background:#0d1826;border:1px solid #203047;border-radius:10px;padding:14px}.bts-card h3{margin:0;font-size:15px}.bts-meta{font-size:12px;margin-top:4px}.bts-card table{margin-top:10px}.bts-card th,.bts-card td{padding:6px;font-size:12px}
-.emg-ribbon{display:none;position:sticky;top:0;z-index:50;align-items:center;gap:10px;flex-wrap:wrap;background:#c62828;color:#fff;padding:10px 24px;font-weight:700;border-bottom:2px solid #ff8a80}.emg-ribbon.on{display:flex}.emg-dot{width:10px;height:10px;border-radius:50%;background:#fff;animation:emgb 1.6s ease-in-out infinite}.emg-chip{background:rgba(255,255,255,.2);border-radius:4px;padding:2px 8px;font-weight:600;font-size:13px}@keyframes emgb{50%{opacity:.3}}
+.emg-ribbon{display:none;position:sticky;top:0;z-index:50;align-items:center;gap:10px;flex-wrap:wrap;background:#c62828;color:#fff;padding:10px 24px;font-weight:700;border-bottom:2px solid #ff8a80}.emg-ribbon.on{display:flex}.emg-dot{width:10px;height:10px;border-radius:50%;background:#fff;animation:emgb 1.6s ease-in-out infinite}.emg-chip{background:rgba(255,255,255,.2);border-radius:4px;padding:2px 8px;font-weight:600;font-size:13px}.emg-end{background:#fff;color:#c62828;border:0;border-radius:4px;padding:1px 7px;font-size:12px;font-weight:700;cursor:pointer;margin-left:6px}@keyframes emgb{50%{opacity:.3}}
 .banner{display:none;background:#3a1414;border:1px solid #f2545b;color:#ffb4b8;padding:12px 18px;border-radius:10px;margin-bottom:16px;font-weight:600}
 .ctl-row{display:flex;gap:6px;align-items:center;margin-top:8px;flex-wrap:wrap}.ctl-row input{background:#0d1826;border:1px solid #203047;color:#e7edf5;border-radius:6px;padding:5px 8px;font-size:12px;width:auto}.ctl-row label{font-size:12px;display:flex;align-items:center;gap:4px}.ctl-row button{background:#203047;color:#e7edf5;border:1px solid #2c405c;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer}.ctl-row button:hover{background:#2c405c}.ctl-result{font-size:12px;margin-top:8px;word-break:break-all}
 .pager{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:12px;color:#8fa2b8}.pager button{background:#203047;color:#e7edf5;border:1px solid #2c405c;border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer}.pager button:hover:not(:disabled){background:#2c405c}.pager button:disabled{opacity:.4;cursor:default}.pager .pginfo{min-width:120px}
@@ -1883,8 +1950,23 @@ async function refreshEmergencies(){
     const list=await(await fetch('/api/emergencies')).json();
     const b=$('emergency-banner');
     b.classList.toggle('on',list.length>0);
-    $('emergency-list').innerHTML=list.map(e=>`<span class=emg-chip>ISSI ${e.issi}${e.destination!=null?' &rarr; '+e.destination+' &middot; emergency call':''}${e.bts?' &middot; '+esc(e.bts):''}${e.blacklisted?' &middot; blacklisted':''}</span>`).join('');
+    $('emergency-list').innerHTML=list.map(e=>`<span class=emg-chip>ISSI ${e.issi}${e.destination!=null?' &rarr; '+e.destination+' &middot; emergency call':''}${e.bts?' &middot; '+esc(e.bts):''}${e.blacklisted?' &middot; blacklisted':''}${e.kind==='held'?' &middot; '+(e.ended?'ended by dispatch, ':'')+'radio still in emergency mode':''}${e.remote?'':` <button class="emg-end admin-only" onclick="emgEnd(${e.issi})">End emergency</button>`}${e.kind==='held'?` <button class="emg-end admin-only" onclick="emgDismiss(${e.issi})" title="Take it off the list. Nothing is sent to the radio.">Dismiss</button>`:''}</span>`).join('');
   }catch(e){}
+}
+async function emgDismiss(issi){
+  if(!confirm('Take ISSI '+issi+' off the emergency list? Nothing is sent to the radio.'))return;
+  try{const r=await fetch('/api/emergencies/dismiss',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({issi})});
+    if(!r.ok)alert('Dismiss failed: '+(await r.text()));
+  }catch(e){alert('Dismiss failed: '+e);}
+  refreshEmergencies();
+}
+async function emgEnd(issi){
+  if(!confirm('End the emergency of ISSI '+issi+'? Its emergency call ends.'))return;
+  try{const r=await fetch('/api/emergencies/clear',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({issi})});
+    if(!r.ok){alert('End emergency failed: '+(await r.text()));return;}
+    const j=await r.json();alert('Result: '+j.result+(j.cleared===true?' (confirmed by the app)':''));
+  }catch(e){alert('End emergency failed: '+e);}
+  refreshEmergencies();
 }
 async function refreshTelemetry(){try{renderTelemetry(await(await fetch('/api/telemetry')).json())}catch(e){}}
 async function refreshMsCells(){try{const pairs=await(await fetch('/api/ms-cells')).json();bcell={};pairs.forEach(([issi,c])=>{bcell[issi]=c;});if(tsnap)renderTelemetry(tsnap);}catch(e){}}
@@ -1938,7 +2020,14 @@ async function ctlSend(id,body,resultId){
 }
 function hexToBytes(hex){hex=(hex||'').replace(/\s+/g,'');const out=[];for(let i=0;i<hex.length-1;i+=2)out.push(parseInt(hex.substr(i,2),16)||0);return out;}
 function ctlKick(id,s){ctlSend(id,{action:'KickMs',issi:Number($(s+'_kick_issi').value||0)},s+'_result');}
-function ctlClearEmergency(id,s){ctlSend(id,{action:'ClearEmergency',issi:Number($(s+'_clr_issi').value||0)},s+'_result');}
+async function ctlClearEmergency(id,s){const issi=Number($(s+'_clr_issi').value||0),old=()=>ctlSend(id,{action:'ClearEmergency',issi},s+'_result');
+  if(!issi)return old();
+  try{const r=await fetch('/api/emergencies/clear',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({issi})});
+    if(!r.ok){$(s+'_result').textContent='Error: '+(await r.text());return;}
+    const j=await r.json();if(j.result==='not_found')return old();
+    $(s+'_result').textContent='OK: '+j.result+(j.cleared===true?' (confirmed by the app)':'');
+  }catch(e){$(s+'_result').textContent='Error: '+e;}
+  refreshEmergencies();}
 function ctlDgna(id,s){ctlSend(id,{action:'Dgna',issi:Number($(s+'_dgna_issi').value||0),gssi:Number($(s+'_dgna_gssi').value||0),mnemonic:null,attachment_mode:Number($(s+'_dgna_mode').value||0),attach:$(s+'_dgna_attach').checked},s+'_result');}
 function ctlAddLiveSds(id,s){ctlSend(id,{action:'AddLiveSds',text:$(s+'_sds_text').value,protocol_id:10,source_issi:Number($(s+'_sds_issi').value||0),repeat_count:Number($(s+'_sds_repeat').value||0)},s+'_result');}
 function ctlClearLiveSds(id,s){ctlSend(id,{action:'ClearLiveSds'},s+'_result');}

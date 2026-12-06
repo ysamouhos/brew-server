@@ -304,14 +304,15 @@ fn brew_offer(mni_on: bool, control_on: bool) -> String {
 fn terminal_offer(mni_on: bool) -> String {
     let mut offer = vec![crate::group_access::CAPABILITY];
     if mni_on { offer.push(crate::visitors::CAPABILITY); }
+    offer.push(crate::protocol::EXT_EMERGENCY_CLEAR);
     offer.join(", ")
 }
 
 #[cfg(test)]
 #[test]
 fn terminal_gets_mni_only_with_multi_network_on() {
-    assert_eq!(terminal_offer(false), "group-access");
-    assert_eq!(terminal_offer(true), "group-access, mni");
+    assert_eq!(terminal_offer(false), "group-access, emergency-clear");
+    assert_eq!(terminal_offer(true), "group-access, mni, emergency-clear");
 }
 
 #[cfg(test)]
@@ -359,7 +360,8 @@ async fn upgrade_from_parts(state: Arc<AppState>, parts: &mut axum::http::reques
             } else if mode == ClientMode::Terminal {
                 // A terminal app can ask for its group access (`group-access`,
                 // docs/Brew-Extensions.md 12.3) and, while Multi Network is
-                // on, name its home network (`mni`, 12b.6). The other
+                // on, name its home network (`mni`, 12b.6), and accept a
+                // remote end of its emergency (`emergency-clear`, 12.4). The other
                 // Basestation extensions need a station.
                 if let Ok(v) = HeaderValue::from_str(&terminal_offer(state_mn_enabled)) { response.headers_mut().insert(crate::carriers::X_BREW_EXTENSIONS, v); }
             }
@@ -658,12 +660,13 @@ mod tests {
 
         // FlowStation upgrades without any X-Brew header: a Basestation.
         let (_bs, resp) = upgrade(None).await.unwrap();
-        assert_eq!(resp.headers()["X-Brew-Extensions"], "bts-info, handover-v1, ms-cell, ms-moved, ms-reselection, call-restore, call-handoff, cell-directory, group-access, issi-check, group-sds");
+        assert_eq!(resp.headers()["X-Brew-Extensions"], "bts-info, handover-v1, ms-cell, ms-moved, ms-reselection, call-restore, call-handoff, cell-directory, group-access, issi-check, group-sds, sds-time");
         let (_peer, resp) = upgrade(Some("Peer")).await.unwrap();
         assert!(!resp.headers().contains_key("X-Brew-Extensions"));
-        // A Terminal (an app) gets `group-access`.
+        // A Terminal (an app) gets `group-access` and `emergency-clear`; a
+        // Basestation never gets `emergency-clear`.
         let (_terminal, resp) = upgrade(Some("Terminal")).await.unwrap();
-        assert_eq!(resp.headers()["X-Brew-Extensions"], "group-access");
+        assert_eq!(resp.headers()["X-Brew-Extensions"], "group-access, emergency-clear");
     }
 
     #[test]
