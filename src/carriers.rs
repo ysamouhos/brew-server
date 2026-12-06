@@ -37,8 +37,9 @@ pub const X_BREW_EXTENSIONS: &str = "X-Brew-Extensions";
 /// (no message of its own: this server passes an SDS addressed to a talkgroup
 /// to every other station with members, so a station may send it one that
 /// it also delivered to its own members; docs/Brew-Extensions.md) and
-/// `sds-time` (`SERVICE_SDS_TIME`, see `router::handle_sds_time`).
-pub const EXTENSIONS: &str = "bts-info, handover-v1, ms-cell, ms-moved, ms-reselection, call-restore, call-handoff, cell-directory, group-access, issi-check, group-sds, sds-time";
+/// `sds-time` (`SERVICE_SDS_TIME`, see `router::handle_sds_time`) and
+/// `emergency-end` (`SERVICE_EMERGENCY_END`, see `emergency::handle_end`).
+pub const EXTENSIONS: &str = "bts-info, handover-v1, ms-cell, ms-moved, ms-reselection, call-restore, call-handoff, cell-directory, group-access, issi-check, group-sds, sds-time, emergency-end";
 
 /// Capability in `SERVICE_BTS_INFO` (and extension in `X-Brew-Extensions`) for
 /// `SERVICE_CELL_DIRECTORY`.
@@ -886,7 +887,7 @@ mod tests {
     #[test]
     fn extensions_keep_bts_info_and_add_the_new_ones() {
         let offered: Vec<&str> = EXTENSIONS.split(',').map(str::trim).collect();
-        assert_eq!(offered, ["bts-info", crate::handover::CAPABILITY, "ms-cell", crate::handover::CAPABILITY_MS_MOVED, "ms-reselection", crate::call_restore::CAPABILITY, crate::call_restore::CAPABILITY_HANDOFF, CAPABILITY_CELL_DIRECTORY, crate::group_access::CAPABILITY, crate::netlink::EXT_ISSI_CHECK, "group-sds", crate::protocol::EXT_SDS_TIME]);
+        assert_eq!(offered, ["bts-info", crate::handover::CAPABILITY, "ms-cell", crate::handover::CAPABILITY_MS_MOVED, "ms-reselection", crate::call_restore::CAPABILITY, crate::call_restore::CAPABILITY_HANDOFF, CAPABILITY_CELL_DIRECTORY, crate::group_access::CAPABILITY, crate::netlink::EXT_ISSI_CHECK, "group-sds", crate::protocol::EXT_SDS_TIME, crate::protocol::EXT_EMERGENCY_END]);
     }
 
     #[test]

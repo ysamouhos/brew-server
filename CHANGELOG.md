@@ -2,6 +2,15 @@
 
 All notable changes to brew-server, newest first.
 
+Version 1.22.27 (an emergency ended at the radio ends here at once) changes:
+
+- **Emergency ended at the radio.** A FlowStation that supports it reports
+  when the user ends the emergency at the radio (the radio releases its own
+  emergency call). The radio then leaves the emergency ribbon and the map at
+  once instead of staying red until its next ordinary call. New Brew
+  extension `emergency-end`, protocol in docs/Brew-Extensions.md 12k. With
+  an older station nothing changes.
+
 Version 1.22.26 (an emergency stays until the radio's next ordinary call, text on End emergency) changes:
 
 - **An emergency of a radio stays in the list.** A radio that raised an

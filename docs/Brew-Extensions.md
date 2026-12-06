@@ -112,6 +112,7 @@ to a Basestation that named the capability in its last `SERVICE_BTS_INFO`
 | `0x24` | `SERVICE_ISSI_CHECK` | Basestation → server → Basestation | `issi-check` | – |
 | `0x2A` | `SERVICE_EMERGENCY_CLEAR` | server → Terminal app → server (12.4) | `emergency-clear` (Terminal logins only) | – |
 | `0x2B` | `SERVICE_SDS_TIME` | Basestation → server (12j) | `sds-time` | – |
+| `0x2C` | `SERVICE_EMERGENCY_END` | Basestation → server (12k) | `emergency-end` | – |
 
 A minimal server can implement `bts-info` and `handover-v1` alone (announced
 reselection), and add the others one by one; each is independent except where
@@ -1249,6 +1250,33 @@ a Basestation login, for an SDS that reached it within the last minute, and
 only a time before the arrival and at most a day back; the first time named
 for an SDS stays. Routing and delivery of the SDS do not change, and nothing
 is added to the SDS itself. Unknown fields are ignored.
+
+## 12k. Emergency ended at the radio (`emergency-end`)
+
+No ETSI message tells the network that a radio left its emergency mode. What
+the network does see is the end of the emergency call: when the user ends the
+emergency during that call, the radio, as the call owner, releases it with
+U-DISCONNECT, disconnect cause "user requested disconnection" (ETSI
+TS 100 392-2 V3.10.1 clause 14.5.2.3.1; seen on a Motorola MTP6650). Taking
+this as "emergency over" is a choice of this extension, not a rule of the
+standard.
+
+**Only to a server that offers `emergency-end`**, a Basestation sends, when
+the owner of a group call with call priority 15 (clause 14.8.12) releases it
+that way:
+
+| | |
+|---|---|
+| Message type | `SERVICE_EMERGENCY_END` = `0x2C`, class `CLASS_SERVICE` (`0xF4`), NUL-terminated JSON |
+| JSON | `{"issi":2320972}` |
+| `issi` | The radio whose user ended the emergency |
+
+The call itself ends as always (`CALL_GROUP_IDLE`), so a server without the
+extension misses nothing it had before. This server takes the message only
+from a Basestation login and only for an ISSI registered over that
+connection, and then drops the held emergency of that radio (12.4) at once.
+A new emergency status or emergency call of the radio is a new emergency.
+Unknown fields are ignored.
 
 ## 12c. Fleet Control (`fleet-control`)
 
