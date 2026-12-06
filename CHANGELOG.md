@@ -10,8 +10,10 @@ Version 1.22.28 (an emergency ended by dispatch can leave the list by itself) ch
   the map by itself (1 to 240; empty or 0 keeps it until the radio's next
   ordinary call, as before). A radio whose user leaves the emergency mode
   after *End emergency* sends nothing, so without this the entry stays until
-  its next call or *Dismiss*. A new alarm or emergency call of the radio
-  starts over (`[emergency] ended_minutes`, applies without a restart).
+  its next call or *Dismiss*. A further PTT in the radio's emergency mode
+  shows it as an emergency again and starts the time over from that call;
+  the emergency key again (a new alarm) is a new emergency without a run-out
+  (`[emergency] ended_minutes`, applies without a restart).
 
 Version 1.22.27 (an emergency ended at the radio ends here at once) changes:
 

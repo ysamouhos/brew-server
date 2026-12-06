@@ -46,7 +46,8 @@ pub struct Hold {
     pub bts: Option<String>,
     /// Dispatch ended it with "End emergency".
     pub ended: bool,
-    /// When dispatch ended it (ms, `telemetry::now_ms`).
+    /// When dispatch last ended it (ms, `telemetry::now_ms`); kept across the
+    /// radio's further emergency calls, 0 again with a new alarm.
     pub ended_ms: u64,
 }
 
@@ -95,6 +96,7 @@ pub async fn track(state: &Arc<AppState>, seen: &mut std::collections::HashSet<u
         let h = inner.emergency_holds.entry(*issi).or_default();
         h.bts = Some(bts.clone());
         h.ended = false;
+        h.ended_ms = 0;
         tracing::info!(issi, bts = %bts, "emergency alarm: held until the radio's next ordinary call");
     }
     *seen = alarms.keys().copied().collect();
@@ -105,11 +107,14 @@ pub async fn track(state: &Arc<AppState>, seen: &mut std::collections::HashSet<u
         if h.bts.is_none() { h.bts = stations.get(issi).cloned(); }
     }
     // `[emergency] ended_minutes`: one that dispatch ended goes that long
-    // after "End emergency" and after its last alarm or emergency call.
+    // after "End emergency" and after its last emergency call. A PTT in the
+    // radio's emergency mode is an emergency call again (`ended` is taken
+    // back) and only starts the time over; a new alarm (the emergency key
+    // again) is a new emergency without a run-out.
     let ended_ms = state.emergency_cfg.read().map(|c| c.ended_minutes).unwrap_or(0) as u64 * 60_000;
     inner.emergency_holds.retain(|issi, h| {
-        if h.ended && ended_ms > 0 && now.saturating_sub(h.ended_ms.max(h.last_ms)) >= ended_ms {
-            tracing::info!(issi, "held emergency dropped: ended by dispatch, time after End emergency is over");
+        if h.ended_ms != 0 && ended_ms > 0 && now.saturating_sub(h.ended_ms.max(h.last_ms)) >= ended_ms {
+            tracing::info!(issi, "held emergency dropped: ended by dispatch, time after End emergency and its last emergency call is over");
             return false;
         }
         let keep = now.saturating_sub(h.last_ms) < HOLD_MAX_MS;
@@ -821,7 +826,7 @@ mod tests {
         let (bs7, bs3) = (n.bs[7].0, n.bs[3].0);
         let st = n.state.clone();
         let back = |min: u64| { let st = st.clone(); async move {
-            for h in st.inner.write().await.emergency_holds.values_mut() { h.last_ms -= min * 60_000; if h.ended { h.ended_ms -= min * 60_000; } }
+            for h in st.inner.write().await.emergency_holds.values_mut() { h.last_ms -= min * 60_000; if h.ended_ms != 0 { h.ended_ms -= min * 60_000; } }
         } };
         let id = n.emergency_call(bs7, 5007).await;
         packet(&n.state, bs7, protocol::build_call_cause(protocol::CALL_GROUP_IDLE, &id, 0)).await;
@@ -844,14 +849,33 @@ mod tests {
         track(&n.state, &mut seen).await;
         assert_eq!(held(snapshot(&n.state).await), vec![(5013, false)]);
 
-        // Ended, then a new emergency call: not ended any more, stays.
+        // Ended, then a PTT in emergency mode (an emergency call again): shown as
+        // a running emergency, and the time starts over with that call.
         assert_eq!(clear(&n.state, 5013, None).await, ClearResult::Station);
+        back(40).await;
         let again = uuid::Uuid::new_v4();
         packet(&n.state, bs3, protocol::build_group_tx(&again, 5013, 92, 15)).await;
         packet(&n.state, bs3, protocol::build_call_cause(protocol::CALL_GROUP_IDLE, &again, 0)).await;
+        track(&n.state, &mut seen).await;
+        assert_eq!(held(snapshot(&n.state).await), vec![(5013, false)], "not ended any more");
+        back(40).await;
+        track(&n.state, &mut seen).await;
+        assert_eq!(held(snapshot(&n.state).await), vec![(5013, false)], "40 of 45 minutes after the PTT");
+        back(6).await;
+        track(&n.state, &mut seen).await;
+        assert!(snapshot(&n.state).await.is_empty(), "gone 45 minutes after its last emergency call");
+
+        // Ended, then the emergency key again (a new alarm): a new emergency, no run-out.
+        let id = n.emergency_call(bs7, 5007).await;
+        packet(&n.state, bs7, protocol::build_call_cause(protocol::CALL_GROUP_IDLE, &id, 0)).await;
+        assert_eq!(clear(&n.state, 5007, None).await, ClearResult::Station);
+        n.state.telemetry.write().await.stations.get_mut("bs7").unwrap().emergencies.insert(5007);
+        track(&n.state, &mut seen).await;
+        n.state.telemetry.write().await.stations.get_mut("bs7").unwrap().emergencies.remove(&5007);
+        track(&n.state, &mut seen).await;
         back(60).await;
         track(&n.state, &mut seen).await;
-        assert_eq!(held(snapshot(&n.state).await), vec![(5013, false)]);
+        assert_eq!(held(snapshot(&n.state).await), vec![(5007, false)]);
     }
 
     #[tokio::test]

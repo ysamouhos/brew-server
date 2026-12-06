@@ -241,8 +241,9 @@ impl ParrotConfig {
 /// (default), `"de"` or `"en"`. `sender_issi`: the number the message comes
 /// from (needed while the text is on). `ended_minutes`: an emergency that
 /// dispatch ended leaves the list by itself that many minutes after "End
-/// emergency" (or after its last alarm or emergency call, when that is
-/// later); 0 (default) keeps it until the radio's next ordinary call.
+/// emergency" (or after its last emergency call, when that is later; a new
+/// alarm is a new emergency without a run-out); 0 (default) keeps it until
+/// the radio's next ordinary call.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(default)]
 pub struct EmergencyConfig {
