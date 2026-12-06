@@ -2,6 +2,15 @@
 
 All notable changes to brew-server, newest first.
 
+Version 1.22.23 (a station keeps its telemetry after a quick reconnect) changes:
+
+- **A station that reconnects its telemetry link quickly no longer goes
+  blank.** After a heartbeat timeout a station is back within seconds, while
+  the server sees the old connection end up to half a minute later. That
+  late end removed the station from the server's live picture, so its
+  registrations, calls and signal values were ignored until the next
+  reconnect. Each connection now only clears its own entry.
+
 Version 1.22.22 (talkers per group, ISSI groups, ISSI lists as chips) changes:
 
 - **Only these may talk.** A group has a new Talk rule **Only these**: every
