@@ -357,7 +357,7 @@ pub enum SendError {
 impl SendError {
     pub fn text(self) -> &'static str {
         match self {
-            Self::NoSender => "set the sender ISSI first (Settings on this tab)",
+            Self::NoSender => "set the sender ISSI first (Settings on the Status page)",
             Self::BadValue => "this number is an answer of the network or an SDS-TL report and cannot be sent as a status",
             Self::NotRegistered => "no radio or group with this number is registered at a Basestation",
             Self::NotCapable => "its Basestation does not send a status as D-STATUS yet (needs the status-msg extension, FlowStation v0.7.5)",
@@ -391,7 +391,7 @@ pub async fn send(state: &Arc<AppState>, to: u32, value: u16, by: Option<String>
     Ok(stations)
 }
 
-/// The Status tab of the SDS Center.
+/// The Status page.
 pub async fn snapshot(state: &Arc<AppState>) -> serde_json::Value {
     let cfg = state.status_cfg.read().map(|c| c.clone()).unwrap_or_default();
     let stations = {
@@ -733,7 +733,7 @@ mod tests {
     }
 
     /// A status for an own address or a radio that is away is not kept by the
-    /// SDS Center: it says how things are now.
+    /// Status page: it says how things are now.
     #[tokio::test]
     async fn a_status_is_not_stored_for_later() {
         let mut c = crate::config::Config::default();

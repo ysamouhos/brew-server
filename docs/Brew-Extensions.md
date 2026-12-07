@@ -1353,7 +1353,7 @@ Each message replaces the list the app had. Sending the accept (`{}`) again
 brings the list again. Basestations and apps that did not accept never get
 it. Unknown fields are ignored.
 
-The server's status list (`[[status.list]]`, SDS Center → Status) names the
+The server's status list (`[[status.list]]`, Status page) names the
 user values `0x8000` to `0xEFFF` (table 11) for the dashboard and the apps;
 it is not part of the protocol.
 

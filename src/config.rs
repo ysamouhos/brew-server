@@ -98,7 +98,7 @@ pub struct Config {
     #[serde(skip_serializing_if = "EmergencyConfig::is_unset")]
     pub emergency: EmergencyConfig,
     /// `[status]`: the pre-coded status messages of the network (see
-    /// `status_msg`). Edited live on the SDS Center page (no restart).
+    /// `status_msg`). Edited live on the Status page (no restart).
     #[serde(skip_serializing_if = "StatusConfig::is_unset")]
     pub status: StatusConfig,
     /// `[multi_network]`: other Brew networks this server connects to itself

@@ -574,7 +574,8 @@ const I={
  plus:'<path d="M12 5v14M5 12h14"/>',
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
  search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
- alert:'<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/>'
+ alert:'<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/>',
+ flag:'<path d="M5 21V4M5 4.5h12.5l-2.6 4 2.6 4H5"/>'
 };
 const ic=(n,cls)=>`<svg class="i${cls?' '+cls:''}" viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
 // Pages: [id, title, icon, group, embedded classic page or null, admin only]
@@ -584,7 +585,7 @@ const PAGES=[
  ['stations','Stations & Cells','bts','Infrastructure'],['routing','Routing','routing','Infrastructure'],['roaming','Roaming','roam','Infrastructure'],['multinet','Multi Network','globe','Infrastructure',null,true],
  ['telemetry','Telemetry','tele','Infrastructure'],['radioctl','DGNA & Radio actions','ctl','Infrastructure'],['fleet','Fleet Control','fleet','Infrastructure'],['accounts','Accounts','key','Infrastructure'],
  ['sip','SIP / VoIP','sip','Integrations'],['sipcfg','SIP Config','sipcfg','Integrations'],
- ['sms','SMS Center','sms','Integrations'],
+ ['sms','SMS Center','sms','Integrations'],['stm','Status','flag','Integrations'],
  ['ha','High Availability','ha','System'],['config','Config file','file','System',null,true],['settings','Server settings','set','System',null,true]
 ];
 const PG=Object.fromEntries(PAGES.map(p=>[p[0],p]));
@@ -593,8 +594,9 @@ const PG=Object.fromEntries(PAGES.map(p=>[p[0],p]));
 PG.tsds=['tsds','Telemetry SDS','tsds','Monitor'];
 // Pages this login sees (Server settings -> Users): an admin all of them, any other login the ones
 // ticked for it, someone not logged in the Viewer pages. The server refuses the rest anyway.
-// The station config page (Fleet Control -> Edit) goes with the Fleet Control page.
-const can=p=>!!PG[p]&&(D.who.admin||(!PG[p][5]&&(D.who.pages||[]).includes(p==='fleetcfg'||p==='fleettpl'||p==='fleetgraph'?'fleet':p)));
+// The station config page (Fleet Control -> Edit) goes with the Fleet Control page, the Status page
+// (it was a tab of the SMS Center) with the SMS Center.
+const can=p=>!!PG[p]&&(D.who.admin||(!PG[p][5]&&(D.who.pages||[]).includes(p==='stm'?'sms':p==='fleetcfg'||p==='fleettpl'||p==='fleetgraph'?'fleet':p)));
 const canAny=(...ps)=>ps.some(can);
 // A read route this login may ask (whoami 'allowed'); asking others would only be refused.
 const mayGet=u=>D.who.admin||(D.who.allowed||[]).includes(u.split('?')[0]);
@@ -727,7 +729,7 @@ async function refreshFast(){
     D.status=st;D.pools=pools;D.emg=emg;ok=true;
   }catch(e){ok=false;}
   $('live').className='pill'+(ok?'':' d');$('live').lastChild.textContent=ok?'Live':'Offline';
-  if(['sip','sms','ha'].includes(UI.page)&&can(UI.page))loadPageData(UI.page,false);
+  if(['sip','sms','stm','ha'].includes(UI.page)&&can(UI.page))loadPageData(UI.page,false);
   $('emg').classList.toggle('on',D.emg.length>0);
   $('emg-list').innerHTML=D.emg.map(e=>`<span class="c">ISSI ${e.issi}${nameOf(e.issi)?' · '+esc(nameOf(e.issi)):''}${e.destination!=null?' → '+e.destination:''}${e.bts?' · '+esc(e.bts):''}${e.kind==='held'?`<span class="emg-held" title="No alarm and no emergency call right now. The radio stays in the list until its next ordinary call (PTT without emergency priority).">${e.ended?'ended by dispatch · ':''}radio still in emergency mode</span>`:''}${mayRadio()&&!e.remote?`<button class="emg-end" onclick="emgEnd(${e.issi})" title="End this emergency">End emergency</button>`:''}${mayRadio()&&e.kind==='held'?`<button class="emg-end" onclick="emgDismiss(${e.issi})" title="Take it off the list. Nothing is sent to the radio.">Dismiss</button>`:''}</span>`).join('');
   render();
@@ -2988,7 +2990,8 @@ function loadPageData(p,first){
   const t=[];const set=(k,u)=>t.push(getJ(u).then(v=>{D[k]=v;}).catch(e=>{D[k+'Err']=e.message;}));
   if(p==='sip')set('sip','/api/sip');
   if(p==='sipcfg'){set('sipc','/api/sip/config');if(first&&D.who.admin)set('sipFull','/api/config/sip/full');}
-  if(p==='sms'){set('smsc','/api/sms-center');set('stm','/api/status-messages');}
+  if(p==='sms')set('smsc','/api/sms-center');
+  if(p==='stm')set('stm','/api/status-messages');
   if(p==='ha'){set('ha','/api/ha');if(first&&D.who.admin)set('haCfg','/api/config/ha');}
   if(p==='settings'&&first&&D.who.admin){set('dusers','/api/dashboard-users');set('blk','/api/config/blacklist');set('allow','/api/config/allowlist');set('btsLocs','/api/bts-locations?config_only=1');set('mapSet','/api/map');set('parrot','/api/parrot');set('emgSet','/api/emergencies/settings');}
   if(t.length)Promise.all(t).then(()=>{if(UI.page===p)render(first);});
@@ -3108,13 +3111,8 @@ async function sipDel(kind,key){
 function sipSaved(){setMsg('sip-msg','ok','Saved. The server restarts to apply it; this page updates once it is back.');render(true);
   setTimeout(()=>{getJ('/api/config/sip/full').then(v=>{D.sipFull=v;}).catch(()=>{});loadPageData('sipcfg',false);},4000);}
 
-R.sms=()=>{
-  const tabs=[['msg','Messages'],['st','Status']];
-  const tab=tabs.some(t=>t[0]===UI.sdsTab)?UI.sdsTab:'msg';
-  const bar=`<div class="seg" role="group" aria-label="SDS Center view" style="margin-bottom:12px">${tabs.map(([t,l])=>`<button aria-pressed="${tab===t}" onclick="sdsTab('${t}')">${l}</button>`).join('')}</div>`;
-  return bar+(tab==='st'?stmTab():smsMessages());
-};
-function sdsTab(t){UI.sdsTab=t;render(true);loadPageData('sms',true);}
+R.sms=()=>{return smsMessages();};
+R.stm=()=>stmTab();
 function smsMessages(){
   const d=D.smsc;if(!d)return loading;
   const adm=D.who.admin,list=(d.messages||[]).slice().sort((a,b)=>b.stored_at_ms-a.stored_at_ms);
@@ -3124,8 +3122,8 @@ function smsMessages(){
    ${list.map(x=>`<tr><td class="m">${tmd(x.stored_at_ms)}</td><td class="m">${issiTxt(x.source_issi)}</td><td class="m">${issiTxt(x.destination)}</td><td>${x.text?esc(x.text):`<span class="m mut">${esc(String(x.data_hex||'').slice(0,24))}</span>`}</td><td>${x.in_flight?'<span class="chip w">Delivering</span>':'<span class="chip">Waiting</span>'}</td><td class="num hide-s">${x.attempts}</td><td class="m hide-s">${tmd(x.expires_at_ms)}</td>${adm?`<td style="text-align:right"><button class="btn danger" onclick="smsDel('${esc(x.id)}')">Delete</button></td>`:''}</tr>`).join('')||`<tr><td colspan="8" class="mut">No stored messages</td></tr>`}
    </tbody></table></div>${msgDiv('sms-msg','padding:12px 18px')}</div>`;
 }
-// SDS Center, tab Status: what the pre-coded status numbers mean in this network, the last status of every radio,
-// what the radios sent and what was sent to them (status_msg.rs). Everything is edited in dialogs, so the tab follows the live refresh.
+// Status page (own menu entry under the SMS Center): what the pre-coded status numbers mean in this network, the last status of every radio,
+// what the radios sent and what was sent to them (status_msg.rs). Everything is edited in dialogs, so the page follows the live refresh.
 const STM_COL={none:'',green:'stc-g',blue:'stc-b',yellow:'stc-y',red:'stc-r'};
 const STM_COLS=[['none','None'],['green','Green'],['blue','Blue'],['yellow','Yellow'],['red','Red']];
 const stHex=n=>'0x'+Number(n).toString(16).toUpperCase().padStart(4,'0');
@@ -3233,7 +3231,7 @@ async function stSendGo(){
   const to=Number(v('stx-to')),sel=v('stx-val'),value=sel==='x'||!sel?stNum(v('stx-num')):Number(sel);
   if(!(to>0))return err('Enter the ISSI or talkgroup.');
   if(!(value>=0))return err('Status: a number like 0x8001 or 32769.');
-  try{const r=await postJ('/api/status-messages/send',{to,value});closeSheet();setMsg('st-msg','ok',`Handed to ${r.stations} station${r.stations===1?'':'s'}.`);loadPageData('sms',true);}catch(e){err(e.message);}
+  try{const r=await postJ('/api/status-messages/send',{to,value});closeSheet();setMsg('st-msg','ok',`Handed to ${r.stations} station${r.stations===1?'':'s'}.`);loadPageData('stm',true);}catch(e){err(e.message);}
 }
 function stImport(){
   $('sheet').classList.remove('full');
@@ -3950,14 +3948,16 @@ mod tests {
         assert!(PAGE_HTML.contains("for(const i of ((D.smsc&&D.smsc.known)||[]))add(i);"), "call signs are looked up for them");
     }
 
-    /// The Status tab of the SDS Center. Its names must not collide with the
+    /// The Status page, its own menu entry right under the SMS Center. Its names must not collide with the
     /// statistics page's (`ST_COL`, `stTab`): a second `const` of one name
     /// stops the whole page script.
     #[test]
-    fn sds_center_has_the_status_tab() {
-        assert!(PAGE_HTML.contains("const tabs=[['msg','Messages'],['st','Status']];"));
-        assert!(PAGE_HTML.contains("tab==='st'?stmTab():"));
-        for name in ["const STM_COL=", "function stmTab(", "function stChip(", "function stEdit(", "function stSend(", "function stImport(", "function stSettings(", "function sdsTab("] {
+    fn status_has_its_own_page_under_the_sms_center() {
+        assert!(PAGE_HTML.contains("['sms','SMS Center','sms','Integrations'],['stm','Status','flag','Integrations'],"), "menu entry right after the SMS Center");
+        assert!(PAGE_HTML.contains("R.stm=()=>stmTab();") && PAGE_HTML.contains("if(p==='stm')set('stm','/api/status-messages');"));
+        assert!(PAGE_HTML.contains("p==='stm'?'sms':"), "shown to whoever sees the SMS Center");
+        assert!(PAGE_HTML.contains("R.sms=()=>{return smsMessages();};"), "no tab bar in the SMS Center any more");
+        for name in ["const STM_COL=", "function stmTab(", "function stChip(", "function stEdit(", "function stSend(", "function stImport(", "function stSettings("] {
             assert_eq!(PAGE_HTML.matches(name).count(), 1, "{name} once");
         }
         for name in ["const ST_COL=", "function stTab("] { assert!(PAGE_HTML.matches(name).count() <= 1, "{name} at most once"); }
