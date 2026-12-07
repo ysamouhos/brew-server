@@ -1357,6 +1357,17 @@ The server's status list (`[[status.list]]`, Status page) names the
 user values `0x8000` to `0xEFFF` (table 11) for the dashboard and the apps;
 it is not part of the protocol.
 
+**A status from the server (dispatch assigns a status).** A status sent
+from the dashboard goes out from `sender_issi` like any other status
+(marker, header, 16 bits). It is a message to the radio. Once the radio's
+side answers `0xFE00` to `sender_issi`, the server takes that status as the
+radio's own from then on (last status, map, history, marked *assigned*): a
+Basestation answers when the radio acknowledged the D-STATUS on layer 2 and
+its `[status] ack` is on, an app answers itself. No answer, an error code
+or a status to a group changes nothing. An app that takes over such a
+status as its own shows it and answers `0xFE00`; it does not need to send
+the status again.
+
 ## 12c. Fleet Control (`fleet-control`)
 
 Not a Brew message type. A server that offers `fleet-control` lets

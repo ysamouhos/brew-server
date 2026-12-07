@@ -102,6 +102,10 @@ pub struct Seen {
     /// Named as a status by its Basestation (`status-msg`); false: 16 bits
     /// from a station without the extension, taken for a status.
     pub marked: bool,
+    /// Not sent by the radio: dispatch sent it to the radio from here and
+    /// the radio acknowledged it. `to` is then the sender it came from.
+    #[serde(default)]
+    pub assigned: bool,
 }
 
 /// How far a status sent from the dashboard got.
@@ -185,13 +189,22 @@ impl Book {
         self.save();
     }
 
-    /// The answer `code` of radio `issi`'s station to the newest status sent
-    /// to it that has none yet. False when there is none.
-    fn answered(&mut self, issi: u32, code: u16) -> bool {
+    /// The answer `code` of radio `issi`'s station (or of an app itself) to
+    /// the newest status sent to it that has none yet. False when there is
+    /// none. An acknowledged status of the network's own range is from then
+    /// on how the radio is: dispatch assigned it (`sender`) and the radio took
+    /// it, so it becomes the radio's last status and goes into the history.
+    fn answered(&mut self, issi: u32, code: u16, sender: u32, now_ms: u64) -> bool {
         let Some(s) = self.data.sent.iter_mut().rev().find(|s| s.to == issi && s.answer.is_none()) else { return false };
         s.answer = Some(code);
         s.state = if code == ACK { SentState::Acknowledged } else { SentState::Failed };
-        self.save();
+        let value = s.value;
+        if code == ACK && (USER_MIN..=USER_MAX).contains(&value) {
+            // Saves as well.
+            self.seen(Seen { issi, to: sender, value, at_ms: now_ms, marked: true, assigned: true });
+        } else {
+            self.save();
+        }
         true
     }
 
@@ -309,7 +322,7 @@ pub async fn on_sds(state: &Arc<AppState>, source: ClientId, id: uuid::Uuid, sou
     // The answer of a station to a status this server sent.
     if is_answer(value) {
         if own {
-            let taken = state.status.lock().is_ok_and(|mut b| b.answered(source_issi, value));
+            let taken = state.status.lock().is_ok_and(|mut b| b.answered(source_issi, value, destination, now));
             tracing::info!(uuid = %id, issi = source_issi, code = format!("0x{value:04X}"), taken, "status: answer of the radio's station");
         }
         return;
@@ -320,7 +333,7 @@ pub async fn on_sds(state: &Arc<AppState>, source: ClientId, id: uuid::Uuid, sou
     let name = cfg.name_of(value);
     tracing::info!(uuid = %id, issi = source_issi, destination, status = format!("0x{value:04X}"), name = name.as_deref().unwrap_or("-"), marked = mark.is_some(), "status from a radio");
     if let Ok(mut b) = state.status.lock() {
-        b.seen(Seen { issi: source_issi, to: destination, value, at_ms: now, marked: mark.is_some() });
+        b.seen(Seen { issi: source_issi, to: destination, value, at_ms: now, marked: mark.is_some(), assigned: false });
     }
 
     // The answer, where the status ends here. Only towards a station that
@@ -399,7 +412,7 @@ pub async fn snapshot(state: &Arc<AppState>) -> serde_json::Value {
         let all: Vec<ClientId> = inner.clients.iter().filter(|(_, c)| c.mode == ClientMode::Basestation).map(|(id, _)| *id).collect();
         (all.iter().filter(|id| capable(&inner, **id)).count(), all.len())
     };
-    let named = |s: &Seen| serde_json::json!({"issi": s.issi, "to": s.to, "value": s.value, "at_ms": s.at_ms, "marked": s.marked,
+    let named = |s: &Seen| serde_json::json!({"issi": s.issi, "to": s.to, "value": s.value, "at_ms": s.at_ms, "marked": s.marked, "assigned": s.assigned,
         "name": cfg.name_of(s.value), "color": cfg.entry(s.value).map(|e| e.color)});
     let b = state.status.lock().unwrap_or_else(|e| e.into_inner());
     let mut last: Vec<&Seen> = b.data.last.values().collect();
@@ -763,7 +776,8 @@ mod tests {
     /// A status sent from the dashboard goes out as a status from the sender
     /// ISSI; the answer of the radio's station (0xFE00 once the radio
     /// acknowledged it on layer 2, an error code otherwise) is matched to it
-    /// and is not taken for something the radio said.
+    /// and is not taken for something the radio said. Once acknowledged it is
+    /// the status of the radio.
     #[tokio::test]
     async fn status_from_the_dashboard_and_the_answer_of_the_station() {
         let (state, st, mut rx) = network().await;
@@ -789,14 +803,19 @@ mod tests {
         assert_eq!(line(1), (7003, "failed".into(), Some("Destination not reachable".into())));
         assert_eq!(line(2), (7001, "acknowledged".into(), Some("Acknowledged".into())));
         assert_eq!(sent[2]["by"], "dispatch");
-        assert!(snap["last"].as_array().unwrap().is_empty() && snap["history"].as_array().unwrap().is_empty());
+        // The acknowledged one is the radio's status from now on; the failed one and the group change nothing.
+        let last = snap["last"].as_array().unwrap();
+        assert_eq!(last.len(), 1);
+        assert_eq!((last[0]["issi"].as_u64(), last[0]["value"].as_u64(), last[0]["to"].as_u64(), last[0]["assigned"].as_bool()), (Some(7001), Some(0x8002), Some(9000), Some(true)));
+        assert_eq!(snap["history"].as_array().unwrap().len(), 1);
+        assert_eq!(last_by_issi(&state).get(&7001).and_then(|s| s["value"].as_u64()), Some(0x8002), "the map shows it");
         assert_eq!((got(&mut rx[1]), got(&mut rx[3])), (Vec::<String>::new(), Vec::<String>::new()));
     }
 
     #[test]
     fn book_keeps_the_last_status_and_matches_answers() {
         let mut b = Book::default();
-        let seen = |issi, value, at_ms| Seen { issi, to: 9000, value, at_ms, marked: true };
+        let seen = |issi, value, at_ms| Seen { issi, to: 9000, value, at_ms, marked: true, assigned: false };
         b.seen(seen(1, 0x8001, 10));
         b.seen(seen(2, 0x8002, 20));
         b.seen(seen(1, 0x8003, 30));
@@ -815,11 +834,18 @@ mod tests {
         b.sent(sent(7, 1));
         b.sent(sent(7, 2));
         b.sent(sent(8, 3));
-        assert!(b.answered(7, ACK), "the newest one to that radio");
+        assert!(b.answered(7, ACK, 9000, 500), "the newest one to that radio");
+        let l = b.last(7).unwrap();
+        assert_eq!((l.value, l.to, l.at_ms, l.assigned), (0x8005, 9000, 500, true), "an acknowledged status from dispatch is the radio's status now");
+        assert!(b.data.history.back().is_some_and(|h| h.assigned && h.issi == 7));
         assert_eq!(b.data.sent.iter().map(|s| s.state).collect::<Vec<_>>(), [SentState::Handed, SentState::Acknowledged, SentState::Handed]);
-        assert!(b.answered(8, NOT_REACHABLE));
+        assert!(b.answered(8, NOT_REACHABLE, 9000, 501));
+        assert!(b.last(8).is_none(), "a status that did not arrive changes nothing");
         assert_eq!(b.data.sent[2].state, SentState::Failed);
-        assert!(!b.answered(9, ACK), "nothing was sent to that radio");
+        assert!(!b.answered(9, ACK, 9000, 502), "nothing was sent to that radio");
+        b.sent(Sent { to: 7, value: CALLBACK, at_ms: 4, by: None, stations: 1, state: SentState::Handed, answer: None });
+        assert!(b.answered(7, ACK, 9000, 503));
+        assert_eq!(b.last(7).map(|s| s.value), Some(0x8005), "an acknowledged call back request is not a status of the radio");
         b.clear(false);
         assert!(b.data.history.is_empty() && b.data.sent.is_empty() && b.last(1).is_some());
         b.clear(true);

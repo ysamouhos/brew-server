@@ -10,6 +10,21 @@ Version 1.22.29 (pre-coded status messages) changes:
   colour. The page shows the last status of every radio, the history and what
   was sent from the page; the Radios list and the map popup show the last
   status too. The list can be exported and imported as CSV.
+- **A status you send becomes the radio's status once it is acknowledged.**
+  Send a status to a radio and it answers (a radio through its station
+  with `[status] ack` on there, an app by itself): the list of last
+  statuses, the Radios list and the map popup then show that status (the
+  Status page marks it *assigned*). Without an answer, with an error or for a talkgroup nothing
+  changes.
+- **Send a status to several at once.** The dialog has the chip fields of
+  the block list and the pools: *Radios* (ISSI, call sign or Directory
+  name) and *Talkgroups* (GSSI or group name). One status goes to every
+  entry; what could not be sent stays in the dialog with the reason. A
+  status to a talkgroup reaches every radio on it as an incoming status and
+  does not change their own.
+- **The status list folds away.** A click on the head of the *Status list*
+  card hides the list, so the radios come first on a phone. The browser
+  remembers it; *Add status*, *Import*, *Settings* and *CSV* stay in reach.
 - **A status arrives as a status.** Between Basestations a status used to
   reach the other radio as 16 bits of short data. With the new Brew
   extension `status-msg` (FlowStation from v0.7.5 on) it goes out as
