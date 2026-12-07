@@ -239,13 +239,21 @@ impl ParrotConfig {
 /// `[emergency]`. `end_text`: the text message (SDS) a radio at a Basestation
 /// gets when dispatch ends its emergency with "End emergency": `"off"`
 /// (default), `"de"` or `"en"`. `sender_issi`: the number the message comes
-/// from (needed while the text is on).
+/// from (needed while the text is on). `ended_minutes`: an emergency that
+/// dispatch ended leaves the list by itself that many minutes after "End
+/// emergency" (or after its last emergency call, when that is later; a new
+/// alarm is a new emergency without a run-out); 0 (default) keeps it until
+/// the radio's next ordinary call.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(default)]
 pub struct EmergencyConfig {
     pub end_text: EmergencyEndText,
     pub sender_issi: u32,
+    pub ended_minutes: u32,
 }
+
+/// Longest `[emergency] ended_minutes`: the 4 hours a held emergency stays at most.
+pub const EMERGENCY_ENDED_MINUTES_MAX: u32 = 240;
 
 /// Language of the "emergency ended" text, or none.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -271,6 +279,7 @@ impl EmergencyConfig {
     pub fn validate(&self) -> Result<(), String> {
         if self.sender_issi > 0xFF_FFFF { return Err("sender ISSI: 1 to 16777215".into()); }
         if self.end_text != EmergencyEndText::Off && self.sender_issi == 0 { return Err("sender ISSI: 1 to 16777215 (the number the text comes from)".into()); }
+        if self.ended_minutes > EMERGENCY_ENDED_MINUTES_MAX { return Err(format!("minutes after End emergency: 0 (off) to {EMERGENCY_ENDED_MINUTES_MAX}")); }
         Ok(())
     }
 }

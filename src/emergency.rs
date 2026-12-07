@@ -46,6 +46,9 @@ pub struct Hold {
     pub bts: Option<String>,
     /// Dispatch ended it with "End emergency".
     pub ended: bool,
+    /// When dispatch last ended it (ms, `telemetry::now_ms`); kept across the
+    /// radio's further emergency calls, 0 again with a new alarm.
+    pub ended_ms: u64,
 }
 
 /// How long a held emergency stays without a new alarm or emergency call.
@@ -73,7 +76,7 @@ pub fn note_call(inner: &mut crate::state::Inner, source: crate::state::ClientId
     }
     if inner.emergency_holds.iter().any(|(i, h)| *i != issi && h.destination == Some(destination)) { return; }
     tracing::info!(issi, destination, "emergency call: held until the radio's next ordinary call");
-    inner.emergency_holds.insert(issi, Hold { last_ms: now, destination: Some(destination), bts: None, ended: false });
+    inner.emergency_holds.insert(issi, Hold { last_ms: now, destination: Some(destination), bts: None, ended: false, ended_ms: 0 });
 }
 
 /// Keeps the holds current, once a second: an alarm a Basestation newly
@@ -93,6 +96,7 @@ pub async fn track(state: &Arc<AppState>, seen: &mut std::collections::HashSet<u
         let h = inner.emergency_holds.entry(*issi).or_default();
         h.bts = Some(bts.clone());
         h.ended = false;
+        h.ended_ms = 0;
         tracing::info!(issi, bts = %bts, "emergency alarm: held until the radio's next ordinary call");
     }
     *seen = alarms.keys().copied().collect();
@@ -102,7 +106,17 @@ pub async fn track(state: &Arc<AppState>, seen: &mut std::collections::HashSet<u
         if alarms.contains_key(issi) || calling.contains(issi) || h.last_ms == 0 { h.last_ms = now; }
         if h.bts.is_none() { h.bts = stations.get(issi).cloned(); }
     }
+    // `[emergency] ended_minutes`: one that dispatch ended goes that long
+    // after "End emergency" and after its last emergency call. A PTT in the
+    // radio's emergency mode is an emergency call again (`ended` is taken
+    // back) and only starts the time over; a new alarm (the emergency key
+    // again) is a new emergency without a run-out.
+    let ended_ms = state.emergency_cfg.read().map(|c| c.ended_minutes).unwrap_or(0) as u64 * 60_000;
     inner.emergency_holds.retain(|issi, h| {
+        if h.ended_ms != 0 && ended_ms > 0 && now.saturating_sub(h.ended_ms.max(h.last_ms)) >= ended_ms {
+            tracing::info!(issi, "held emergency dropped: ended by dispatch, time after End emergency and its last emergency call is over");
+            return false;
+        }
         let keep = now.saturating_sub(h.last_ms) < HOLD_MAX_MS;
         if !keep { tracing::info!(issi, "held emergency dropped: no alarm or emergency call for a long time"); }
         keep
@@ -361,7 +375,7 @@ pub async fn clear(state: &Arc<AppState>, issi: u32, by: Option<&str>) -> ClearR
     };
     // A radio at a Basestation stays in its emergency mode: the entry stays
     // in the list as ended by dispatch, and the radio is told by text.
-    if let Some(h) = state.inner.write().await.emergency_holds.get_mut(&issi) { h.ended = true; }
+    if let Some(h) = state.inner.write().await.emergency_holds.get_mut(&issi) { h.ended = true; h.ended_ms = crate::telemetry::now_ms(); }
     let had = held || !calls.is_empty();
     if had && matches!(result, ClearResult::Station | ClearResult::NoControl) {
         send_end_text(state, issi).await;
@@ -800,6 +814,70 @@ mod tests {
         assert_eq!(snapshot(&n.state).await.len(), 1);
     }
 
+    /// `[emergency] ended_minutes`: an emergency dispatch ended leaves the
+    /// list that long after "End emergency", not before and not while it is
+    /// off (0); one that dispatch did not end stays, and a new emergency
+    /// call of the radio starts over.
+    #[tokio::test]
+    async fn an_emergency_ended_by_dispatch_goes_after_the_set_time() {
+        use crate::config::EmergencyConfig;
+        let mut n = net().await;
+        let mut seen = std::collections::HashSet::new();
+        let (bs7, bs3) = (n.bs[7].0, n.bs[3].0);
+        let st = n.state.clone();
+        let back = |min: u64| { let st = st.clone(); async move {
+            for h in st.inner.write().await.emergency_holds.values_mut() { h.last_ms -= min * 60_000; if h.ended_ms != 0 { h.ended_ms -= min * 60_000; } }
+        } };
+        let id = n.emergency_call(bs7, 5007).await;
+        packet(&n.state, bs7, protocol::build_call_cause(protocol::CALL_GROUP_IDLE, &id, 0)).await;
+        let other = uuid::Uuid::new_v4();
+        packet(&n.state, bs3, protocol::build_group_tx(&other, 5013, 92, 15)).await;
+        packet(&n.state, bs3, protocol::build_call_cause(protocol::CALL_GROUP_IDLE, &other, 0)).await;
+        assert_eq!(clear(&n.state, 5007, Some("dispatch")).await, ClearResult::Station);
+        let held = |l: Vec<Emergency>| { let mut v: Vec<(u32, bool)> = l.iter().map(|e| (e.issi, e.ended)).collect(); v.sort(); v };
+
+        // Off: stays.
+        back(30).await;
+        track(&n.state, &mut seen).await;
+        assert_eq!(held(snapshot(&n.state).await), vec![(5007, true), (5013, false)]);
+
+        // 45 minutes: 30 are not enough, 46 are; the one dispatch did not end stays.
+        *n.state.emergency_cfg.write().unwrap() = EmergencyConfig { ended_minutes: 45, ..Default::default() };
+        track(&n.state, &mut seen).await;
+        assert_eq!(held(snapshot(&n.state).await), vec![(5007, true), (5013, false)]);
+        back(16).await;
+        track(&n.state, &mut seen).await;
+        assert_eq!(held(snapshot(&n.state).await), vec![(5013, false)]);
+
+        // Ended, then a PTT in emergency mode (an emergency call again): shown as
+        // a running emergency, and the time starts over with that call.
+        assert_eq!(clear(&n.state, 5013, None).await, ClearResult::Station);
+        back(40).await;
+        let again = uuid::Uuid::new_v4();
+        packet(&n.state, bs3, protocol::build_group_tx(&again, 5013, 92, 15)).await;
+        packet(&n.state, bs3, protocol::build_call_cause(protocol::CALL_GROUP_IDLE, &again, 0)).await;
+        track(&n.state, &mut seen).await;
+        assert_eq!(held(snapshot(&n.state).await), vec![(5013, false)], "not ended any more");
+        back(40).await;
+        track(&n.state, &mut seen).await;
+        assert_eq!(held(snapshot(&n.state).await), vec![(5013, false)], "40 of 45 minutes after the PTT");
+        back(6).await;
+        track(&n.state, &mut seen).await;
+        assert!(snapshot(&n.state).await.is_empty(), "gone 45 minutes after its last emergency call");
+
+        // Ended, then the emergency key again (a new alarm): a new emergency, no run-out.
+        let id = n.emergency_call(bs7, 5007).await;
+        packet(&n.state, bs7, protocol::build_call_cause(protocol::CALL_GROUP_IDLE, &id, 0)).await;
+        assert_eq!(clear(&n.state, 5007, None).await, ClearResult::Station);
+        n.state.telemetry.write().await.stations.get_mut("bs7").unwrap().emergencies.insert(5007);
+        track(&n.state, &mut seen).await;
+        n.state.telemetry.write().await.stations.get_mut("bs7").unwrap().emergencies.remove(&5007);
+        track(&n.state, &mut seen).await;
+        back(60).await;
+        track(&n.state, &mut seen).await;
+        assert_eq!(held(snapshot(&n.state).await), vec![(5007, false)]);
+    }
+
     #[tokio::test]
     async fn ending_a_radios_emergency_keeps_it_listed_and_sends_the_text() {
         use crate::config::{EmergencyConfig, EmergencyEndText};
@@ -816,7 +894,7 @@ mod tests {
         assert!(texts(&drain(&mut n.bs[7].1)).is_empty(), "no text while it is off");
 
         // German: the radio's station gets the text, nobody else.
-        *n.state.emergency_cfg.write().unwrap() = EmergencyConfig { end_text: EmergencyEndText::De, sender_issi: 9000 };
+        *n.state.emergency_cfg.write().unwrap() = EmergencyConfig { end_text: EmergencyEndText::De, sender_issi: 9000, ended_minutes: 0 };
         n.emergency_call(bs7, 5007).await;
         assert_eq!(list(&snapshot(&n.state).await), vec![(5007, "call", Some(91), false)], "a new emergency call is live again");
         assert_eq!(clear(&n.state, 5007, Some("dispatch")).await, ClearResult::Station);
@@ -824,7 +902,7 @@ mod tests {
         for (i, (_, rx, _)) in n.bs.iter_mut().enumerate() { if i != 7 { assert!(texts(&drain(rx)).is_empty()); } }
 
         // English, and "End emergency" again on the held entry sends it again.
-        *n.state.emergency_cfg.write().unwrap() = EmergencyConfig { end_text: EmergencyEndText::En, sender_issi: 9000 };
+        *n.state.emergency_cfg.write().unwrap() = EmergencyConfig { end_text: EmergencyEndText::En, sender_issi: 9000, ended_minutes: 0 };
         assert_eq!(clear(&n.state, 5007, None).await, ClearResult::Station);
         assert_eq!(texts(&drain(&mut n.bs[7].1)), vec!["Emergency ended by dispatch. Please leave emergency mode on your radio.".to_string()]);
 
@@ -852,11 +930,15 @@ mod tests {
     fn the_emergency_section_reads_and_is_left_out_while_unset() {
         use crate::config::{Config, EmergencyConfig, EmergencyEndText};
         let c: Config = toml::from_str("[emergency]\nend_text = \"en\"\nsender_issi = 9000\n").unwrap();
-        assert_eq!(c.emergency, EmergencyConfig { end_text: EmergencyEndText::En, sender_issi: 9000 });
+        assert_eq!(c.emergency, EmergencyConfig { end_text: EmergencyEndText::En, sender_issi: 9000, ended_minutes: 0 });
         assert!(c.emergency.validate().is_ok());
         assert!(toml::to_string(&c).unwrap().contains("[emergency]"));
         assert!(!toml::to_string(&Config::default()).unwrap().contains("[emergency]"));
-        assert!(EmergencyConfig { end_text: EmergencyEndText::De, sender_issi: 0 }.validate().is_err(), "a text needs a sender");
+        assert!(EmergencyConfig { end_text: EmergencyEndText::De, sender_issi: 0, ended_minutes: 0 }.validate().is_err(), "a text needs a sender");
+        let c: Config = toml::from_str("[emergency]\nended_minutes = 5\n").unwrap();
+        assert_eq!(c.emergency.ended_minutes, 5);
+        assert!(toml::to_string(&c).unwrap().contains("ended_minutes = 5"));
+        assert!(EmergencyConfig { ended_minutes: 241, ..Default::default() }.validate().is_err());
         assert_eq!(EmergencyConfig::default().end_text(), None);
         assert_eq!(text_sds("Gerät €", 7), vec![0x82, 0x00, 7, 0x01, b'G', b'e', b'r', 0xE4, b't', b' ', b'?']);
     }
