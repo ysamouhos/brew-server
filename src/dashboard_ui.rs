@@ -3149,8 +3149,9 @@ const STM_COLS=[['none','None'],['green','Green'],['blue','Blue'],['yellow','Yel
 const stHex=n=>'0x'+Number(n).toString(16).toUpperCase().padStart(4,'0');
 // A status as a chip: its name in its colour, the number where it has no name. Emergency and call back requests stand out.
 // The Status list card folds away (kept per browser), so a long list does not push the radios down.
-const stFold=()=>{try{return localStorage.getItem('brew-stm-fold')==='1';}catch(e){return false;}};
-function stFoldSet(on){try{localStorage.setItem('brew-stm-fold',on?'1':'0');}catch(e){}render(true);}
+// Folded unless it was opened in this browser.
+const stFold=()=>{try{return localStorage.getItem('brew-stm-open')!=='1';}catch(e){return true;}};
+function stFoldSet(on){try{localStorage.setItem('brew-stm-open',on?'0':'1');}catch(e){}render(true);}
 function stChip(value,name,color){
   const c=value===0?'stc-r':value===0xFEFF||value===0xFEFC?'stc-y':STM_COL[color]||'';
   return `<span class="chip ${c}" title="${stHex(value)} (${value})">${value===0xFEFF||value===0xFEFC?ic('call'):''}${name?esc(name):stHex(value)}</span>`;
@@ -3239,13 +3240,14 @@ function stSettingsSave(){
 }
 function stSend(issi){
   const d=D.stm,list=d.list||[];
-  UI.cf=Object.assign(UI.cf||{},{'stxr':{list:issi?[String(issi)]:[],kind:'issi',groups:true},'stxg':{list:[],kind:'gssi'}});
+  UI.cf=Object.assign(UI.cf||{},{'stxr':{list:issi?[String(issi)]:[],kind:'issi',groups:true},'stxg':{list:[],kind:'gssi'},'stxd':{list:[],kind:'gssi',ph:'Pick a talkgroup, or type a new GSSI…',after:l=>{const e=$('stx-dgn');if(e&&l.length){const n=gName(+l[0]);if(n)e.value=n.slice(0,15);}}}});
   $('sheet').classList.remove('full');
   $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">Send a status</h3></div><div class="sb">
    <div><label class="l" for="gx-in-stxr">Radios</label>${cfBox('stxr')}<div class="mut" style="font-size:12.5px;margin-top:6px">Each radio gets it as D-STATUS from ISSI ${d.settings.sender_issi} through the station it is registered on, and shows the text its own status list has for the number.</div></div>
    <div><label class="l" for="gx-in-stxg">Talkgroups</label>${cfBox('stxg')}<div class="mut" style="font-size:12.5px;margin-top:6px">One D-STATUS to the group: every radio on it gets it as an incoming status. Their own status does not change.</div></div>
    <div><label class="l" for="stx-val">Status</label><select class="f" id="stx-val" style="width:100%" onchange="stOwn(this.value==='x')">${list.map(e=>`<option value="${e.value}">${esc(e.name)} (${stHex(e.value)})</option>`).join('')}<option value="x">Another number…</option></select></div>
    <div id="stx-own" style="display:${list.length?'none':'block'}"><label class="l" for="stx-num">Number</label><input class="f" id="stx-num" placeholder="0x8001 or 32769" autocomplete="off" spellcheck="false" style="width:100%"></div>
+   <div><label class="l" for="gx-in-stxd">Team talkgroup by DGNA (optional)</label>${cfBox('stxd')}<input class="f" id="stx-dgn" maxlength="15" placeholder="Name the radios show for it (up to 15 characters)" aria-label="Name of the team talkgroup" autocomplete="off" spellcheck="false" style="width:100%;margin-top:8px"><div class="mut" style="font-size:12.5px;margin-top:6px">Pick a talkgroup of the Directory by name or number (its name is filled in), or type a new GSSI and give it a name. The radios above also get this talkgroup assigned (SS-DGNA, as on <i>DGNA &amp; Radio actions</i>), so they can talk as a team. Empty: no group is assigned. Radios only: an app cannot take a DGNA. A radio that is not registered on a station with Fleet Control cannot be reached; the result names it. Take it back on the DGNA page.</div></div>
    <div class="msg" id="sheet-msg" style="padding:0"></div></div>
    <div class="acts"><button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" id="stx-go" onclick="stSendGo()">Send</button></div>`;
   $('scrim').classList.add('on');setTimeout(()=>{stOwn(!list.length);const f=$(issi?'stx-val':'gx-in-stxr');if(f)f.focus();},30);
@@ -3256,20 +3258,29 @@ function stOwn(on){const e=$('stx-own');if(e)e.style.display=on?'block':'none';}
 // sent stays in the dialog with the reason.
 async function stSendGo(){
   const err=t=>{const m=$('sheet-msg');m.className='msg err';m.textContent=t;};
-  if(!gxFlush('stxr')||!gxFlush('stxg'))return err('Radios and talkgroups: numbers, or pick a name from the list.');
-  const R=UI.cf.stxr,G=UI.cf.stxg,tos=[...R.list,...G.list.filter(x=>!R.list.includes(x))].map(Number);
+  if(!gxFlush('stxr')||!gxFlush('stxg')||!gxFlush('stxd'))return err('Radios and talkgroups: numbers, or pick a name from the list.');
+  const R=UI.cf.stxr,G=UI.cf.stxg,T=UI.cf.stxd,tos=[...R.list,...G.list.filter(x=>!R.list.includes(x))].map(Number);
   const sel=v('stx-val'),value=sel==='x'||!sel?stNum(v('stx-num')):Number(sel);
   if(!tos.length)return err('Add at least one radio or talkgroup.');
   if(!(value>=0))return err('Status: a number like 0x8001 or 32769.');
+  if(T.list.length>1)return err('Team talkgroup: one group only.');
+  if(T.list.length&&!R.list.length)return err('Team talkgroup: add the radios that get the group.');
   const go=$('stx-go');if(go){if(go.disabled)return;go.disabled=true;}
   const ok=[],bad=[];let stations=0;
   for(const to of tos){try{const r=await postJ('/api/status-messages/send',{to,value});ok.push(String(to));stations+=r.stations;}catch(e){bad.push(`${to}: ${e.message}`);}}
+  // The team talkgroup goes to the radios the status went to, in one DGNA request (same right as sending).
+  let team='',teamBad=false;const tg=T.list.length?+T.list[0]:0,rad=R.list.filter(x=>ok.includes(x)).map(Number);
+  if(tg&&rad.length){try{const res=await postJ('/api/dgna',{issis:rad,gssi:tg,name:(v('stx-dgn')||gName(tg)||'').trim().slice(0,15)||null,assign:true,attachment_mode:0});
+      const no=res.filter(r=>!r.sent),n=res.length-no.length;teamBad=no.length>0;
+      team=(n?` Talkgroup ${tg} assigned to ${n} radio${n===1?'':'s'} by DGNA.`:'')+(no.length?` Talkgroup ${tg} not sent to: `+no.map(b=>b.issi+' ('+(b.error||'unknown error')+')').join(', '):'');
+    }catch(e){team=` Talkgroup ${tg} not assigned: ${e.message}`;teamBad=true;}
+    T.list=[];}
   loadPageData('stm',true);
-  if(!bad.length){closeSheet();setMsg('st-msg','ok',tos.length===1?`Handed to ${stations} station${stations===1?'':'s'}.`:`Sent to ${tos.length} addresses.`);return;}
-  R.list=R.list.filter(x=>!ok.includes(x));G.list=G.list.filter(x=>!ok.includes(x));gxRe('stxr',false);gxRe('stxg',false);
+  if(!bad.length){closeSheet();setMsg('st-msg',teamBad?'err':'ok',(tos.length===1?`Handed to ${stations} station${stations===1?'':'s'}.`:`Sent to ${tos.length} addresses.`)+team);return;}
+  R.list=R.list.filter(x=>!ok.includes(x));G.list=G.list.filter(x=>!ok.includes(x));gxRe('stxr',false);gxRe('stxg',false);gxRe('stxd',false);
   const sb=document.querySelector('#sheet .sb');if(sb)sb.dispatchEvent(new Event('change'));
   if($('stx-go'))$('stx-go').disabled=false;
-  err((ok.length?`Sent to ${ok.length}. `:'')+'Not sent: '+bad.join('; '));
+  err((ok.length?`Sent to ${ok.length}.${team} `:'')+'Not sent: '+bad.join('; '));
 }
 function stImport(){
   $('sheet').classList.remove('full');
@@ -4002,7 +4013,8 @@ mod tests {
     fn status_has_its_own_page_under_the_sms_center() {
         assert!(PAGE_HTML.contains("['sms','SMS Center','sms','Integrations'],['stm','Status','flag','Integrations'],"), "menu entry right after the SMS Center");
         assert!(PAGE_HTML.contains("onclick=\"stReset(${x.issi})\"") && PAGE_HTML.contains("postJ('/api/status-messages/reset',{issi})"), "the last status of one radio can be reset");
-        assert!(PAGE_HTML.contains("function stFoldSet(on)") && PAGE_HTML.contains("onclick=\"stFoldSet(${open})\""), "the status list folds");
+        assert!(PAGE_HTML.contains("cfBox('stxd')") && PAGE_HTML.contains("postJ('/api/dgna',{issis:rad,gssi:tg,name:(v('stx-dgn')||gName(tg)||'').trim().slice(0,15)||null,assign:true,attachment_mode:0})") && PAGE_HTML.contains("id=\"stx-dgn\" maxlength=\"15\""), "Send a status can assign a team talkgroup by DGNA to the radios");
+        assert!(PAGE_HTML.contains("function stFoldSet(on)") && PAGE_HTML.contains("localStorage.getItem('brew-stm-open')!=='1'") && PAGE_HTML.contains("onclick=\"stFoldSet(${open})\""), "the status list folds");
         assert!(PAGE_HTML.contains("cfBox('stxr')") && PAGE_HTML.contains("cfBox('stxg')") && PAGE_HTML.contains("for(const to of tos){"), "Send a status takes several radios and talkgroups as chips");
         assert!(PAGE_HTML.contains("R.stm=()=>stmTab();") && PAGE_HTML.contains("if(p==='stm')set('stm','/api/status-messages');"));
         assert!(PAGE_HTML.contains("p==='stm'?'sms':"), "shown to whoever sees the SMS Center");

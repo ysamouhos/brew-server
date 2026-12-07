@@ -2,6 +2,19 @@
 
 All notable changes to brew-server, newest first.
 
+Version 1.22.35 (a team talkgroup by DGNA with the status) changes:
+
+- **Send a status: a team talkgroup by DGNA.** The dialog *Send a status*
+  has a new optional field *Team talkgroup by DGNA*. With a group in it,
+  the radios of the dialog also get that talkgroup assigned (SS-DGNA, as on
+  *DGNA & Radio actions*): pick a talkgroup of the Directory, or type a new
+  GSSI and the name the radios show for it. A team gets its status and its
+  group in one step; pick an ISSI group under *Radios* to take a whole
+  team. Empty: no group is assigned. Radios only (stations with Fleet
+  Control); an app cannot take a DGNA.
+- **Status page: the status list starts folded.** Open it with a click on
+  its head; the browser remembers that.
+
 Version 1.22.33 (reset the status of a radio) changes:
 
 - **Status page: reset the status of one radio.** The list *Last status of
