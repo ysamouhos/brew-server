@@ -211,6 +211,13 @@ impl Book {
     #[cfg(test)]
     pub fn last(&self, issi: u32) -> Option<&Seen> { self.data.last.get(&issi) }
 
+    /// Forgets the last status of one radio (dispatch reset it); the history stays.
+    pub fn reset(&mut self, issi: u32) -> bool {
+        let had = self.data.last.remove(&issi).is_some();
+        if had { self.save(); }
+        had
+    }
+
     /// Forgets the history and what was sent; with `last` also the last status of every radio.
     pub fn clear(&mut self, last: bool) {
         self.data.history.clear();
@@ -846,6 +853,12 @@ mod tests {
         b.sent(Sent { to: 7, value: CALLBACK, at_ms: 4, by: None, stations: 1, state: SentState::Handed, answer: None });
         assert!(b.answered(7, ACK, 9000, 503));
         assert_eq!(b.last(7).map(|s| s.value), Some(0x8005), "an acknowledged call back request is not a status of the radio");
+        // Reset of one radio: only its last status goes, the history stays.
+        let radio = 7;
+        let (others, hist) = (b.data.last.len() - 1, b.data.history.len());
+        assert!(b.reset(radio));
+        assert!(b.last(radio).is_none() && b.data.last.len() == others && b.data.history.len() == hist);
+        assert!(!b.reset(radio), "nothing left to reset");
         b.clear(false);
         assert!(b.data.history.is_empty() && b.data.sent.is_empty() && b.last(1).is_some());
         b.clear(true);

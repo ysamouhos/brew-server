@@ -169,6 +169,7 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/status-messages/export.csv", get(status_messages_export))
         .route("/api/status-messages/import", axum::routing::post(status_messages_import))
         .route("/api/status-messages/clear", axum::routing::post(status_messages_clear))
+        .route("/api/status-messages/reset", axum::routing::post(status_messages_reset))
         .route("/api/rssi", get(brew_rssi_snapshot))
         .route("/api/ms-cells", get(ms_cells_snapshot))
         .route("/api/registrations", get(registration_log))
@@ -345,7 +346,7 @@ fn need(path: &str) -> Need {
         "/api/dgna" | "/api/dgna/forget" => &["radioctl_manage"],
         // The status list and the last status of the radios; settings, import and clear stay with the admins.
         "/api/status-messages" | "/api/status-messages/export.csv" => &["sms", "radios", "map", "overview"],
-        "/api/status-messages/send" => &["radioctl_manage"],
+        "/api/status-messages/send" | "/api/status-messages/reset" => &["radioctl_manage"],
         "/api/dgna/assignments" => &["radioctl"],
         "/api/rssi" | "/api/ms-cells" => &["overview", "stations", "radios", "roaming", "map"],
         "/api/registrations" | "/registrations" => &["radios"],
@@ -1189,6 +1190,21 @@ pub struct StatusClearRequest {
 pub async fn status_messages_clear(State(state): State<Arc<AppState>>, Json(req): Json<StatusClearRequest>) -> Json<serde_json::Value> {
     if let Ok(mut b) = state.status.lock() { b.clear(req.last); }
     Json(crate::status_msg::snapshot(&state).await)
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct StatusResetRequest {
+    pub issi: u32,
+}
+
+/// `POST /api/status-messages/reset` `{"issi":N}`: forgets the last status of
+/// one radio (it then has none in the lists and on the map). Nothing goes on
+/// the air; the history stays. Same right as sending a status.
+pub async fn status_messages_reset(State(state): State<Arc<AppState>>, Json(req): Json<StatusResetRequest>) -> Response {
+    let had = state.status.lock().map(|mut b| b.reset(req.issi)).unwrap_or(false);
+    if !had { return (StatusCode::NOT_FOUND, "This radio has no status").into_response(); }
+    tracing::info!(issi = req.issi, "last status of a radio reset from the dashboard");
+    Json(crate::status_msg::snapshot(&state).await).into_response()
 }
 
 /// `GET /api/emergencies/settings` (admins): `[emergency]`.
