@@ -238,6 +238,9 @@ pub struct RadioOut {
     /// Positions in the track.
     pub points: usize,
     pub emergency: bool,
+    /// The last pre-coded status the radio sent (`status_msg`): value, name, colour, time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<serde_json::Value>,
     /// Registered here over a Terminal connection (app, console), drawn with
     /// the terminal marker instead of the radio.
     pub terminal: bool,
@@ -298,6 +301,7 @@ pub async fn api_snapshot(axum::extract::State(state): axum::extract::State<Arc<
     for f in fixes { by_issi.insert(f.issi, Some(f)); }
     let rssi: HashMap<u32, crate::telemetry::RssiReading> =
         crate::dashboard::ms_rssi_readings(&state).await.into_iter().map(|(i, r)| (home(i), r)).collect();
+    let status: HashMap<u32, serde_json::Value> = crate::status_msg::last_by_issi(&state).into_iter().map(|(i, s)| (home(i), s)).collect();
     let t = state.tracks.lock().unwrap_or_else(|e| e.into_inner());
     let radios = by_issi.into_iter().filter(|(issi, fix)| {
         !hidden_offline(online.contains(issi), emergencies.contains(issi), fix.as_ref(), settings.hide_offline_after_h, now)
@@ -310,7 +314,7 @@ pub async fn api_snapshot(axum::extract::State(state): axum::extract::State<Arc<
         let terminal = terminals.contains(&issi) || (!registered.contains(&issi) && shown.is_some_and(|n| n.terminal));
         RadioOut {
             issi, docked: docked(dock.as_deref(), fix.as_ref(), fix_station.as_deref(), settings.dock_after_min, now),
-            dock, points: if hide { 0 } else { t.len(issi) }, emergency: emergencies.contains(&issi), fix,
+            dock, points: if hide { 0 } else { t.len(issi) }, emergency: emergencies.contains(&issi), status: status.get(&issi).cloned(), fix,
             terminal, online: online.contains(&issi), vassi: vassi_of.get(&issi).copied(), rssi: rssi.get(&issi).copied(),
         }
     }).collect();

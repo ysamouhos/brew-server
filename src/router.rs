@@ -183,6 +183,9 @@ pub async fn handle_packet(state: Arc<AppState>, source: ClientId, raw: Vec<u8>)
         BrewMessage::Service(svc) if svc.service_type == protocol::SERVICE_SDS_TIME => {
             handle_sds_time(&state, source, &svc.json_data).await;
         }
+        BrewMessage::Service(svc) if svc.service_type == protocol::SERVICE_STATUS_MSG => {
+            crate::status_msg::handle_marker(&state, source, &svc.json_data).await;
+        }
         BrewMessage::Service(svc) if svc.service_type == protocol::SERVICE_EMERGENCY_CLEAR => {
             crate::emergency::handle_service(&state, source, &svc.json_data).await;
         }
@@ -516,7 +519,12 @@ async fn handle_sds_header(state: &Arc<AppState>, source: ClientId, id: uuid::Uu
     // SMS Center: an individual destination that is offline everywhere (not a
     // GSSI with affiliated members) is kept for later delivery once the
     // SDS_TRANSFER carrying the payload arrives.
+    // An address this server takes statuses for never registers, and a
+    // status is not kept at all: it says how things are now.
+    let own_address = crate::status_msg::is_own_address(state, destination);
     let store_offline = !lip_only
+        && !own_address
+        && !crate::status_msg::is_marked(&inner, &id)
         && !multi_network
         && !forwarded
         && !from_barred_link
@@ -528,6 +536,9 @@ async fn handle_sds_header(state: &Arc<AppState>, source: ClientId, id: uuid::Uu
         drop(inner);
         if store_offline {
             info!(%source, uuid=%id, source_issi, destination, "SDS destination offline; SMS Center will store it");
+        } else if own_address && !lip_only {
+            state.monitor.sds(id, source_issi, destination).await;
+            info!(%source, uuid=%id, source_issi, destination, "SDS for an address this server takes statuses for");
         } else {
             warn!(%source, uuid=%id, channel="brew", source_issi, destination, lip=sds_is_lip(&raw), "SDS has no registered destination (position still tracked)");
         }
@@ -541,9 +552,12 @@ async fn handle_sds_header(state: &Arc<AppState>, source: ClientId, id: uuid::Uu
     let inner = state.inner.read().await;
     let txs = targets.iter().filter_map(|cid| inner.clients.get(cid).map(|c| (*cid, c.tx.clone()))).collect::<Vec<_>>();
     let (from_net, to_nets) = crate::netlink::crossing(state, &inner, source, targets.iter().copied());
+    // `status-msg`: a status is named as one to the stations that know it.
+    let status = crate::status_msg::marker_for(&inner, &id, targets.iter().copied());
     drop(inner);
     for (cid, tx) in txs {
         if let Some((_, n)) = note.as_ref().filter(|(to, _)| *to == cid) { let _ = tx.send(n.clone()); }
+        if let Some((mark, _)) = status.as_ref().filter(|(_, to)| to.contains(&cid)) { let _ = tx.send(mark.clone()); }
         let _ = tx.send(raw.clone());
     }
     state.monitor.sds(id, source_issi, destination).await;
@@ -554,7 +568,8 @@ async fn handle_sds_header(state: &Arc<AppState>, source: ClientId, id: uuid::Uu
 async fn handle_sds_transfer(state: &Arc<AppState>, source: ClientId, id: uuid::Uuid, raw: Vec<u8>) {
     // Look up the route (stored by the SHORT_TRANSFER header, even when the SDS
     // was undeliverable) to recover the source ISSI and any delivery targets.
-    let (source_issi, txs, store_for, held) = {
+    let mut held_status: Vec<(mpsc::UnboundedSender<Vec<u8>>, Vec<u8>)> = Vec::new();
+    let (source_issi, txs, store_for, held, destination) = {
         let mut inner = state.inner.write().await;
         let from_peer = is_peer(&inner, source);
         // A blacklisted ISSI is a party and the payload is not LIP (PID 0x0A
@@ -589,11 +604,17 @@ async fn handle_sds_transfer(state: &Arc<AppState>, source: ClientId, id: uuid::
             Some(route) if route.source_client == source => {
                 // Store at most once per transaction, even if a client repeats the frame.
                 let store_for = std::mem::take(&mut route.store_offline).then_some(route.destination);
-                let (source_issi, targets) = (route.source_issi, route.targets.clone());
+                let (source_issi, targets, destination) = (route.source_issi, route.targets.clone(), route.destination);
                 let held = route.held_header.take().map(|h| (h, route.destination));
                 let txs = targets.iter().filter_map(|cid| inner.clients.get(cid).map(|c| c.tx.clone())).collect::<Vec<_>>();
+                // A held header goes out below: `status-msg` names a status before it.
+                if held.is_some() {
+                    if let Some((mark, to)) = crate::status_msg::marker_for(&inner, &id, targets.iter().copied()) {
+                        held_status = to.iter().filter_map(|cid| inner.clients.get(cid).map(|c| (c.tx.clone(), mark.clone()))).collect();
+                    }
+                }
                 let held = held.map(|(h, d)| (h, d, crate::netlink::crossing(state, &inner, source, targets.iter().copied())));
-                (source_issi, txs, store_for, held)
+                (source_issi, txs, store_for, held, destination)
             }
             // Over a second peer link this is the payload of a duplicate SDS
             // (its header was dropped), expected in a ring or mesh.
@@ -613,12 +634,13 @@ async fn handle_sds_transfer(state: &Arc<AppState>, source: ClientId, id: uuid::
                     return;
                 }
                 warn!(uuid=%id, "SDS_TRANSFER without SHORT_TRANSFER (position may still decode)");
-                (0u32, Vec::new(), None, None)
+                (0u32, Vec::new(), None, None, 0u32)
             }
         }
     };
     // The header of a held (LIP-only) SDS goes out just before its payload.
     if let Some((header, destination, (from_net, to_nets))) = held {
+        for (tx, mark) in &held_status { let _ = tx.send(mark.clone()); }
         for tx in &txs { let _ = tx.send(header.clone()); }
         state.monitor.sds(id, source_issi, destination).await;
         state.monitor.note_networks(id, from_net, to_nets).await;
@@ -629,6 +651,11 @@ async fn handle_sds_transfer(state: &Arc<AppState>, source: ClientId, id: uuid::
     // 392-2 clause 29.4.3.9).
     if source_issi != 0 {
         if let Some(pid) = sds_pid(&raw) { state.monitor.note_protocol(id, pid).await; }
+        if let Ok(BrewMessage::Frame(frame)) = protocol::parse(&raw) {
+            crate::status_msg::on_sds(state, source, id, source_issi, destination, frame.length_bits, &frame.data, !txs.is_empty(), store_for.is_some()).await;
+        }
+    } else {
+        state.inner.write().await.status_marks.remove(&id);
     }
 
     if let Some(destination) = store_for {

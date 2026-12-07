@@ -42,6 +42,7 @@ mod server;
 mod sip;
 mod sms_center;
 mod state;
+mod status_msg;
 mod store;
 mod telemetry;
 mod transcode;

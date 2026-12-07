@@ -163,6 +163,12 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/emergencies/clear", axum::routing::post(emergency_clear))
         .route("/api/emergencies/dismiss", axum::routing::post(emergency_dismiss))
         .route("/api/emergencies/settings", get(emergency_settings).post(emergency_settings_set))
+        .route("/api/status-messages", get(status_messages))
+        .route("/api/status-messages/settings", axum::routing::post(status_messages_set))
+        .route("/api/status-messages/send", axum::routing::post(status_messages_send))
+        .route("/api/status-messages/export.csv", get(status_messages_export))
+        .route("/api/status-messages/import", axum::routing::post(status_messages_import))
+        .route("/api/status-messages/clear", axum::routing::post(status_messages_clear))
         .route("/api/rssi", get(brew_rssi_snapshot))
         .route("/api/ms-cells", get(ms_cells_snapshot))
         .route("/api/registrations", get(registration_log))
@@ -337,6 +343,9 @@ fn need(path: &str) -> Need {
         // Same right as "Clear emergency" towards a station (`emergency_clear`).
         "/api/emergencies/clear" | "/api/emergencies/dismiss" => &["radioctl_manage"],
         "/api/dgna" | "/api/dgna/forget" => &["radioctl_manage"],
+        // The status list and the last status of the radios; settings, import and clear stay with the admins.
+        "/api/status-messages" | "/api/status-messages/export.csv" => &["sms", "radios", "map", "overview"],
+        "/api/status-messages/send" => &["radioctl_manage"],
         "/api/dgna/assignments" => &["radioctl"],
         "/api/rssi" | "/api/ms-cells" => &["overview", "stations", "radios", "roaming", "map"],
         "/api/registrations" | "/registrations" => &["radios"],
@@ -367,7 +376,7 @@ fn allowed(a: &crate::dash_users::Access, needed: Need) -> bool {
 /// The read routes the new dashboard polls, for `whoami` (`allowed`).
 const POLLED: &[&str] = &[
     "/api/status", "/api/connections", "/api/telemetry", "/api/radios", "/api/rssi", "/api/ms-cells", "/api/registrations",
-    "/api/positions", "/api/bts-locations", "/api/group-access", "/api/accounts", "/api/sip", "/api/sip/config", "/api/sms-center",
+    "/api/positions", "/api/bts-locations", "/api/group-access", "/api/accounts", "/api/sip", "/api/sip/config", "/api/sms-center", "/api/status-messages",
     "/api/control", "/api/networks", "/api/fleet", "/api/dgna/assignments",
 ];
 
@@ -660,7 +669,7 @@ function drawRadios(){{
     else{{markers[key]=L.marker(ll,{{icon,zIndexOffset:z}}).addTo(map).bindPopup(html).on('click',()=>showTrack(issi));}}}};
   d.radios.forEach(r=>{{
     const f=r.fix,st=r.dock&&btsMarkers[r.dock];
-    const html=`${{r.emergency?'<div class=emg-pop>&#128680; EMERGENCY</div>':''}}<b>ISSI ${{r.issi}}${{nm(r.issi)}}</b>${{r.terminal?' (Terminal)':''}}${{r.vassi?'<br>As visitor: VASSI '+r.vassi:''}}${{r.online?'':'<br><span style="color:#a55">Offline (not registered)</span>'}}${{st?'<br>On station: '+esc(st._name||r.dock):''}}${{r.rssi?`<br>RSSI ${{r.rssi.dbfs.toFixed(1)}} dBFS <span style="color:#555">(${{ago(r.rssi.at_ms)}} ago, uplink at the station)</span>`:''}}${{f?`<br>Position ${{f.lat.toFixed(5)}}, ${{f.lon.toFixed(5)}} (${{ago(f.at_ms)}} ago)<br>${{new Date(f.at_ms).toLocaleString()}}<br><span style="color:#555">${{esc(f.source_text||'')}}</span>`:'<br>No position'}}${{r.points>1?`<br><span style="color:#555">${{r.points}} positions, click shows the track</span>`:''}}`;
+    const html=`${{r.emergency?'<div class=emg-pop>&#128680; EMERGENCY</div>':''}}<b>ISSI ${{r.issi}}${{nm(r.issi)}}</b>${{r.terminal?' (Terminal)':''}}${{r.vassi?'<br>As visitor: VASSI '+r.vassi:''}}${{r.online?'':'<br><span style="color:#a55">Offline (not registered)</span>'}}${{st?'<br>On station: '+esc(st._name||r.dock):''}}${{r.status?'<br>Status: <b>'+esc(r.status.name||('0x'+r.status.value.toString(16).toUpperCase().padStart(4,'0')))+'</b> <span style="color:#555">('+ago(r.status.at_ms)+' ago)</span>':''}}${{r.rssi?`<br>RSSI ${{r.rssi.dbfs.toFixed(1)}} dBFS <span style="color:#555">(${{ago(r.rssi.at_ms)}} ago, uplink at the station)</span>`:''}}${{f?`<br>Position ${{f.lat.toFixed(5)}}, ${{f.lon.toFixed(5)}} (${{ago(f.at_ms)}} ago)<br>${{new Date(f.at_ms).toLocaleString()}}<br><span style="color:#555">${{esc(f.source_text||'')}}</span>`:'<br>No position'}}${{r.points>1?`<br><span style="color:#555">${{r.points}} positions, click shows the track</span>`:''}}`;
     const z=r.emergency?10000:sel===r.issi?900:0;
     if(r.docked&&st){{(docked[r.dock]=docked[r.dock]||[]).push([r,html,z]);}}
     else if(f){{put('r'+r.issi,[f.lat,f.lon],msMarkerIcon(r,44,0,0,fresh>0&&now-f.at_ms>fresh/2),z,html,r.issi);}}
@@ -1082,6 +1091,104 @@ pub async fn emergency_dismiss(State(state): State<Arc<AppState>>, headers: Head
     let dismissed = crate::emergency::dismiss(&state, req.issi).await;
     tracing::info!(issi = req.issi, dismissed, user = a.user.as_deref().unwrap_or("-"), "dashboard: held emergency dismissed");
     Json(serde_json::json!({"dismissed": dismissed})).into_response()
+}
+
+/// `GET /api/status-messages`: the status list, its settings, the last status
+/// of every radio, the history and what was sent (see `status_msg::snapshot`).
+pub async fn status_messages(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    Json(crate::status_msg::snapshot(&state).await)
+}
+
+/// Applies `[status]` and writes it to the config file without a restart.
+async fn status_apply(state: &Arc<AppState>, cfg: crate::config::StatusConfig) -> Response {
+    if let Err(e) = cfg.validate() { return (StatusCode::BAD_REQUEST, e).into_response(); }
+    tracing::warn!(ack = cfg.ack, sender_issi = cfg.sender_issi, dispatch = ?cfg.dispatch_issis, entries = cfg.list.len(), "status settings changed");
+    if let Ok(mut c) = state.status_cfg.write() { *c = cfg; }
+    crate::status_msg::list_changed(state).await;
+    let all = state.config_snapshot();
+    crate::CONFIG_WRITE_APPLIED_LIVE.store(true, std::sync::atomic::Ordering::SeqCst);
+    match save_config(state, &all).await {
+        Ok(_) => Json(crate::status_msg::snapshot(state).await).into_response(),
+        Err(e) => {
+            crate::CONFIG_WRITE_APPLIED_LIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+            (StatusCode::INTERNAL_SERVER_ERROR, format!("applied, but writing the config file failed: {e}")).into_response()
+        }
+    }
+}
+
+/// `POST /api/status-messages/settings` (admins): the whole `[status]`
+/// section, `{"ack":bool,"sender_issi":N,"dispatch_issis":[N],"list":[{"value":N,"name":"...","color":"..."}]}`.
+pub async fn status_messages_set(State(state): State<Arc<AppState>>, Json(mut req): Json<crate::config::StatusConfig>) -> Response {
+    req.list.sort_by_key(|e| e.value);
+    req.dispatch_issis.sort_unstable();
+    req.dispatch_issis.dedup();
+    status_apply(&state, req).await
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct StatusImportRequest {
+    pub csv: String,
+    /// Replace the list (default: add to it; a number already there gets the line of the file).
+    #[serde(default)]
+    pub replace: bool,
+}
+
+/// `POST /api/status-messages/import` (admins): the list from CSV
+/// (`number,name,colour`, see `status_msg::from_csv`).
+pub async fn status_messages_import(State(state): State<Arc<AppState>>, Json(req): Json<StatusImportRequest>) -> Response {
+    let new = match crate::status_msg::from_csv(&req.csv) {
+        Ok(l) if l.is_empty() => return (StatusCode::BAD_REQUEST, "no status found in the file").into_response(),
+        Ok(l) => l,
+        Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
+    };
+    let mut cfg = state.status_cfg.read().map(|c| c.clone()).unwrap_or_default();
+    if req.replace { cfg.list.clear(); }
+    for e in new {
+        cfg.list.retain(|o| o.value != e.value);
+        cfg.list.push(e);
+    }
+    cfg.list.sort_by_key(|e| e.value);
+    status_apply(&state, cfg).await
+}
+
+/// `GET /api/status-messages/export.csv`: the list as a file.
+pub async fn status_messages_export(State(state): State<Arc<AppState>>) -> Response {
+    let list = state.status_cfg.read().map(|c| c.list.clone()).unwrap_or_default();
+    ([(header::CONTENT_TYPE, "text/csv; charset=utf-8"), (header::CONTENT_DISPOSITION, "attachment; filename=\"status-list.csv\"")], crate::status_msg::to_csv(&list)).into_response()
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct StatusSendRequest {
+    pub to: u32,
+    pub value: u16,
+}
+
+/// `POST /api/status-messages/send` `{"to":N,"value":N}`: sends a status to a
+/// radio or a group as D-STATUS (see `status_msg::send`), with the right
+/// "DGNA & Radio actions" sending. Answers `{"stations":N}`.
+pub async fn status_messages_send(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<StatusSendRequest>) -> Response {
+    let a = access(&state, &headers);
+    if !a.manages_radios() {
+        return (StatusCode::FORBIDDEN, "Forbidden: this needs the right DGNA & Radio actions (sending)\n").into_response();
+    }
+    match crate::status_msg::send(&state, req.to, req.value, a.user.clone()).await {
+        Ok(stations) => Json(serde_json::json!({"stations": stations})).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, e.text()).into_response(),
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct StatusClearRequest {
+    /// Also forget the last status of every radio.
+    #[serde(default)]
+    pub last: bool,
+}
+
+/// `POST /api/status-messages/clear` (admins): forgets the status history and
+/// what was sent; the list stays.
+pub async fn status_messages_clear(State(state): State<Arc<AppState>>, Json(req): Json<StatusClearRequest>) -> Json<serde_json::Value> {
+    if let Ok(mut b) = state.status.lock() { b.clear(req.last); }
+    Json(crate::status_msg::snapshot(&state).await)
 }
 
 /// `GET /api/emergencies/settings` (admins): `[emergency]`.

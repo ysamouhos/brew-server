@@ -214,6 +214,26 @@ pub const SERVICE_EMERGENCY_END: u8 = 0x2C;
 /// Name of that extension in `X-Brew-Extensions`.
 pub const EXT_EMERGENCY_END: &str = "emergency-end";
 
+/// `CLASS_SERVICE` type of the `status-msg` extension (both directions,
+/// Basestation ↔ server): `{"uuid":"<session>","status":N,"acked":bool}` right
+/// before the SDS with that session, which carries the same 16 bits. It names
+/// that SDS as a pre-coded status (U-STATUS / D-STATUS, TS 100 392-2 V3.10.1
+/// clauses 14.7.2.7 and 14.7.1.11), so the receiving station sends D-STATUS
+/// instead of short data. `acked`: the sender of the status already got the
+/// answer of the network (TCCA TTR 001-01 V7.0.0 clause 11.3), nobody answers
+/// again; may be missing (false). Unknown fields are ignored.
+pub const SERVICE_STATUS_MSG: u8 = 0x2D;
+
+/// `CLASS_SERVICE` type of the `status-msg` extension, server → app (Terminal
+/// login that accepted it): the network's status list,
+/// `{"list":[{"value":N,"name":"…","color":"green"}],"dispatch":[issi,…]}`,
+/// after the accept and again whenever the list changes. `dispatch`: the
+/// addresses the server takes a status for. Unknown fields are ignored.
+pub const SERVICE_STATUS_LIST: u8 = 0x2E;
+
+/// Name of that extension in `X-Brew-Extensions`.
+pub const EXT_STATUS_MSG: &str = "status-msg";
+
 /// Builds a `CLASS_SERVICE` message: class, type, NUL-terminated JSON.
 pub fn build_service(service_type: u8, json: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(3 + json.len());
