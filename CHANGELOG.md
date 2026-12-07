@@ -2,6 +2,20 @@
 
 All notable changes to brew-server, newest first.
 
+Version 1.22.38 (the bulk config change card goes away) changes:
+
+- **Fleet Control: the bulk config change card goes away.** 30 s after a
+  *Bulk config change* is through (100 %), its card leaves the page, also
+  when a station failed or was skipped (it stayed until the next bulk
+  change). **Close** removes it at once (Fleet manager). The change log and
+  the alarms keep every step.
+- **Fleet Control: no more "ALARM · no result" for a kept change.** When a
+  station took the confirmation of a config change but its answer did not
+  reach the server, the change stayed open and the bulk run ended with
+  *ALARM · no result*. The next login of the station (new config, nothing
+  waiting) now counts as confirmed; a station that reports yet another
+  config gives an alarm with that reason.
+
 Version 1.22.37 (status acknowledgement on by default) changes:
 
 - **Status acknowledgement is on by default.** The server now answers a

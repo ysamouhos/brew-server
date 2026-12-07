@@ -195,6 +195,17 @@ pub fn on_hello(cfg: &mut StationConfig, capable: bool, hash: Option<String>, pe
             } else {
                 ("config_alarm", "ALARM config change rolled back by the station (not confirmed in time)".to_owned())
             });
+        } else if run.new_hash.as_deref() == Some(hash.as_str()) {
+            // No longer waiting and on the new config: the station took the confirmation but its
+            // answer was lost. The copy becomes the new config, as after a confirmation.
+            cfg.last_outcome = Some(Outcome { at_ms: now, ok: true, text: "confirmed".into() });
+            cfg.copy = None;
+            cfg.drift = None;
+            cfg.reread = true;
+            logs.push(("config", "config change confirmed (the station kept it, its answer was lost)".to_owned()));
+        } else {
+            cfg.last_outcome = Some(Outcome { at_ms: now, ok: false, text: "the station reports another config, no confirmation seen".into() });
+            logs.push(("config_alarm", "ALARM config change: the station reports another config and waits for no confirmation".to_owned()));
         }
     }
     if let Some(p) = cfg.pending.as_mut() {
@@ -972,6 +983,24 @@ mod tests {
         let mut c = StationConfig { copy: Some(copy("aa")), apply: Some(ApplyRun { rollback_by: Some("admin".into()), ..run("aa") }), ..Default::default() };
         let (_, logs) = on_hello(&mut c, true, Some("aa".into()), None, 300_000);
         assert_eq!(logs[0].0, "config", "an undo is no alarm");
+    }
+
+    #[test]
+    fn a_change_kept_without_the_confirmation_answer_ends_with_a_result() {
+        // Back with "pending", confirmed on the station, answer lost: the next hello is the result.
+        let mut c = StationConfig { copy: Some(copy("aa")), apply: Some(ApplyRun { back_ms: Some(5), new_hash: Some("bb".into()), confirm_sent_ms: Some(6), ..run("aa") }), ..Default::default() };
+        let (action, logs) = on_hello(&mut c, true, Some("bb".into()), None, 50);
+        assert_eq!(action, HelloAction::Read, "the new config is read as the copy");
+        assert!(c.apply.is_none());
+        let o = c.last_outcome.as_ref().unwrap();
+        assert!(o.ok && o.at_ms == 50);
+        assert_eq!(logs[0].0, "config");
+        assert!(on_config(&mut c, copy("bb")).is_empty() && c.drift.is_none(), "no difference alarm for the new config");
+        // Another config without a confirmation seen: a failed result, not none.
+        let mut c = StationConfig { copy: Some(copy("aa")), apply: Some(run("aa")), ..Default::default() };
+        let (_, logs) = on_hello(&mut c, true, Some("cc".into()), None, 60);
+        assert!(c.apply.is_none() && !c.last_outcome.as_ref().unwrap().ok);
+        assert_eq!(logs[0].0, "config_alarm");
     }
 
     #[test]

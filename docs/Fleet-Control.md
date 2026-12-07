@@ -751,6 +751,7 @@ cancels bulk changes. The confirmation window is an admin setting.
 | `POST /api/fleet/bulk/preview` | management | `{ids, template? \| sections? \| reciprocal}` | per station changes or skip reason |
 | `POST /api/fleet/bulk/start` | management | preview body + `{mode: rolling\|parallel, during_call, interrupt_min}` | start the run |
 | `POST /api/fleet/bulk/cancel` | management | | cancel the run |
+| `POST /api/fleet/bulk/dismiss` | management | | close the card of a finished run (the change log keeps it) |
 | `GET /api/fleet/neighbours?id=&radius_km=` | visibility | | suggestions and marks per cell |
 | `GET /api/fleet/neighbours/check` | visibility | | fleet-wide check |
 | `POST /api/fleet/config/settings` | admin | `{confirm_secs}` | confirmation window |

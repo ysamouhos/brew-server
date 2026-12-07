@@ -217,6 +217,7 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/fleet/bulk/preview", axum::routing::post(crate::fleet_bulk::api_bulk_preview))
         .route("/api/fleet/bulk/start", axum::routing::post(crate::fleet_bulk::api_bulk_start))
         .route("/api/fleet/bulk/cancel", axum::routing::post(crate::fleet_bulk::api_bulk_cancel))
+        .route("/api/fleet/bulk/dismiss", axum::routing::post(crate::fleet_bulk::api_bulk_dismiss))
         .route("/api/fleet/neighbours", get(crate::fleet_bulk::api_neighbours))
         .route("/api/fleet/neighbours/check", get(crate::fleet_bulk::api_neighbour_check))
         .route("/sip", get(sip_page))
@@ -361,7 +362,7 @@ fn need(path: &str) -> Need {
         "/api/fleet/remove" | "/api/fleet/ping" | "/api/fleet/check" | "/api/fleet/update" | "/api/fleet/update/cancel" | "/api/fleet/maintenance" | "/api/fleet/restart" | "/api/fleet/rf"
         | "/api/fleet/config" | "/api/fleet/config/apply" | "/api/fleet/config/discard" | "/api/fleet/config/import"
         | "/api/fleet/config/rollback" | "/api/fleet/config/raw_preview" | "/api/fleet/edit" | "/api/fleet/templates/save"
-        | "/api/fleet/templates/delete" | "/api/fleet/bulk/preview" | "/api/fleet/bulk/start" | "/api/fleet/bulk/cancel" | "/api/fleet/alarms/ack" => &["fleet_manage"],
+        | "/api/fleet/templates/delete" | "/api/fleet/bulk/preview" | "/api/fleet/bulk/start" | "/api/fleet/bulk/cancel" | "/api/fleet/bulk/dismiss" | "/api/fleet/alarms/ack" => &["fleet_manage"],
         _ => return Need::Admin,
     })
 }
