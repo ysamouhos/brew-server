@@ -2,27 +2,27 @@
 
 All notable changes to brew-server, newest first.
 
-Version 1.22.29 (pre-coded status messages) changes:
+Version 1.22.33 (reset the status of a radio) changes:
 
 - **Status page: reset the status of one radio.** The list *Last status of
   the radios* has a *Reset* button per radio (for whoever may send a
   status). The radio then has no status on the page and in the Radios list
   until it sends the next one. Nothing is sent to the radio and the history
   stays.
+
+Version 1.22.32 (station's status acknowledgement and emergency settings in Fleet Control) changes:
+
 - **Fleet Control: the station's status acknowledgement and its emergency settings.**
   The config form of a station has two new cards. *Status at the station*:
-  the switch *Acknowledge a status* (`[status] ack` of the station).
-  *Emergency at the station*: send the emergency status to the Brew server,
-  the station's own Telegram alert and after how many seconds an alarm ends
-  (`[emergency]`). The values are read from the station's config file and go
-  to it as single values; they are applied like every other change (check,
-  restart, undo when the station does not come back).
-- **Status list.** New page *Status* (menu entry right below the SMS
-  Center, shown to whoever may see it): give the status numbers
-  your radios send (0x8000 to 0xEFFF, as in the codeplug) a name and a
-  colour. The page shows the last status of every radio, the history and what
-  was sent from the page; the Radios list and the map popup show the last
-  status too. The list can be exported and imported as CSV.
+  the switch *Acknowledge a status* (`[status] ack` of the station). *Emergency at the station*: send the
+  emergency status to the Brew server, the station's own Telegram alert and
+  after how many seconds an alarm ends (`[emergency]`). The values are read
+  from the station's config file and go to it as single values, so the
+  station needs no update for the form; they are applied like every other
+  change (check, restart, undo when the station does not come back).
+
+Version 1.22.31 (a status to several radios and talkgroups, the status list folds) changes:
+
 - **A status you send becomes the radio's status once it is acknowledged.**
   Send a status to a radio and it answers (a radio through its station
   with `[status] ack` on there, an app by itself): the list of last
@@ -38,24 +38,52 @@ Version 1.22.29 (pre-coded status messages) changes:
 - **The status list folds away.** A click on the head of the *Status list*
   card hides the list, so the radios come first on a phone. The browser
   remembers it; *Add status*, *Import*, *Settings* and *CSV* stay in reach.
+
+Version 1.22.30 (Status page of its own) changes:
+
+- **Status has its own page.** The status list, the last status of every
+  radio, the history and *Send a status* moved out of the SMS Center to
+  their own menu entry *Status*, right below it. Whoever may see the SMS
+  Center sees it; nothing has to be set again.
+
+Version 1.22.29 (pre-coded status messages) changes:
+
+- **Status list.** SDS Center has a new tab *Status*: give the status numbers
+  your radios send (0x8000 to 0xEFFF, as in the codeplug) a name and a
+  colour. The tab shows the last status of every radio, the history and what
+  was sent from the page; the Radios list and the map popup show the last
+  status too. The list can be exported and imported as CSV.
 - **A status arrives as a status.** Between Basestations a status used to
   reach the other radio as 16 bits of short data. With the new Brew
   extension `status-msg` (FlowStation from v0.7.5 on) it goes out as
   D-STATUS, also to the members of a group. Older Basestations work as
-  before; the page says how many of the connected ones pass it on.
+  before; the tab says how many of the connected ones pass it on.
 - **Send a status from the dashboard** to a radio or a talkgroup, with what
   became of it (handed to the station, acknowledged by the radio, not
-  reachable). Needs a sender ISSI in the page's *Settings*.
+  reachable). Needs a sender ISSI in the tab's *Settings*.
 - **Apps can use status messages.** `status-msg` is offered to app logins
   (Terminal) too: an app that accepts it is told which SDS is a status,
   its own status reaches the radio as a status, and it is sent the status
   list and the dispatch addresses, also whenever you change them.
-- **Status acknowledgement (off by default).** With the switch in the page's
+- **Status acknowledgement (off by default).** With the switch in the tab's
   *Settings* (`[status] ack`) the server answers a status to a dispatch
   address, to a group and an emergency request with 0xFE00, and one nobody
   can take with 0xFE05 (TCCA TTR 001-01 clause 11.3). Try it with your
   radios first: one that does not know these numbers shows them as an
   incoming status.
+
+Version 1.22.28 (an emergency ended by dispatch can leave the list by itself) changes:
+
+- **Ended by dispatch: off the list after a set time.** Server settings →
+  Emergency has a new field under the text: the minutes after which an
+  emergency that dispatch ended with *End emergency* leaves the ribbon and
+  the map by itself (1 to 240; empty or 0 keeps it until the radio's next
+  ordinary call, as before). A radio whose user leaves the emergency mode
+  after *End emergency* sends nothing, so without this the entry stays until
+  its next call or *Dismiss*. A further PTT in the radio's emergency mode
+  shows it as an emergency again and starts the time over from that call;
+  the emergency key again (a new alarm) is a new emergency without a run-out
+  (`[emergency] ended_minutes`, applies without a restart).
 
 Version 1.22.27 (an emergency ended at the radio ends here at once) changes:
 

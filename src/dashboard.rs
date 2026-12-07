@@ -1217,7 +1217,7 @@ pub async fn emergency_settings(State(state): State<Arc<AppState>>) -> Json<crat
 pub async fn emergency_settings_set(State(state): State<Arc<AppState>>, Json(req): Json<crate::config::EmergencyConfig>) -> Response {
     if let Err(e) = req.validate() { return (StatusCode::BAD_REQUEST, e).into_response(); }
     if let Ok(mut c) = state.emergency_cfg.write() { *c = req; }
-    tracing::warn!(end_text = ?req.end_text, sender_issi = req.sender_issi, "emergency settings changed");
+    tracing::warn!(end_text = ?req.end_text, sender_issi = req.sender_issi, ended_minutes = req.ended_minutes, "emergency settings changed");
     let cfg = state.config_snapshot();
     crate::CONFIG_WRITE_APPLIED_LIVE.store(true, std::sync::atomic::Ordering::SeqCst);
     match save_config(&state, &cfg).await {
