@@ -2,6 +2,15 @@
 
 All notable changes to brew-server, newest first.
 
+Version 1.22.36 (peer SIP trunks show up) changes:
+
+- **SIP: peer trunks show up again.** A trunk with direction `peer` (or
+  `inbound` with a `remote_host`) stayed *down / provisioned* on the SIP
+  page although calls over it worked. The server now pings such a trunk
+  with SIP OPTIONS every 30 s and counts any message from it (also the
+  PBX's own qualify) as a sign of life: the trunk shows *up* with the last
+  message as detail, and falls back to *down* after 2 minutes of silence.
+
 Version 1.22.35 (a team talkgroup by DGNA with the status) changes:
 
 - **Send a status: a team talkgroup by DGNA.** The dialog *Send a status*
