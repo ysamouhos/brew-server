@@ -4,6 +4,14 @@ All notable changes to brew-server, newest first.
 
 Version 1.22.29 (pre-coded status messages) changes:
 
+- **Fleet Control: the station's status acknowledgement and its emergency settings.**
+  The config form of a station has two new cards. *Status at the station*:
+  the switch *Acknowledge a status* (`[status] ack` of the station).
+  *Emergency at the station*: send the emergency status to the Brew server,
+  the station's own Telegram alert and after how many seconds an alarm ends
+  (`[emergency]`). The values are read from the station's config file and go
+  to it as single values; they are applied like every other change (check,
+  restart, undo when the station does not come back).
 - **Status list.** New page *Status* (menu entry right below the SMS
   Center, shown to whoever may see it): give the status numbers
   your radios send (0x8000 to 0xEFFF, as in the codeplug) a name and a

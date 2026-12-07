@@ -628,7 +628,9 @@ Fleet Control → **Edit** (or **Resolve…** when the config differs) opens one
 page per station with a back arrow: Brew link, cells (carrier, colour code,
 LA, network; add / remove), Multi Network, cell reselection, neighbours per
 cell (manual or picked from the server's cell directory), telemetry, command
-channel, Home Mode Display, ISSI whitelist, update source and the config
+channel, Home Mode Display, ISSI whitelist, status acknowledgement
+(`[status] ack`), emergency settings (`[emergency]`: status to the Brew
+server, Telegram alert, clear time), update source and the config
 file (editable; passwords and keys hidden, only changed values are sent).
 Networks with their own Brew server (home included) show their whole link. A network no cell uses
 is marked *unused* and can be saved when the station announces `networks-unused-v1` (it keeps the

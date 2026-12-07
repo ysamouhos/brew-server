@@ -1531,7 +1531,7 @@ async function fcLoad(fresh){
     const was=fc.data&&fc.data.cfg.copy&&fc.data.cfg.copy.hash;
     fc.data=d;const copy=d.cfg.copy;
     // A new copy (first load, confirmed change, import): start editing from it.
-    if(fresh||!fc.v||(copy&&copy.hash!==was&&!fcDirty())){fc.raw=null;fc.orig=copy?copy.config:null;fcSortNets(fc.orig);fc.v=fcClone(fc.orig);fc.nb.edit=null;}
+    if(fresh||!fc.v||(copy&&copy.hash!==was&&!fcDirty())){fc.raw=null;fc.orig=copy?copy.config:null;fcExtras(fc.orig,copy);fcSortNets(fc.orig);fc.v=fcClone(fc.orig);fc.nb.edit=null;}
     if(fresh){fcHeartbeat(true);if(d.cfg.drift)fcDriftDlg();}
   }catch(e){fc.err=e.message;}
   if(UI.page==='fleetcfg')render(true);
@@ -1555,6 +1555,17 @@ function fcNetBody(n){return {name:n.name,mcc:n.mcc,mnc:n.mnc,via:n.mode==='via'
 function fcLinkBody(l){if(!l)return {enabled:false,host:''};const b={enabled:l.enabled!==false,host:l.host||'',port:l.port||443,use_tls:!!l.use_tls,username:l.username||'',password:l.password||''};if('site_name' in l){b.site_name=l.site_name||'';b.latitude=l.latitude??null;b.longitude=l.longitude??null;}return b;}
 const fcStrip=o=>{if(o==null||typeof o!=='object')return o;const c=Array.isArray(o)?o.map(fcStrip):{};if(!Array.isArray(o))for(const k in o)if(!['password','password_set','server_check','link_up','configured','extensions','fleet_control'].includes(k))c[k]=fcStrip(o[k]);return c;};
 const fcShow=v=>v==null||v===''?'—':typeof v==='boolean'?(v?'on':'off'):typeof v==='object'?JSON.stringify(v):String(v);
+// Station settings its config view does not name (`[status]`, `[emergency]`): read from the copy of its
+// config file (the station writes it out as plain TOML) and changed as single values (`raw`), so they
+// need nothing new at the station. A missing line is the station's default.
+function fcTomlVal(text,sec,key,def){let on=false;
+  for(const l of String(text||'').split('\n')){const s=l.trim();if(s[0]==='['){on=s==='['+sec+']';continue;}if(!on)continue;
+    const m=s.match(/^([A-Za-z0-9_]+)\s*=\s*([^#]*)/);if(m&&m[1]===key){const x=m[2].trim();return x==='true'?true:x==='false'?false:/^\d+$/.test(x)?+x:def;}}
+  return def;}
+const FC_EMG=[['forward_to_brew','Emergency: status to the Brew server'],['telegram_alert','Emergency: Telegram alert of the station'],['clear_timeout_secs','Emergency: clear after (s)']];
+function fcExtras(o,copy){if(!o||!copy||typeof copy.text!=='string')return;const t=copy.text;
+  o.station_status={ack:fcTomlVal(t,'status','ack',false)};
+  o.emergency={forward_to_brew:fcTomlVal(t,'emergency','forward_to_brew',false),telegram_alert:fcTomlVal(t,'emergency','telegram_alert',true),clear_timeout_secs:fcTomlVal(t,'emergency','clear_timeout_secs',30)};}
 function fcDiff(o,v){
   const body={},lines=[];if(!o||!v)return {body,lines};
   const line=(what,a,b)=>lines.push(`${what}: ${fcShow(a)} → ${fcShow(b)}`);
@@ -1603,6 +1614,9 @@ function fcDiff(o,v){
     const oa=o.access,va=v.access;
     if(!fcSame(oa.issi_whitelist,va.issi_whitelist)){raw.push({path:['security','issi_whitelist'],value:va.issi_whitelist});line('ISSI whitelist',oa.issi_whitelist.join(', ')||'empty',va.issi_whitelist.join(', ')||'empty');}
     if(oa.whitelist_mode!==va.whitelist_mode){raw.push({path:['security','whitelist_mode'],value:va.whitelist_mode});line('Whitelist mode',oa.whitelist_mode,va.whitelist_mode);}}
+  if(o.station_status&&v.station_status&&!!o.station_status.ack!==!!v.station_status.ack){raw.push({path:['status','ack'],value:!!v.station_status.ack});line('Status acknowledgement',!!o.station_status.ack,!!v.station_status.ack);}
+  if(o.emergency&&v.emergency)for(const [k,l] of FC_EMG){const a=o.emergency[k],b=v.emergency[k];if(fcSame(a,b))continue;
+    raw.push(b==null?{path:['emergency',k],remove:true}:{path:['emergency',k],value:b});line(l,a,b==null?'default':b);}
   if(raw.length)body.raw=raw;
   // Links.
   if(!v.networks_explicit&&v.brew&&v.brew.link){const b=v.brew.link,ob=o.brew.link||{};
@@ -1776,7 +1790,13 @@ R.fleetcfg=()=>{
     wl=fcCard('ISSI whitelist','',fcHelp('Which radios may register here. auto: empty list = everyone, else only the list; open: everyone; enforce: only the list (empty = nobody).')+
       `<div style="padding:12px 18px">${fcGrid(fcFld('Mode',fcSel('access.whitelist_mode',[['auto','auto'],['open','open'],['enforce','enforce']],'str')),
         fcFld('ISSIs (comma or space separated)',`<input class="f${chgL?' chg':''}" value="${esc(a.issi_whitelist.join(', '))}" inputmode="numeric" spellcheck="false" onchange="fcWl(this)">`))}</div>`);}
-  return css+head+cards+fieldset(brew+nets+cells+nb+resel+hmd+wl+tel+cmd+ota)+raw;
+  // Pre-coded status and emergency handling of the station (`[status]`, `[emergency]` of its config file).
+  let stx='';
+  if(v.station_status&&v.emergency&&o.station_status&&o.emergency){const tg=(l,p,h)=>`<label style="display:flex;gap:12px;align-items:flex-start;padding:6px 0"><span style="padding-top:2px">${fcTog(p)}</span><span><b>${l}</b><div class="mut" style="font-size:12.5px">${h}</div></span></label>`;
+    stx=fcCard('Status at the station','',`<div style="padding:10px 18px 12px">${tg('Acknowledge a status','station_status.ack','The station answers a radio\'s status: 0xFE00 once the called radio took it, 0xFE05 when it is not reachable (TCCA TTR 001-01 clause 11). A status sent from this server\'s Status page becomes the radio\'s status only with this on. Off by default: try it with your radios first, a radio that does not know these numbers shows them as an incoming status. Needs a FlowStation with status messages; an older station refuses the change.')}</div>`)
+     +fcCard('Emergency at the station','',`<div style="padding:10px 18px 12px">${tg('Send the emergency status to the Brew server','emergency.forward_to_brew','The radio\'s emergency status (U-STATUS 0) also goes to this server. Off: it stays at the station.')}${tg('Telegram alert of the station','emergency.telegram_alert','The station\'s own Telegram bot reports an emergency when it starts.')}
+      ${fcGrid(fcFld('Clear after (seconds, 5 to 600)',fcF('emergency.clear_timeout_secs','intn','inputmode="numeric" placeholder="30"')))}<div class="mut" style="font-size:12.5px;margin-top:6px">The alarm of a radio ends this long after its last emergency status. Keep it well above the interval at which the radio repeats the status, or the alarm flaps. Empty: the station\'s default (30).</div></div>`);}
+  return css+head+cards+fieldset(brew+nets+cells+nb+resel+hmd+wl+stx+tel+cmd+ota)+raw;
 };
 // Networks of this server (Multi Network page), to fill in a new network.
 function fcServerNets(){const nets=D.nets&&D.nets.networks;if(!nets||!nets.length)return '';
@@ -3846,7 +3866,11 @@ mod tests {
     fn config_page_order_and_resolve() {
         // Sebastian 2026-11-12: Brew link, networks, cells, neighbours, reselection, Home Mode
         // Display, whitelist, telemetry, control, update source.
-        assert!(PAGE_HTML.contains("fieldset(brew+nets+cells+nb+resel+hmd+wl+tel+cmd+ota)+raw"));
+        assert!(PAGE_HTML.contains("fieldset(brew+nets+cells+nb+resel+hmd+wl+stx+tel+cmd+ota)+raw"));
+        // Status acknowledgement and emergency settings of the station: read from its config file, sent as raw values.
+        assert!(PAGE_HTML.contains("raw.push({path:['status','ack'],value:!!v.station_status.ack});"));
+        assert!(PAGE_HTML.contains("fcTomlVal(t,'emergency','clear_timeout_secs',30)") && PAGE_HTML.contains("fcTog(p)") && PAGE_HTML.contains("'emergency.forward_to_brew'"));
+
         // "Apply server config" is open whenever the station is online with a copy, also when
         // only settings the page does not show differ (the server sends those as raw patches).
         assert!(PAGE_HTML.contains(r#"value="apply" ${d.online&&c.copy?'':'disabled'}"#));
