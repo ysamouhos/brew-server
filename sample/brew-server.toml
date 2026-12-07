@@ -519,14 +519,16 @@ lon = 23.7640
 
 # Pre-coded status messages (docs/Brew-Extensions.md, status-msg), edited on
 # the Status page (live). ack: this server answers a status that ends here
-# (0xFE00 / 0xFE05, TCCA TTR 001-01 clause 11.3). sender_issi: the number a
+# (0xFE00 / 0xFE05, TCCA TTR 001-01 clause 11.3); on by default, false
+# switches it off (for radios that show the answer as an incoming status).
+# sender_issi: the number a
 # status sent from the dashboard comes from (0 = sending off).
 # dispatch_issis: more addresses radios send their status to and that no
 # radio has. The list names the numbers of this network (0x8000 to 0xEFFF,
 # as in the codeplug of the radios); color: "none", "green", "blue",
 # "yellow" or "red".
 # [status]
-# ack = false
+# ack = true
 # sender_issi = 9000
 # dispatch_issis = [9001]
 # [[status.list]]

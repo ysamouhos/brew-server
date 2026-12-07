@@ -2,6 +2,24 @@
 
 All notable changes to brew-server, newest first.
 
+Version 1.22.37 (status acknowledgement on by default) changes:
+
+- **Status acknowledgement is on by default.** The server now answers a
+  status that ends here with 0xFE00, or 0xFE05 when nobody can take it
+  (TCCA TTR 001-01 clause 11.3), without anything being set. A server
+  whose `[status]` section already says `ack = false` (written when the
+  Status settings were saved before) keeps that: switch it on once under
+  *Status*, *Settings*. Switch it off there when a radio shows the answer
+  as an incoming status.
+- **Fleet Control: the station switch follows the station's default.**
+  FlowStation v0.7.7 answers a status by default too; *Status at the
+  station* shows the switch as on for such a station when its config says
+  nothing, and as off for older ones. Switch it off there for a station
+  whose radios show the answer as an incoming status.
+- Still open by design: a status a radio sends to ISSI 0 is not answered,
+  because 0 is not an address of the server. Set the status target of the
+  radios to the sender ISSI or a dispatch address of the *Status* settings.
+
 Version 1.22.36 (peer SIP trunks show up) changes:
 
 - **SIP: peer trunks show up again.** A trunk with direction `peer` (or

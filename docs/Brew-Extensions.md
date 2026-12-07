@@ -1322,9 +1322,9 @@ for the emergency request, which is answered. Of these, two are used:
 | `0xFE00` | General status acknowledgement | the called radio acknowledged the D-STATUS on layer 2; at once for a group and for the emergency request |
 | `0xFE05` | Destination not reachable | no route, or the radio did not acknowledge |
 
-Both sides answer only with their switch on (`[status] ack`, off by
-default; a radio that does not know the values may show them as an incoming
-status). For a status to a radio the Basestation that delivers it answers,
+Both sides answer only with their switch on (`[status] ack`, on by
+default, off in the first releases; a radio that does not know the values
+may show them as an incoming status, then switch it off). For a status to a radio the Basestation that delivers it answers,
 after the layer 2 result; for a group and for the emergency request the
 Basestation of the sender answers and sets `acked`. The server answers for
 its own addresses (`[status] sender_issi`, `dispatch_issis`), and with

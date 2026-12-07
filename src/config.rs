@@ -291,11 +291,11 @@ impl EmergencyConfig {
 /// `[status]`: pre-coded status messages (see `status_msg`). `list`: what the
 /// numbers mean in this network (`[[status.list]]` with `value`, `name`,
 /// `color`). `ack`: this server answers a status that ends here
-/// with a status acknowledgement (TCCA TTR 001-01 clause 11.3); off by
-/// default. `sender_issi`: the number a status sent from the dashboard comes
+/// with a status acknowledgement (TCCA TTR 001-01 clause 11.3); on by
+/// default (`ack = false` switches it off). `sender_issi`: the number a status sent from the dashboard comes
 /// from (0: sending is off). `dispatch_issis`: more addresses radios send
 /// their status to and that no radio has; the server takes those itself.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct StatusConfig {
     pub ack: bool,
@@ -304,6 +304,10 @@ pub struct StatusConfig {
     pub dispatch_issis: Vec<u32>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub list: Vec<StatusEntry>,
+}
+
+impl Default for StatusConfig {
+    fn default() -> Self { Self { ack: true, sender_issi: 0, dispatch_issis: Vec::new(), list: Vec::new() } }
 }
 
 /// One line of the status list.
@@ -1793,6 +1797,15 @@ mod roaming_config_tests {
         assert!(!parse("[roaming]\nkick_old_issi = 0\n").unwrap().roaming.kick_old_issi);
         assert!(parse("[roaming]\nkick_old_issi = true\n").unwrap().roaming.kick_old_issi);
         assert!(parse("[roaming]\nkick_old_issi = 2\n").is_err());
+    }
+
+    #[test]
+    fn status_ack_is_on_unless_switched_off() {
+        assert!(StatusConfig::default().ack);
+        let c: StatusConfig = toml::from_str("sender_issi = 9000").unwrap();
+        assert!(c.ack, "a section without the line");
+        let c: StatusConfig = toml::from_str("ack = false").unwrap();
+        assert!(!c.ack);
     }
 
     #[test]

@@ -612,10 +612,11 @@ mod tests {
 
     /// A status stays a status towards the stations that know the extension,
     /// and is plain 16 bits for the others, as before. The server notes what
-    /// the radio said. Without `[status] ack` it answers nothing.
+    /// the radio said. With `[status] ack` off it answers nothing.
     #[tokio::test]
     async fn status_is_named_to_the_stations_that_know_it() {
         let (state, st, mut rx) = network().await;
+        set(&state, |c| c.ack = false);
         set(&state, |c| c.list = vec![StatusEntry { value: 0x8001, name: "Available".into(), color: StatusColor::Green }]);
         status(&state, st[0], 7000, 7001, 0x8001, Some(false)).await;
         assert_eq!(got(&mut rx[1]), ["M 8001 false", "H 7000 7001", "F 16 8001"]);

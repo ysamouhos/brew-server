@@ -1531,7 +1531,7 @@ async function fcLoad(fresh){
     const was=fc.data&&fc.data.cfg.copy&&fc.data.cfg.copy.hash;
     fc.data=d;const copy=d.cfg.copy;
     // A new copy (first load, confirmed change, import): start editing from it.
-    if(fresh||!fc.v||(copy&&copy.hash!==was&&!fcDirty())){fc.raw=null;fc.orig=copy?copy.config:null;fcExtras(fc.orig,copy);fcSortNets(fc.orig);fc.v=fcClone(fc.orig);fc.nb.edit=null;}
+    if(fresh||!fc.v||(copy&&copy.hash!==was&&!fcDirty())){fc.raw=null;fc.orig=copy?copy.config:null;fcExtras(fc.orig,copy,d.version);fcSortNets(fc.orig);fc.v=fcClone(fc.orig);fc.nb.edit=null;}
     if(fresh){fcHeartbeat(true);if(d.cfg.drift)fcDriftDlg();}
   }catch(e){fc.err=e.message;}
   if(UI.page==='fleetcfg')render(true);
@@ -1563,8 +1563,10 @@ function fcTomlVal(text,sec,key,def){let on=false;
     const m=s.match(/^([A-Za-z0-9_]+)\s*=\s*([^#]*)/);if(m&&m[1]===key){const x=m[2].trim();return x==='true'?true:x==='false'?false:/^\d+$/.test(x)?+x:def;}}
   return def;}
 const FC_EMG=[['forward_to_brew','Emergency: status to the Brew server'],['telegram_alert','Emergency: Telegram alert of the station'],['clear_timeout_secs','Emergency: clear after (s)']];
-function fcExtras(o,copy){if(!o||!copy||typeof copy.text!=='string')return;const t=copy.text;
-  o.station_status={ack:fcTomlVal(t,'status','ack',false)};
+// The station's own default of `[status] ack`: on from FlowStation v0.7.7, off before.
+function fcAckDef(ver){const m=String(ver||'').match(/(\d+)\.(\d+)\.(\d+)/);if(!m)return false;const a=+m[1],b=+m[2],c=+m[3];return a>0||b>7||(b===7&&c>=7);}
+function fcExtras(o,copy,ver){if(!o||!copy||typeof copy.text!=='string')return;const t=copy.text;
+  o.station_status={ack:fcTomlVal(t,'status','ack',fcAckDef(ver))};
   o.emergency={forward_to_brew:fcTomlVal(t,'emergency','forward_to_brew',false),telegram_alert:fcTomlVal(t,'emergency','telegram_alert',true),clear_timeout_secs:fcTomlVal(t,'emergency','clear_timeout_secs',30)};}
 function fcDiff(o,v){
   const body={},lines=[];if(!o||!v)return {body,lines};
@@ -1793,7 +1795,7 @@ R.fleetcfg=()=>{
   // Pre-coded status and emergency handling of the station (`[status]`, `[emergency]` of its config file).
   let stx='';
   if(v.station_status&&v.emergency&&o.station_status&&o.emergency){const tg=(l,p,h)=>`<label style="display:flex;gap:12px;align-items:flex-start;padding:6px 0"><span style="padding-top:2px">${fcTog(p)}</span><span><b>${l}</b><div class="mut" style="font-size:12.5px">${h}</div></span></label>`;
-    stx=fcCard('Status at the station','',`<div style="padding:10px 18px 12px">${tg('Acknowledge a status','station_status.ack','The station answers a radio\'s status: 0xFE00 once the called radio took it, 0xFE05 when it is not reachable (TCCA TTR 001-01 clause 11). A status sent from this server\'s Status page becomes the radio\'s status only with this on. Off by default: try it with your radios first, a radio that does not know these numbers shows them as an incoming status. Needs a FlowStation with status messages; an older station refuses the change.')}</div>`)
+    stx=fcCard('Status at the station','',`<div style="padding:10px 18px 12px">${tg('Acknowledge a status','station_status.ack','The station answers a radio\'s status: 0xFE00 once the called radio took it, 0xFE05 when it is not reachable (TCCA TTR 001-01 clause 11). A status sent from this server\'s Status page becomes the radio\'s status only with this on. On by default at a station from v0.7.7, off before; a radio that does not know these numbers shows them as an incoming status, then switch it off. Needs a FlowStation with status messages; an older station refuses the change.')}</div>`)
      +fcCard('Emergency at the station','',`<div style="padding:10px 18px 12px">${tg('Send the emergency status to the Brew server','emergency.forward_to_brew','The radio\'s emergency status (U-STATUS 0) also goes to this server. Off: it stays at the station.')}${tg('Telegram alert of the station','emergency.telegram_alert','The station\'s own Telegram bot reports an emergency when it starts.')}
       ${fcGrid(fcFld('Clear after (seconds, 5 to 600)',fcF('emergency.clear_timeout_secs','intn','inputmode="numeric" placeholder="30"')))}<div class="mut" style="font-size:12.5px;margin-top:6px">The alarm of a radio ends this long after its last emergency status. Keep it well above the interval at which the radio repeats the status, or the alarm flaps. Empty: the station\'s default (30).</div></div>`);}
   return css+head+cards+fieldset(brew+nets+cells+nb+resel+hmd+wl+stx+tel+cmd+ota)+raw;
@@ -3225,7 +3227,7 @@ function stSettings(){
   const s=D.stm.settings;
   $('sheet').classList.remove('full');
   $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">Status settings</h3></div><div class="sb">
-   <label style="display:flex;gap:10px;align-items:center"><button class="tog" role="switch" id="sts-ack" aria-checked="${!!s.ack}" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button> <span>Acknowledge a status<span class="mut" style="display:block;font-size:12px;margin-top:2px">The server answers the radio with 0xFE00 for a status to a dispatch address, to a group and for an emergency request, and with 0xFE05 when nobody can take the status (TCCA TTR 001-01 clause 11.3). A status to another radio is answered by that radio's station, with its own switch. Try it with your radios first: one that does not know these numbers shows them as an incoming status.</span></span></label>
+   <label style="display:flex;gap:10px;align-items:center"><button class="tog" role="switch" id="sts-ack" aria-checked="${!!s.ack}" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button> <span>Acknowledge a status<span class="mut" style="display:block;font-size:12px;margin-top:2px">The server answers the radio with 0xFE00 for a status to a dispatch address, to a group and for an emergency request, and with 0xFE05 when nobody can take the status (TCCA TTR 001-01 clause 11.3). A status to another radio is answered by that radio's station, with its own switch. On by default. A radio that does not know these numbers shows them as an incoming status: then switch it off.</span></span></label>
    <div><label class="l" for="sts-sender">Sender ISSI</label><input class="f" id="sts-sender" type="number" min="0" max="16777215" inputmode="numeric" value="${s.sender_issi||''}" placeholder="0 = sending from here is off" style="width:100%"><div class="mut" style="font-size:12px;margin-top:4px">The number a status sent from this page comes from. Not a radio and not a talkgroup. A status a radio sends to it is taken by the server.</div></div>
    <div><label class="l" for="sts-disp">Dispatch addresses</label><input class="f" id="sts-disp" value="${esc((s.dispatch_issis||[]).join(', '))}" placeholder="e.g. 9000, 9001" autocomplete="off" style="width:100%"><div class="mut" style="font-size:12px;margin-top:4px">More numbers the radios send their status to (the status destination in the codeplug) and that no radio has. Without them such a status counts as not deliverable.</div></div>
    <div class="msg" id="sheet-msg" style="padding:0"></div></div>
