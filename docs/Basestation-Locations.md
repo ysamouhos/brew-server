@@ -104,6 +104,26 @@ small badge adds the status.
   dashboard users who see Fleet Control). Offline: the whole marker grey with a
   dashed ring. Terminals get no status badge.
 
+## Station popup
+
+Clicking a station shows its name and type, active Fleet Control alarm, then
+**Talkgroups**: the groups the radios registered through this station have
+attached, as the station forwards their group attachments over Brew
+(AFFILIATE). Each chip is the GSSI, its name from the dashboard directory
+(`[gssi_names]`) and, when any group has more than one radio, how many radios
+attached it; most radios first, up to 12 chips, then "+N more". A group
+without a directory name takes the name of the talkgroup pool or linked
+talkgroup it is in (Routing page). A group that an enabled pool or linked
+talkgroup routes is drawn blue with the routing symbol of the Calls and
+Routing pages on the left; its tooltip names the pool or the linked network
+and group. Brew carries
+no difference between a selected and a scanned group, so both show. Radios
+registered on another server (over a peer link) do not count. A station
+without attached groups shows no Talkgroups block.
+
+A radio's popup has the same **Talkgroups** block with the groups that radio
+has attached, by number, named and marked the same way.
+
 ## Radios on the map
 
 - A radio with a recent position is drawn at it. A radio without one (no
