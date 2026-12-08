@@ -1174,7 +1174,7 @@ pub async fn status_messages_send(State(state): State<Arc<AppState>>, headers: H
         return (StatusCode::FORBIDDEN, "Forbidden: this needs the right DGNA & Radio actions (sending)\n").into_response();
     }
     match crate::status_msg::send(&state, req.to, req.value, a.user.clone()).await {
-        Ok(stations) => Json(serde_json::json!({"stations": stations})).into_response(),
+        Ok(r) => Json(r).into_response(),
         Err(e) => (StatusCode::BAD_REQUEST, e.text()).into_response(),
     }
 }

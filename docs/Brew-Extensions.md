@@ -1368,10 +1368,27 @@ from the dashboard goes out from `sender_issi` like any other status
 side answers `0xFE00` to `sender_issi`, the server takes that status as the
 radio's own from then on (last status, map, history, marked *assigned*): a
 Basestation answers when the radio acknowledged the D-STATUS on layer 2 and
-its `[status] ack` is on, an app answers itself. No answer, an error code
-or a status to a group changes nothing. An app that takes over such a
-status as its own shows it and answers `0xFE00`; it does not need to send
-the status again.
+its `[status] ack` is on, an app answers itself. No answer or an error code
+changes nothing. An app that takes over such a status as its own shows it
+and answers `0xFE00`; it does not need to send the status again.
+
+For such a status with a user value (`0x8000` to `0xEFFF`) the marker
+carries one more field, `"assign": true`:
+`{"uuid":"…","status":33281,"acked":false,"assign":true}`. It says that
+dispatch means the status as the new status of who gets it. Only the
+server's own sender sets it; the field of a Basestation or an app is dropped
+on the way. Without the field it is `false`. A Basestation ignores it.
+
+**To a group.** Nobody answers a status to a group (TTR 001-01 clause 11.3),
+so the server does not wait: for every app (Terminal login that accepted
+`status-msg`) with a radio on that group it notes the status as that radio's
+own at once (last status, map, history, marked *assigned*). The app takes it
+over when the marker says `"assign": true` and sends no `0xFE00`. An app
+gets the marker for every group it is affiliated to; the server does not
+know which one is selected. Radios at a Basestation keep their own status,
+and so does an app that did not accept the extension. A status to a group
+from anybody else (a radio, an app, also under a dispatch address) is shown
+and changes nobody's status.
 
 ## 12c. Fleet Control (`fleet-control`)
 

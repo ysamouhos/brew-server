@@ -89,6 +89,9 @@ pub struct Mark {
     pub status: u16,
     /// The sender got its answer already.
     pub acked: bool,
+    /// Dispatch means it as the new status of who gets it (only this
+    /// server's own sender may say so).
+    pub assign: bool,
     pub at: Instant,
 }
 
@@ -102,8 +105,9 @@ pub struct Seen {
     /// Named as a status by its Basestation (`status-msg`); false: 16 bits
     /// from a station without the extension, taken for a status.
     pub marked: bool,
-    /// Not sent by the radio: dispatch sent it to the radio from here and
-    /// the radio acknowledged it. `to` is then the sender it came from.
+    /// Not sent by the radio: dispatch sent it from here, to the radio
+    /// (which acknowledged it) or to a group an app is on. `to` is then
+    /// the sender it came from.
     #[serde(default)]
     pub assigned: bool,
 }
@@ -129,6 +133,13 @@ pub struct Sent {
     pub at_ms: u64,
     pub by: Option<String>,
     pub stations: usize,
+    /// Apps (Terminal logins that accepted `status-msg`) it was handed to.
+    #[serde(default)]
+    pub apps: usize,
+    /// Radios of those apps it became the status of at once (a status to a
+    /// group, which nobody answers).
+    #[serde(default)]
+    pub assigned: usize,
     pub state: SentState,
     /// The answer of the station, once it came.
     pub answer: Option<u16>,
@@ -237,9 +248,17 @@ fn capable(inner: &Inner, id: ClientId) -> bool {
     }
 }
 
-fn marker(id: &uuid::Uuid, status: u16, acked: bool) -> Vec<u8> {
-    crate::protocol::build_service(crate::protocol::SERVICE_STATUS_MSG, &serde_json::json!({"uuid": id.to_string(), "status": status, "acked": acked}).to_string())
+/// `assign` is only written when set, so the message stays as it was for
+/// every other status.
+fn marker(id: &uuid::Uuid, status: u16, acked: bool, assign: bool) -> Vec<u8> {
+    let mut m = serde_json::json!({"uuid": id.to_string(), "status": status, "acked": acked});
+    if assign { m["assign"] = serde_json::Value::Bool(true); }
+    crate::protocol::build_service(crate::protocol::SERVICE_STATUS_MSG, &m.to_string())
 }
+
+/// A status dispatch may assign: one of the network's own numbers (TTR
+/// 001-01 table 11, 0x8000 to 0xEFFF), not an emergency or a call back request.
+fn assignable(value: u16) -> bool { (0x8000..=0xEFFF).contains(&value) }
 
 /// An address this server takes statuses for: the sender of its own statuses
 /// and the dispatch addresses of `[status]`. Such an SDS has no station to go
@@ -259,7 +278,7 @@ pub fn is_marked(inner: &Inner, id: &uuid::Uuid) -> bool { inner.status_marks.co
 /// gets the message in front of every status for it.
 pub async fn handle_marker(state: &Arc<AppState>, source: ClientId, json: &str) {
     #[derive(Deserialize)]
-    struct Msg { uuid: uuid::Uuid, status: u16, #[serde(default)] acked: bool }
+    struct Msg { uuid: uuid::Uuid, status: u16, #[serde(default)] acked: bool, #[serde(default)] assign: bool }
     let mut inner = state.inner.write().await;
     let mode = inner.clients.get(&source).map(|c| c.mode);
     if mode == Some(ClientMode::Terminal) && serde_json::from_str::<serde_json::Value>(json.trim()).is_ok_and(|v| v.as_object().is_some_and(|o| !o.contains_key("uuid"))) {
@@ -277,7 +296,8 @@ pub async fn handle_marker(state: &Arc<AppState>, source: ClientId, json: &str) 
         Ok(m) => {
             let now = Instant::now();
             inner.status_marks.retain(|_, mark| now.duration_since(mark.at) < MARK_TTL);
-            inner.status_marks.insert(m.uuid, Mark { status: m.status, acked: m.acked, at: now });
+            // Only the dashboard assigns: the field of anybody else is dropped.
+            inner.status_marks.insert(m.uuid, Mark { status: m.status, acked: m.acked, assign: m.assign && source == STATUS_CLIENT, at: now });
         }
         Err(e) => tracing::warn!(%source, error = %e, json, "malformed status service message"),
     }
@@ -308,7 +328,7 @@ pub async fn list_changed(state: &Arc<AppState>) {
 pub fn marker_for(inner: &Inner, id: &uuid::Uuid, targets: impl IntoIterator<Item = ClientId>) -> Option<(Vec<u8>, HashSet<ClientId>)> {
     let mark = inner.status_marks.get(id)?;
     let to: HashSet<ClientId> = targets.into_iter().filter(|t| capable(inner, *t)).collect();
-    (!to.is_empty()).then(|| (marker(id, mark.status, mark.acked), to))
+    (!to.is_empty()).then(|| (marker(id, mark.status, mark.acked, mark.assign), to))
 }
 
 /// The payload of an SDS was routed. `delivered`: it went to at least one
@@ -358,7 +378,7 @@ pub async fn on_sds(state: &Arc<AppState>, source: ClientId, id: uuid::Uuid, sou
     let tx = state.inner.read().await.clients.get(&source).map(|c| c.tx.clone());
     if let Some(tx) = tx {
         tracing::info!(uuid = %id, issi = source_issi, destination, code = format!("0x{code:04X}"), "status answered");
-        let _ = tx.send(marker(&answer, code, false));
+        let _ = tx.send(marker(&answer, code, false, false));
         let _ = tx.send(crate::protocol::build_short_transfer(&answer, destination, source_issi));
         let _ = tx.send(crate::protocol::build_sds_transfer_frame(&answer, 16, &code.to_be_bytes()));
     }
@@ -385,30 +405,64 @@ impl SendError {
     }
 }
 
+/// Where a status sent from the dashboard went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct SendResult {
+    /// Basestations that send it as D-STATUS.
+    pub stations: usize,
+    /// Apps that accepted `status-msg`.
+    pub apps: usize,
+    /// Radios of those apps it is the status of from now on (group only).
+    pub assigned: usize,
+}
+
 /// Sends status `value` to radio or group `to`, from `[status] sender_issi`.
 /// It takes the way of any SDS (blacklist, links); the stations that named
-/// `status-msg` send it as D-STATUS. Returns how many stations got it.
-pub async fn send(state: &Arc<AppState>, to: u32, value: u16, by: Option<String>) -> Result<usize, SendError> {
+/// `status-msg` send it as D-STATUS.
+///
+/// One of the network's own numbers is meant as the new status of who gets
+/// it (`assign` in the message). A radio takes it with its answer 0xFE00.
+/// Nobody answers a status to a group (TTR 001-01 clause 11.3), so for the
+/// apps on that group the server notes it at once; a radio at a Basestation
+/// keeps its own.
+pub async fn send(state: &Arc<AppState>, to: u32, value: u16, by: Option<String>) -> Result<SendResult, SendError> {
     let sender = state.status_cfg.read().map(|c| c.sender_issi).unwrap_or(0);
     if sender == 0 { return Err(SendError::NoSender); }
     if is_answer(value) || is_sds_tl(value) { return Err(SendError::BadValue); }
-    let stations = {
+    let assign = assignable(value);
+    let (res, app_radios) = {
         let inner = state.inner.read().await;
         let mut targets: HashSet<ClientId> = inner.subscribers.get(&to).map(|s| s.client_id).into_iter().collect();
-        if let Some(g) = inner.group_clients.get(&to) { targets.extend(g.iter().copied()); }
+        let group = inner.group_clients.get(&to);
+        if let Some(g) = group { targets.extend(g.iter().copied()); }
         if targets.is_empty() { return Err(SendError::NotRegistered); }
-        targets.iter().filter(|t| capable(&inner, **t)).count()
+        let able: Vec<ClientId> = targets.iter().copied().filter(|t| capable(&inner, *t)).collect();
+        let apps = able.iter().filter(|t| inner.clients.get(t).is_some_and(|c| c.mode == ClientMode::Terminal)).count();
+        // The radios of those apps that are on the group.
+        let mut radios: Vec<u32> = if assign && group.is_some() {
+            inner.subscribers.iter().filter(|(_, s)| s.mode == ClientMode::Terminal && s.groups.contains(&to) && inner.status_terminals.contains(&s.client_id)).map(|(issi, _)| *issi).collect()
+        } else {
+            Vec::new()
+        };
+        radios.sort_unstable();
+        (SendResult { stations: able.len() - apps, apps, assigned: radios.len() }, radios)
     };
-    if stations == 0 { return Err(SendError::NotCapable); }
+    if res.stations + res.apps == 0 { return Err(SendError::NotCapable); }
     let id = uuid::Uuid::new_v4();
-    tracing::info!(uuid = %id, to, status = format!("0x{value:04X}"), by = by.as_deref().unwrap_or("-"), stations, "status sent from the dashboard");
+    tracing::info!(uuid = %id, to, status = format!("0x{value:04X}"), by = by.as_deref().unwrap_or("-"), stations = res.stations, apps = res.apps, assigned = res.assigned, "status sent from the dashboard");
+    let now = crate::telemetry::now_ms();
     if let Ok(mut b) = state.status.lock() {
-        b.sent(Sent { to, value, at_ms: crate::telemetry::now_ms(), by, stations, state: SentState::Handed, answer: None });
+        b.sent(Sent { to, value, at_ms: now, by, stations: res.stations, apps: res.apps, assigned: res.assigned, state: SentState::Handed, answer: None });
     }
-    crate::router::handle_packet(state.clone(), STATUS_CLIENT, marker(&id, value, false)).await;
+    crate::router::handle_packet(state.clone(), STATUS_CLIENT, marker(&id, value, false, assign)).await;
     crate::router::handle_packet(state.clone(), STATUS_CLIENT, crate::protocol::build_short_transfer(&id, sender, to)).await;
     crate::router::handle_packet(state.clone(), STATUS_CLIENT, crate::protocol::build_sds_transfer_frame(&id, 16, &value.to_be_bytes())).await;
-    Ok(stations)
+    if !app_radios.is_empty() {
+        if let Ok(mut b) = state.status.lock() {
+            for issi in app_radios { b.seen(Seen { issi, to: sender, value, at_ms: now, marked: true, assigned: true }); }
+        }
+    }
+    Ok(res)
 }
 
 /// The Status page.
@@ -429,7 +483,7 @@ pub async fn snapshot(state: &Arc<AppState>) -> serde_json::Value {
         "list": cfg.list,
         "last": last.into_iter().map(named).collect::<Vec<_>>(),
         "history": b.data.history.iter().rev().map(named).collect::<Vec<_>>(),
-        "sent": b.data.sent.iter().rev().map(|s| serde_json::json!({"to": s.to, "value": s.value, "at_ms": s.at_ms, "by": s.by, "stations": s.stations,
+        "sent": b.data.sent.iter().rev().map(|s| serde_json::json!({"to": s.to, "value": s.value, "at_ms": s.at_ms, "by": s.by, "stations": s.stations, "apps": s.apps, "assigned": s.assigned,
             "state": s.state, "answer": s.answer, "answer_name": s.answer.and_then(reserved_name), "name": cfg.name_of(s.value)})).collect::<Vec<_>>(),
         "stations_capable": stations.0,
         "stations": stations.1,
@@ -561,7 +615,7 @@ mod tests {
         std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|raw| match protocol::parse(&raw) {
             Ok(BrewMessage::Service(s)) if s.service_type == protocol::SERVICE_STATUS_MSG => {
                 let v: serde_json::Value = serde_json::from_str(s.json_data.trim()).unwrap();
-                Some(format!("M {:04X} {}", v["status"].as_u64().unwrap(), v["acked"].as_bool().unwrap()))
+                Some(format!("M {:04X} {}{}", v["status"].as_u64().unwrap(), v["acked"].as_bool().unwrap(), if v["assign"] == true { " assign" } else { "" }))
             }
             Ok(BrewMessage::CallControl(cc)) => match cc.payload {
                 CallPayload::ShortTransfer { source, destination } => Some(format!("H {source} {destination}")),
@@ -603,7 +657,7 @@ mod tests {
     /// `acked` of its marker), or as 16 bits without a marker.
     async fn status(state: &Arc<AppState>, from: ClientId, src: u32, dst: u32, value: u16, mark: Option<bool>) {
         let id = uuid::Uuid::new_v4();
-        if let Some(acked) = mark { handle_packet(state.clone(), from, marker(&id, value, acked)).await; }
+        if let Some(acked) = mark { handle_packet(state.clone(), from, marker(&id, value, acked, false)).await; }
         handle_packet(state.clone(), from, protocol::build_short_transfer(&id, src, dst)).await;
         handle_packet(state.clone(), from, protocol::build_sds_transfer_frame(&id, 16, &value.to_be_bytes())).await;
     }
@@ -656,7 +710,7 @@ mod tests {
         status(&state, app, 7000, 7001, 0x8001, Some(false)).await;
         assert_eq!(got(&mut rx[1]), ["H 7000 7001", "F 16 8001"]);
         let id = uuid::Uuid::new_v4();
-        handle_packet(state.clone(), st[0], marker(&id, 0x8001, false)).await;
+        handle_packet(state.clone(), st[0], marker(&id, 0x8001, false, false)).await;
         handle_packet(state.clone(), st[0], protocol::build_short_transfer(&id, 7000, 7001)).await;
         handle_packet(state.clone(), st[0], protocol::build_sds_transfer_frame(&id, 48, &[0x82, 0x00, 0x01, 0x01, b'h', b'i'])).await;
         status(&state, st[0], 7000, 7001, 0x7C01, None).await;
@@ -696,8 +750,8 @@ mod tests {
         set(&state, |c| { c.ack = true; c.sender_issi = 9000; });
         status(&state, app, 7100, 9000, 0x8001, Some(false)).await;
         assert_eq!(got(&mut app_rx), ["M FE00 false", "H 9000 7100", "F 16 FE00"]);
-        assert_eq!(send(&state, 7100, 0x8003, None).await, Ok(1));
-        assert_eq!(got(&mut app_rx), ["M 8003 false", "H 9000 7100", "F 16 8003"]);
+        assert_eq!(send(&state, 7100, 0x8003, None).await, Ok(SendResult { stations: 0, apps: 1, assigned: 0 }));
+        assert_eq!(got(&mut app_rx), ["M 8003 false assign", "H 9000 7100", "F 16 8003"]);
         assert_eq!(send(&state, 7101, 0x8003, None).await, Err(SendError::NotCapable));
 
         // The list reaches the app on its accept and on every change, never an app that did not accept.
@@ -794,11 +848,12 @@ mod tests {
         assert_eq!(send(&state, 7001, 0xFE00, None).await, Err(SendError::BadValue));
         assert_eq!(send(&state, 123, 0x8002, None).await, Err(SendError::NotRegistered));
         assert_eq!(send(&state, 7008, 0x8002, None).await, Err(SendError::NotCapable));
-        assert_eq!(send(&state, 7001, 0x8002, Some("dispatch".into())).await, Ok(1));
-        assert_eq!(got(&mut rx[1]), ["M 8002 false", "H 9000 7001", "F 16 8002"]);
-        assert_eq!(send(&state, 7003, 0x8002, None).await, Ok(1));
-        assert_eq!(send(&state, 500, 0x8003, None).await, Ok(2), "a group: the stations with members that know the extension");
-        assert_eq!(got(&mut rx[2]), ["M 8003 false", "H 9000 500", "F 16 8003"]);
+        let to = |stations| Ok(SendResult { stations, apps: 0, assigned: 0 });
+        assert_eq!(send(&state, 7001, 0x8002, Some("dispatch".into())).await, to(1));
+        assert_eq!(got(&mut rx[1]), ["M 8002 false assign", "H 9000 7001", "F 16 8002"]);
+        assert_eq!(send(&state, 7003, 0x8002, None).await, to(1));
+        assert_eq!(send(&state, 500, 0x8003, None).await, to(2), "a group: the stations with members that know the extension");
+        assert_eq!(got(&mut rx[2]), ["M 8003 false assign", "H 9000 500", "F 16 8003"]);
         assert_eq!(got(&mut rx[8]), ["H 9000 500", "F 16 8003"]);
 
         for rx in &mut rx { got(rx); }
@@ -820,6 +875,58 @@ mod tests {
         assert_eq!((got(&mut rx[1]), got(&mut rx[3])), (Vec::<String>::new(), Vec::<String>::new()));
     }
 
+    /// A status from the dashboard to a group is the status of the apps on
+    /// that group at once: nobody answers a group status. Radios at a
+    /// Basestation keep theirs, and so does an app that did not accept the
+    /// extension or is not on the group. Only the dashboard can assign.
+    #[tokio::test]
+    async fn a_group_status_from_the_dashboard_is_the_status_of_the_apps_on_the_group() {
+        let (state, st, mut rx) = network().await;
+        set(&state, |c| c.sender_issi = 9000);
+        let mut apps = Vec::new();
+        for (issi, group, accepts) in [(7100u32, Some(500u32), true), (7101, Some(500), true), (7102, None, true), (7103, Some(500), false)] {
+            let (id, rx) = connect(&state, ClientMode::Terminal).await;
+            handle_packet(state.clone(), id, protocol::build_subscriber_message(SUB_REGISTER, issi, &[])).await;
+            if let Some(g) = group { handle_packet(state.clone(), id, protocol::build_subscriber_message(protocol::SUB_AFFILIATE, issi, &[g])).await; }
+            if accepts { handle_packet(state.clone(), id, protocol::build_service(protocol::SERVICE_STATUS_MSG, "{}")).await; }
+            apps.push((id, rx));
+        }
+        for rx in &mut rx { got(rx); }
+        for (_, rx) in &mut apps { got(rx); }
+
+        assert_eq!(send(&state, 500, 0x8003, Some("dispatch".into())).await, Ok(SendResult { stations: 2, apps: 2, assigned: 2 }));
+        assert_eq!(got(&mut apps[0].1), ["M 8003 false assign", "H 9000 500", "F 16 8003"]);
+        assert_eq!(got(&mut apps[1].1), ["M 8003 false assign", "H 9000 500", "F 16 8003"]);
+        assert!(got(&mut apps[2].1).is_empty(), "not on the group");
+        assert_eq!(got(&mut apps[3].1), ["H 9000 500", "F 16 8003"], "an app that did not accept gets 16 bits and keeps its status");
+        let snap = snapshot(&state).await;
+        let last = snap["last"].as_array().unwrap();
+        let mut who: Vec<_> = last.iter().map(|l| (l["issi"].as_u64().unwrap(), l["value"].as_u64().unwrap(), l["to"].as_u64().unwrap(), l["assigned"].as_bool().unwrap())).collect();
+        who.sort_unstable();
+        assert_eq!(who, [(7100, 0x8003, 9000, true), (7101, 0x8003, 9000, true)], "the radios 7001, 7002 and 7008 on the group keep their own");
+        assert_eq!(snap["history"].as_array().unwrap().len(), 2);
+        let sent = &snap["sent"].as_array().unwrap()[0];
+        assert_eq!((sent["stations"].as_u64(), sent["apps"].as_u64(), sent["assigned"].as_u64(), sent["state"].as_str()), (Some(2), Some(2), Some(2), Some("handed")));
+        assert_eq!(last_by_issi(&state).get(&7100).and_then(|s| s["value"].as_u64()), Some(0x8003), "the map shows it");
+
+        // A call back request or an emergency is never somebody's status.
+        assert_eq!(send(&state, 500, CALLBACK, None).await, Ok(SendResult { stations: 2, apps: 2, assigned: 0 }));
+        assert_eq!(got(&mut apps[0].1), [format!("M {CALLBACK:04X} false"), "H 9000 500".into(), format!("F 16 {CALLBACK:04X}")]);
+        assert_eq!(snapshot(&state).await["last"].as_array().unwrap().len(), 2);
+
+        // A dispatcher on a radio or an app cannot assign: the field is dropped, nothing is noted for the others.
+        for rx in &mut rx { got(rx); }
+        let id = uuid::Uuid::new_v4();
+        handle_packet(state.clone(), apps[1].0, protocol::build_service(protocol::SERVICE_STATUS_MSG, &serde_json::json!({"uuid": id.to_string(), "status": 0x8004, "acked": false, "assign": true}).to_string())).await;
+        handle_packet(state.clone(), apps[1].0, protocol::build_short_transfer(&id, 7101, 500)).await;
+        handle_packet(state.clone(), apps[1].0, protocol::build_sds_transfer_frame(&id, 16, &0x8004u16.to_be_bytes())).await;
+        assert_eq!(got(&mut apps[0].1), ["M 8004 false", "H 7101 500", "F 16 8004"]);
+        let snap = snapshot(&state).await;
+        let of = |issi: u64| snap["last"].as_array().unwrap().iter().find(|l| l["issi"] == issi).map(|l| (l["value"].as_u64().unwrap(), l["assigned"].as_bool().unwrap()));
+        assert_eq!((of(7100), of(7101)), (Some((0x8003, true)), Some((0x8004, false))), "7101 said it itself, 7100 keeps what dispatch set");
+        let _ = st;
+    }
+
     #[test]
     fn book_keeps_the_last_status_and_matches_answers() {
         let mut b = Book::default();
@@ -838,7 +945,7 @@ mod tests {
         for n in 0..(HISTORY_MAX as u64 + 5) { b.seen(seen(3, 0x8004, 100 + n)); }
         assert_eq!(b.data.history.len(), HISTORY_MAX);
 
-        let sent = |to, at_ms| Sent { to, value: 0x8005, at_ms, by: None, stations: 1, state: SentState::Handed, answer: None };
+        let sent = |to, at_ms| Sent { to, value: 0x8005, at_ms, by: None, stations: 1, apps: 0, assigned: 0, state: SentState::Handed, answer: None };
         b.sent(sent(7, 1));
         b.sent(sent(7, 2));
         b.sent(sent(8, 3));
@@ -851,7 +958,7 @@ mod tests {
         assert!(b.last(8).is_none(), "a status that did not arrive changes nothing");
         assert_eq!(b.data.sent[2].state, SentState::Failed);
         assert!(!b.answered(9, ACK, 9000, 502), "nothing was sent to that radio");
-        b.sent(Sent { to: 7, value: CALLBACK, at_ms: 4, by: None, stations: 1, state: SentState::Handed, answer: None });
+        b.sent(Sent { to: 7, value: CALLBACK, at_ms: 4, by: None, stations: 1, apps: 0, assigned: 0, state: SentState::Handed, answer: None });
         assert!(b.answered(7, ACK, 9000, 503));
         assert_eq!(b.last(7).map(|s| s.value), Some(0x8005), "an acknowledged call back request is not a status of the radio");
         // Reset of one radio: only its last status goes, the history stays.

@@ -2,6 +2,26 @@
 
 All notable changes to brew-server, newest first.
 
+Version 1.22.39 (a group status from dispatch reaches the apps) changes:
+
+- **A status to a group is taken over by the apps on it.** A status sent
+  from the *Status* page to a talkgroup changed nothing at the server, so an
+  app that took it over and the dashboard showed different things. Nobody
+  answers a status to a group (TCCA TTR 001-01 clause 11.3), so the server
+  now notes it at once as the status of every app (Terminal login with
+  status messages) on that group: last status, map, history, marked
+  *assigned*. Radios at a Basestation keep their own status, as before.
+- **The app is told that dispatch assigns.** A status from the dashboard
+  with one of the network's own numbers (0x8000 to 0xEFFF) carries the new
+  field `assign` in its `status-msg` message, to a radio and to a group.
+  Only the dashboard can set it: a status that a radio or an app sends to
+  the group, also from a dispatch address, is shown and changes nobody's
+  status. Older apps and Basestations ignore the field.
+- **Status page: stations and apps are counted apart.** *Sent from here*
+  said "Handed to 1 station" when the one connection was an app. It now
+  says for example "Handed to 2 stations and 1 app", and "Assigned to 3
+  apps" for a group status.
+
 Version 1.22.38 (the bulk config change card goes away) changes:
 
 - **Fleet Control: the bulk config change card goes away.** 30 s after a

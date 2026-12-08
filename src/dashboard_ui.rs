@@ -3151,6 +3151,8 @@ function smsMessages(){
 const STM_COL={none:'',green:'stc-g',blue:'stc-b',yellow:'stc-y',red:'stc-r'};
 const STM_COLS=[['none','None'],['green','Green'],['blue','Blue'],['yellow','Yellow'],['red','Red']];
 const stHex=n=>'0x'+Number(n).toString(16).toUpperCase().padStart(4,'0');
+// Where a status from here went: Basestations and apps (Terminal logins) are counted apart.
+const stWhere=x=>{const n=(k,w)=>k?[`${k} ${w}${k===1?'':'s'}`]:[];const p=n(x.stations||0,'station').concat(n(x.apps||0,'app'));return p.length?p.join(' and '):'0 stations';};
 // A status as a chip: its name in its colour, the number where it has no name. Emergency and call back requests stand out.
 // The Status list card folds away (kept per browser), so a long list does not push the radios down.
 // Folded unless it was opened in this browser.
@@ -3167,7 +3169,7 @@ function stmTab(){
   const adm=D.who.admin,list=d.list||[],s=d.settings||{},send=mayRadio();
   const old=d.stations-d.stations_capable;
   const sent=(d.sent||[]),hist=(d.history||[]);
-  const sentState=x=>x.state==='acknowledged'?'<span class="chip stc-g">Acknowledged by the radio</span>':x.state==='failed'?`<span class="chip stc-r">${esc(x.answer_name||stHex(x.answer))}</span>`:`<span class="chip">Handed to ${x.stations} station${x.stations===1?'':'s'}</span>`;
+  const sentState=x=>x.state==='acknowledged'?'<span class="chip stc-g">Acknowledged by the radio</span>':x.state==='failed'?`<span class="chip stc-r">${esc(x.answer_name||stHex(x.answer))}</span>`:`<span class="chip">Handed to ${stWhere(x)}</span>${x.assigned?` <span class="chip stc-g">Assigned to ${x.assigned} app${x.assigned===1?'':'s'}</span>`:''}`;
   const open=!stFold();
   return `<div class="card${open?'':' shut'}"><div class="ch tgh" role="button" tabindex="0" aria-expanded="${open}" title="${open?'Fold the list':'Show the list'}" onclick="stFoldSet(${open})" onkeydown="if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();this.click()}"><span class="chev" aria-hidden="true">▸</span><h2>Status list</h2><span class="cnt">${list.length}</span><span onclick="event.stopPropagation()">${helpBtn('stlist')}</span><span class="sp"></span><span style="display:contents" onclick="event.stopPropagation()">${list.length?`<a class="btn" href="/api/status-messages/export.csv" download="status-list.csv">CSV</a>`:''}${adm?`<button class="btn" onclick="stImport()">Import</button><button class="btn" onclick="stSettings()">Settings</button><button class="btn pri" onclick="stEdit(null)">${ic('plus')}Add status</button>`:''}</span></div>
    ${open?`${helpNote('stlist',`A radio sends a pre-coded status as a number (U-STATUS, ETSI TS 100 392-2 clause 14.7.2.7). This list says what the numbers mean in this network; it has to match the status list in the codeplug of the radios. A network names the numbers ${stHex(d.user_min)} to ${stHex(d.user_max)} (${d.user_min} to ${d.user_max}); the others are reserved (TCCA TTR 001-01 clause 11.2). Saved as <code>[status]</code>, no restart.`)}
@@ -3176,7 +3178,7 @@ function stmTab(){
    ${list.map(e=>`<tr><td class="m"><b>${stHex(e.value)}</b><span class="sub">${e.value}</span></td><td>${stChip(e.value,e.name,e.color)}</td>${adm?`<td style="text-align:right;white-space:nowrap"><button class="btn" onclick="stEdit(${e.value})">Edit</button> <button class="btn danger" onclick="stDel(${e.value})">Delete</button></td>`:''}</tr>`).join('')||`<tr><td colspan="3" class="mut">No status named yet${adm?'. Add the numbers your radios send, or import the list as CSV.':''}</td></tr>`}
    </tbody></table></div>`:''}${msgDiv('st-msg','padding:12px 18px')}</div>
   <div class="card"><div class="ch"><h2>Last status of the radios</h2><span class="cnt">${(d.last||[]).length}</span>${helpBtn('stlast')}<span class="sp"></span>${send?`<button class="btn" onclick="stSend(0)" ${s.sender_issi?'':'disabled title="Set the sender ISSI first (Settings)"'}>Send a status</button>`:''}</div>
-   ${helpNote('stlast','What every radio said last, newest first. It stays until the radio sends another status, also over a restart of the server. <i>assigned</i>: the status was sent to the radio from here and the radio acknowledged it; from then on it counts as the radio\'s status (a radio answers through its station when <code>[status] ack</code> is on there, an app answers itself). A status to a talkgroup changes nothing here. An emergency or a call back request is in the history only: it does not say how the radio is now. The same is shown in the radio list and on the map. <i>Reset</i> takes the status of one radio away here, in the radio list and on the map, until it sends the next one; nothing is sent to the radio and the history stays. <i>Send a status</i> sends a status to a radio or a group as D-STATUS, from the sender ISSI of the settings.')}
+   ${helpNote('stlast','What every radio said last, newest first. It stays until the radio sends another status, also over a restart of the server. <i>assigned</i>: the status was sent to the radio from here and the radio acknowledged it; from then on it counts as the radio\'s status (a radio answers through its station when <code>[status] ack</code> is on there, an app answers itself). A status to a talkgroup is taken over at once by the apps on that group (nobody answers a group status); radios at a Basestation keep their own. An emergency or a call back request is in the history only: it does not say how the radio is now. The same is shown in the radio list and on the map. <i>Reset</i> takes the status of one radio away here, in the radio list and on the map, until it sends the next one; nothing is sent to the radio and the history stays. <i>Send a status</i> sends a status to a radio or a group as D-STATUS, from the sender ISSI of the settings.')}
    <div class="tw"><table><thead><tr><th>Radio</th><th>Status</th><th>To</th><th>When</th>${send?'<th></th>':''}</tr></thead><tbody>
    ${(d.last||[]).map(x=>`<tr><td class="m">${issiTxt(x.issi)}</td><td>${stChip(x.value,x.name,x.color)}${x.assigned?' <span class="chip i" title="Sent to the radio from here and acknowledged by it">assigned</span>':''}</td><td class="m">${x.assigned?'<span class="mut">from</span> ':''}${issiTxt(x.to)}</td><td class="m">${tmd(x.at_ms)}<span class="sub">${ago(x.at_ms)} ago</span></td>${send?`<td style="text-align:right;white-space:nowrap"><button class="btn" onclick="stSend(${x.issi})" ${s.sender_issi?'':'disabled'}>Send</button> <button class="btn danger" title="Forget the status of this radio" onclick="stReset(${x.issi})">Reset</button></td>`:''}</tr>`).join('')||'<tr><td colspan="5" class="mut">No radio has sent a status yet</td></tr>'}
    </tbody></table></div></div>
@@ -3186,7 +3188,7 @@ function stmTab(){
    ${hist.slice(0,100).map(x=>`<tr><td class="m">${tmd(x.at_ms)}</td><td class="m">${issiTxt(x.issi)}</td><td>${stChip(x.value,x.name,x.color)}${x.assigned?' <span class="chip i" title="Sent to the radio from here and acknowledged by it">assigned</span>':''}${x.marked?'':' <span class="chip i" title="Not named as a status by its station">16 bits</span>'}</td><td class="m">${x.assigned?'<span class="mut">from</span> ':''}${issiTxt(x.to)}</td></tr>`).join('')||'<tr><td colspan="4" class="mut">Nothing yet</td></tr>'}
    </tbody></table></div></div>
   ${sent.length?`<div class="card"><div class="ch"><h2>Sent from here</h2><span class="cnt">${sent.length}</span>${helpBtn('stsent')}</div>
-   ${helpNote('stsent','<i>Handed to the station</i>: the station has it and sends it as D-STATUS; nothing more is known when the station does not answer (its <code>[status] ack</code> is off) and for a group. <i>Acknowledged by the radio</i>: the station answered 0xFE00, the radio acknowledged the status on layer 2. An error code of the station is shown with its meaning (TCCA TTR 001-01 clause 11.2).')}
+   ${helpNote('stsent','<i>Handed to the station</i>: the station has it and sends it as D-STATUS; nothing more is known when the station does not answer (its <code>[status] ack</code> is off) and for a group. Apps (Terminal logins) are counted apart from the stations. <i>Assigned to n apps</i>: a status to a group became the status of the apps on it at once. <i>Acknowledged by the radio</i>: the station answered 0xFE00, the radio acknowledged the status on layer 2. An error code of the station is shown with its meaning (TCCA TTR 001-01 clause 11.2).')}
    <div class="tw"><table><thead><tr><th>When</th><th>To</th><th>Status</th><th>Delivery</th><th class="hide-s">By</th></tr></thead><tbody>
    ${sent.slice(0,50).map(x=>`<tr><td class="m">${tmd(x.at_ms)}</td><td class="m">${issiTxt(x.to)}</td><td>${stChip(x.value,x.name,(list.find(e=>e.value===x.value)||{}).color)}</td><td>${sentState(x)}</td><td class="hide-s mut">${esc(x.by||'')}</td></tr>`).join('')}
    </tbody></table></div></div>`:''}`;
@@ -3270,8 +3272,8 @@ async function stSendGo(){
   if(T.list.length>1)return err('Team talkgroup: one group only.');
   if(T.list.length&&!R.list.length)return err('Team talkgroup: add the radios that get the group.');
   const go=$('stx-go');if(go){if(go.disabled)return;go.disabled=true;}
-  const ok=[],bad=[];let stations=0;
-  for(const to of tos){try{const r=await postJ('/api/status-messages/send',{to,value});ok.push(String(to));stations+=r.stations;}catch(e){bad.push(`${to}: ${e.message}`);}}
+  const ok=[],bad=[];const went={stations:0,apps:0,assigned:0};
+  for(const to of tos){try{const r=await postJ('/api/status-messages/send',{to,value});ok.push(String(to));for(const k in went)went[k]+=r[k]||0;}catch(e){bad.push(`${to}: ${e.message}`);}}
   // The team talkgroup goes to the radios the status went to, in one DGNA request (same right as sending).
   let team='',teamBad=false;const tg=T.list.length?+T.list[0]:0,rad=R.list.filter(x=>ok.includes(x)).map(Number);
   if(tg&&rad.length){try{const res=await postJ('/api/dgna',{issis:rad,gssi:tg,name:(v('stx-dgn')||gName(tg)||'').trim().slice(0,15)||null,assign:true,attachment_mode:0});
@@ -3280,7 +3282,7 @@ async function stSendGo(){
     }catch(e){team=` Talkgroup ${tg} not assigned: ${e.message}`;teamBad=true;}
     T.list=[];}
   loadPageData('stm',true);
-  if(!bad.length){closeSheet();setMsg('st-msg',teamBad?'err':'ok',(tos.length===1?`Handed to ${stations} station${stations===1?'':'s'}.`:`Sent to ${tos.length} addresses.`)+team);return;}
+  if(!bad.length){closeSheet();setMsg('st-msg',teamBad?'err':'ok',(tos.length===1?`Handed to ${stWhere(went)}.`:`Sent to ${tos.length} addresses.`)+(went.assigned?` It is the status of ${went.assigned} app${went.assigned===1?'':'s'} now.`:'')+team);return;}
   R.list=R.list.filter(x=>!ok.includes(x));G.list=G.list.filter(x=>!ok.includes(x));gxRe('stxr',false);gxRe('stxg',false);gxRe('stxd',false);
   const sb=document.querySelector('#sheet .sb');if(sb)sb.dispatchEvent(new Event('change'));
   if($('stx-go'))$('stx-go').disabled=false;

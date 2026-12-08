@@ -197,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "brew-server"
-version = "1.22.38"
+version = "1.22.39"
 dependencies = [
  "anyhow",
  "argon2",
