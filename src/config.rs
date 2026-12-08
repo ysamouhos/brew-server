@@ -97,6 +97,10 @@ pub struct Config {
     /// (see `emergency`). Edited live on the Server settings page (no restart).
     #[serde(skip_serializing_if = "EmergencyConfig::is_unset")]
     pub emergency: EmergencyConfig,
+    /// `[status]`: the pre-coded status messages of the network (see
+    /// `status_msg`). Edited live on the Status page (no restart).
+    #[serde(skip_serializing_if = "StatusConfig::is_unset")]
+    pub status: StatusConfig,
     /// `[multi_network]`: other Brew networks this server connects to itself
     /// and bridges talkgroups with (see `netlink`). Edited live from the
     /// dashboard (no restart).
@@ -280,6 +284,89 @@ impl EmergencyConfig {
         if self.sender_issi > 0xFF_FFFF { return Err("sender ISSI: 1 to 16777215".into()); }
         if self.end_text != EmergencyEndText::Off && self.sender_issi == 0 { return Err("sender ISSI: 1 to 16777215 (the number the text comes from)".into()); }
         if self.ended_minutes > EMERGENCY_ENDED_MINUTES_MAX { return Err(format!("minutes after End emergency: 0 (off) to {EMERGENCY_ENDED_MINUTES_MAX}")); }
+        Ok(())
+    }
+}
+
+/// `[status]`: pre-coded status messages (see `status_msg`). `list`: what the
+/// numbers mean in this network (`[[status.list]]` with `value`, `name`,
+/// `color`). `ack`: this server answers a status that ends here
+/// with a status acknowledgement (TCCA TTR 001-01 clause 11.3); on by
+/// default (`ack = false` switches it off). `sender_issi`: the number a status sent from the dashboard comes
+/// from (0: sending is off). `dispatch_issis`: more addresses radios send
+/// their status to and that no radio has; the server takes those itself.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct StatusConfig {
+    pub ack: bool,
+    pub sender_issi: u32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dispatch_issis: Vec<u32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub list: Vec<StatusEntry>,
+}
+
+impl Default for StatusConfig {
+    fn default() -> Self { Self { ack: true, sender_issi: 0, dispatch_issis: Vec::new(), list: Vec::new() } }
+}
+
+/// One line of the status list.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StatusEntry {
+    /// The pre-coded status, 0x8000 to 0xEFFF (TTR 001-01 table 11).
+    pub value: u16,
+    pub name: String,
+    #[serde(default)]
+    pub color: StatusColor,
+}
+
+/// The colour a status is shown in.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum StatusColor {
+    #[default]
+    None,
+    Green,
+    Blue,
+    Yellow,
+    Red,
+}
+
+impl StatusColor {
+    pub fn as_str(self) -> &'static str {
+        match self { Self::None => "none", Self::Green => "green", Self::Blue => "blue", Self::Yellow => "yellow", Self::Red => "red" }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s { "none" | "-" => Self::None, "green" => Self::Green, "blue" => Self::Blue, "yellow" => Self::Yellow, "red" => Self::Red, _ => return None })
+    }
+}
+
+/// Most lines of the status list and most dispatch addresses.
+pub const STATUS_LIST_MAX: usize = 500;
+pub const STATUS_DISPATCH_MAX: usize = 32;
+pub const STATUS_NAME_MAX: usize = 40;
+
+impl StatusConfig {
+    pub fn is_unset(&self) -> bool { *self == Self::default() }
+    pub fn entry(&self, value: u16) -> Option<&StatusEntry> { self.list.iter().find(|e| e.value == value) }
+    /// The name of a status: from the list, else what the standards reserve it for.
+    pub fn name_of(&self, value: u16) -> Option<String> {
+        self.entry(value).map(|e| e.name.clone()).or_else(|| crate::status_msg::reserved_name(value).map(str::to_string))
+    }
+    pub fn validate(&self) -> Result<(), String> {
+        if self.sender_issi > 0xFF_FFFF { return Err("sender ISSI: 1 to 16777215 (0 = none)".into()); }
+        if self.dispatch_issis.len() > STATUS_DISPATCH_MAX { return Err(format!("at most {STATUS_DISPATCH_MAX} dispatch addresses")); }
+        if let Some(bad) = self.dispatch_issis.iter().find(|i| **i == 0 || **i > 0xFF_FFFF) { return Err(format!("dispatch address {bad}: 1 to 16777215")); }
+        if self.list.len() > STATUS_LIST_MAX { return Err(format!("at most {STATUS_LIST_MAX} status messages")); }
+        let mut seen = std::collections::HashSet::new();
+        for e in &self.list {
+            if !(crate::status_msg::USER_MIN..=crate::status_msg::USER_MAX).contains(&e.value) {
+                return Err(format!("status {} (0x{:04X}): a network names the numbers 32768 to 61439 (0x8000 to 0xEFFF), the others are reserved", e.value, e.value));
+            }
+            if !seen.insert(e.value) { return Err(format!("status {} (0x{:04X}) is in the list twice", e.value, e.value)); }
+            let name = e.name.trim();
+            if name.is_empty() || name.chars().count() > STATUS_NAME_MAX || name != e.name { return Err(format!("status 0x{:04X}: a name of 1 to {STATUS_NAME_MAX} characters, without spaces around it", e.value)); }
+        }
         Ok(())
     }
 }
@@ -1465,6 +1552,7 @@ impl Default for Config {
             map: MapConfig::default(),
             parrot: ParrotConfig::default(),
             emergency: EmergencyConfig::default(),
+            status: StatusConfig::default(),
             multi_network: MultiNetworkConfig::default(),
         }
     }
@@ -1534,6 +1622,7 @@ impl Config {
         cfg.ha.validate()?;
         validate_group_access(&cfg.group_access)?;
         validate_issi_groups(&cfg.issi_groups, &cfg.group_access)?;
+        cfg.status.validate().map_err(|e| anyhow::anyhow!("status: {e}"))?;
         Ok(cfg)
     }
 
@@ -1545,6 +1634,7 @@ impl Config {
         cfg.ha.validate()?;
         validate_group_access(&cfg.group_access)?;
         validate_issi_groups(&cfg.issi_groups, &cfg.group_access)?;
+        cfg.status.validate().map_err(|e| anyhow::anyhow!("status: {e}"))?;
         Ok(cfg)
     }
 
@@ -1707,6 +1797,15 @@ mod roaming_config_tests {
         assert!(!parse("[roaming]\nkick_old_issi = 0\n").unwrap().roaming.kick_old_issi);
         assert!(parse("[roaming]\nkick_old_issi = true\n").unwrap().roaming.kick_old_issi);
         assert!(parse("[roaming]\nkick_old_issi = 2\n").is_err());
+    }
+
+    #[test]
+    fn status_ack_is_on_unless_switched_off() {
+        assert!(StatusConfig::default().ack);
+        let c: StatusConfig = toml::from_str("sender_issi = 9000").unwrap();
+        assert!(c.ack, "a section without the line");
+        let c: StatusConfig = toml::from_str("ack = false").unwrap();
+        assert!(!c.ack);
     }
 
     #[test]

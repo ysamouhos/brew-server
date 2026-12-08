@@ -355,6 +355,10 @@ kick_delay_ms = 2000
 name = "Athens HQ"
 lat = 37.9917
 lon = 23.7640
+# Map marker of this login: "tbs" (tower), "dmo-gateway", "terminal" (app,
+# console) or "node" (no radios are drawn next to it). Not set: a TMO
+# station (a login in Terminal mode is drawn as a terminal).
+# icon = "tbs"
 
 # Names for ISSIs and groups, shown next to the number on the dashboard.
 # Edited on the dashboard's Directory page without a restart.
@@ -372,6 +376,25 @@ lon = 23.7640
 # issis = [2320972, 2321100]
 # rx_only = false
 # rx_only_issis = []
+# Only these may talk, every other admitted radio listens (empty = everyone
+# who is admitted may talk):
+# talk_issis = [2320972]
+# ISSI groups (see [issi_groups]) by name; their radios count as listed in
+# issis, in rx_only_issis and in talk_issis:
+# issi_groups = ["TMOAut_Team"]
+# rx_only_groups = []
+# talk_groups = []
+
+# ISSI groups: named lists of radios, used by name in [group_access] and in
+# the ISSI fields of the dashboard. Edited on the Directory page (ISSI groups).
+# [issi_groups]
+# "TMOAut_Team" = [2320972, 2321100]
+
+# What a login or number is listed as on the dashboard: "bridge" or
+# "terminal". Not listed = as it logs in (Basestation mode = station, Terminal
+# mode = terminal). Set on the Accounts, Stations and Directory pages.
+# [issi_kinds]
+# "9100232" = "bridge"
 
 # Managed talkgroups: a closed set of groups. managed = true lets radios use
 # only allowed groups (in allowed, or a group of a talkgroup pool / linked
@@ -380,6 +403,11 @@ lon = 23.7640
 # the attachment on the air. Off (the default) changes nothing and keeps the
 # list. Edited on the Routing page. hidden: groups hidden from the Directory
 # page (display only).
+# [talkgroups]
+# managed = false
+# allowed = [9, 2321]
+# hidden = []
+
 # Ham callsign database: names radios without a Directory name by their call
 # sign from a list of ID;CALLSIGN lines (radioid.net dmrid.dat). Directory
 # names always come first. auto = fetch every day at 00:00 UTC. A new list
@@ -403,11 +431,9 @@ lon = 23.7640
 # gssi = 0
 # delay_ms = 1000
 # max_secs = 60
-
-# [talkgroups]
-# managed = false
-# allowed = [9, 2321]
-# hidden = []
+# How long the floor stays open after the last frame of a playback, so the
+# station plays out its buffer before the end (0 to 5000 ms):
+# tail_ms = 500
 
 # Talkgroup pools: a call on one group is played 1:1 on the other groups of
 # the pool. both_ways = false copies only calls on the first group. A group
@@ -427,6 +453,92 @@ lon = 23.7640
 # days = ["wed"]
 # from = "20:00"
 # to = "21:00"
+# Groups of other networks in the pool (a bridge across networks, see
+# [multi_network]); linked = true lists it under "Linked talkgroups".
+# on_demand = true joins them there only while a radio here is in one of the
+# pool's own groups (default false: always joined).
+# on_demand = false
+# [[talkgroup_pools.remote]]
+# network = "TetraPack"
+# gssi = 91
+
+# Multi Network (docs/Multi-Network.md): this server's own network and other
+# Brew networks it connects to as one more Basestation. Edited on the Multi
+# Network page; the passwords are secrets.
+# [multi_network]
+# enabled = true                 # false stops every link, the settings stay
+# name = "TMO Austria"           # this server's own network
+# mcc = 232
+# mnc = 20
+# [[multi_network.networks]]
+# name = "TetraPack"             # talkgroup pools refer to the network by it
+# enabled = true
+# mcc = 901
+# mnc = 1638
+# remote_host = "brew.example.org:443"
+# path = "/brew"
+# username = "1000001"           # the Basestation login that network gave out
+# password = "secret"
+# user_agent = ""                # empty: brew-server/<version>
+# bridge_issi = 0                # registered there and affiliated to the pool groups; 0 = nothing
+# register_talkers = false       # register radios of bridged groups there
+# register_all = false           # also every radio of stations with `mni` or in export_stations
+# export_stations = []
+# never_export = []              # ISSIs never registered there
+# never_forward = []             # ISSIs whose individual calls and SDS never cross
+# forward_unknown = false        # individual call / SDS nobody here takes goes there once
+# forward_lip = true             # position reports cross the link
+# refresh_seconds = 300          # register again that often; 0 = never, else at least 30
+# refresh_rejoin = false         # leave and join the groups at each refresh
+# reconnect_interval_seconds = 15
+# tls = true
+# tls_ca_path = "/etc/ssl/certs/ca-certificates.crt"
+# tls_server_name = ""
+# tls_pinned_cert_path = ""
+
+# Map: positions kept per radio for its track (0 to 500), after how many
+# minutes without a new position a radio is drawn next to its station again
+# (0 = only when it registers on another station), whether visitors without a
+# login see the tracks, and after how many hours an unregistered radio leaves
+# the map (0 = stays; at most 720). Set on Server settings (live).
+# [map]
+# track_points = 30
+# dock_after_min = 30
+# guests_see_track = true
+# hide_offline_after_h = 0
+
+# Emergency: end_text = text message a radio gets when dispatch ends its
+# emergency ("off", "de" or "en"), sender_issi = the number it comes from.
+# ended_minutes: an emergency ended by dispatch leaves the list by itself
+# after that many minutes (0 = stays until the radio's next ordinary call;
+# 1 to 240). Set on Server settings -> Emergency (live).
+# [emergency]
+# end_text = "off"
+# sender_issi = 0
+# ended_minutes = 0
+
+# Pre-coded status messages (docs/Brew-Extensions.md, status-msg), edited on
+# the Status page (live). ack: this server answers a status that ends here
+# (0xFE00 / 0xFE05, TCCA TTR 001-01 clause 11.3); on by default, false
+# switches it off (for radios that show the answer as an incoming status).
+# sender_issi: the number a
+# status sent from the dashboard comes from (0 = sending off).
+# dispatch_issis: more addresses radios send their status to and that no
+# radio has. The list names the numbers of this network (0x8000 to 0xEFFF,
+# as in the codeplug of the radios); color: "none", "green", "blue",
+# "yellow" or "red".
+# [status]
+# ack = true
+# sender_issi = 9000
+# dispatch_issis = [9001]
+# [[status.list]]
+# value = 32769                  # 0x8001
+# name = "Ready"
+# color = "green"
+# [[status.list]]
+# value = 32772                  # 0x8004
+# name = "Not ready"
+# color = "red"
 
 # See https://github.com/ysamouhos/brew-server/wiki/High-Availability.
 # Active/standby high availability: two brew-servers on the same LAN / Layer 2

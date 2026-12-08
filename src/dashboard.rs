@@ -163,6 +163,13 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/emergencies/clear", axum::routing::post(emergency_clear))
         .route("/api/emergencies/dismiss", axum::routing::post(emergency_dismiss))
         .route("/api/emergencies/settings", get(emergency_settings).post(emergency_settings_set))
+        .route("/api/status-messages", get(status_messages))
+        .route("/api/status-messages/settings", axum::routing::post(status_messages_set))
+        .route("/api/status-messages/send", axum::routing::post(status_messages_send))
+        .route("/api/status-messages/export.csv", get(status_messages_export))
+        .route("/api/status-messages/import", axum::routing::post(status_messages_import))
+        .route("/api/status-messages/clear", axum::routing::post(status_messages_clear))
+        .route("/api/status-messages/reset", axum::routing::post(status_messages_reset))
         .route("/api/rssi", get(brew_rssi_snapshot))
         .route("/api/ms-cells", get(ms_cells_snapshot))
         .route("/api/registrations", get(registration_log))
@@ -210,6 +217,7 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/fleet/bulk/preview", axum::routing::post(crate::fleet_bulk::api_bulk_preview))
         .route("/api/fleet/bulk/start", axum::routing::post(crate::fleet_bulk::api_bulk_start))
         .route("/api/fleet/bulk/cancel", axum::routing::post(crate::fleet_bulk::api_bulk_cancel))
+        .route("/api/fleet/bulk/dismiss", axum::routing::post(crate::fleet_bulk::api_bulk_dismiss))
         .route("/api/fleet/neighbours", get(crate::fleet_bulk::api_neighbours))
         .route("/api/fleet/neighbours/check", get(crate::fleet_bulk::api_neighbour_check))
         .route("/sip", get(sip_page))
@@ -337,6 +345,9 @@ fn need(path: &str) -> Need {
         // Same right as "Clear emergency" towards a station (`emergency_clear`).
         "/api/emergencies/clear" | "/api/emergencies/dismiss" => &["radioctl_manage"],
         "/api/dgna" | "/api/dgna/forget" => &["radioctl_manage"],
+        // The status list and the last status of the radios; settings, import and clear stay with the admins.
+        "/api/status-messages" | "/api/status-messages/export.csv" => &["sms", "radios", "map", "overview"],
+        "/api/status-messages/send" | "/api/status-messages/reset" => &["radioctl_manage"],
         "/api/dgna/assignments" => &["radioctl"],
         "/api/rssi" | "/api/ms-cells" => &["overview", "stations", "radios", "roaming", "map"],
         "/api/registrations" | "/registrations" => &["radios"],
@@ -351,7 +362,7 @@ fn need(path: &str) -> Need {
         "/api/fleet/remove" | "/api/fleet/ping" | "/api/fleet/check" | "/api/fleet/update" | "/api/fleet/update/cancel" | "/api/fleet/maintenance" | "/api/fleet/restart" | "/api/fleet/rf"
         | "/api/fleet/config" | "/api/fleet/config/apply" | "/api/fleet/config/discard" | "/api/fleet/config/import"
         | "/api/fleet/config/rollback" | "/api/fleet/config/raw_preview" | "/api/fleet/edit" | "/api/fleet/templates/save"
-        | "/api/fleet/templates/delete" | "/api/fleet/bulk/preview" | "/api/fleet/bulk/start" | "/api/fleet/bulk/cancel" | "/api/fleet/alarms/ack" => &["fleet_manage"],
+        | "/api/fleet/templates/delete" | "/api/fleet/bulk/preview" | "/api/fleet/bulk/start" | "/api/fleet/bulk/cancel" | "/api/fleet/bulk/dismiss" | "/api/fleet/alarms/ack" => &["fleet_manage"],
         _ => return Need::Admin,
     })
 }
@@ -367,7 +378,7 @@ fn allowed(a: &crate::dash_users::Access, needed: Need) -> bool {
 /// The read routes the new dashboard polls, for `whoami` (`allowed`).
 const POLLED: &[&str] = &[
     "/api/status", "/api/connections", "/api/telemetry", "/api/radios", "/api/rssi", "/api/ms-cells", "/api/registrations",
-    "/api/positions", "/api/bts-locations", "/api/group-access", "/api/accounts", "/api/sip", "/api/sip/config", "/api/sms-center",
+    "/api/positions", "/api/bts-locations", "/api/group-access", "/api/accounts", "/api/sip", "/api/sip/config", "/api/sms-center", "/api/status-messages",
     "/api/control", "/api/networks", "/api/fleet", "/api/dgna/assignments",
 ];
 
@@ -592,7 +603,7 @@ static SMS_CENTER_HTML: std::sync::LazyLock<String> = std::sync::LazyLock::new(|
 static MAP_HTML: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!(r#"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>MS Map - {name}</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 {style}
-<style>#map{{height:70vh;border:1px solid #203047;border-radius:12px}}.map-note{{font-size:12px;color:#8fa2b8;margin-top:10px}}.leaflet-popup-content{{color:#0d1826}}.emg-pin{{animation:emgpulse 1.2s ease-in-out infinite}}@keyframes emgpulse{{0%,100%{{box-shadow:0 0 0 0 rgba(229,57,53,.8)}}50%{{box-shadow:0 0 0 14px rgba(229,57,53,0)}}}}.emg-pop{{color:#c62828;font-weight:700}}</style>
+<style>#map{{height:70vh;border:1px solid #203047;border-radius:12px}}.map-note{{font-size:12px;color:#8fa2b8;margin-top:10px}}.leaflet-popup-content{{color:#0d1826}}.st-grp{{margin:5px 0;line-height:1.25}}.st-grp small{{display:block;color:#5a6b80;margin-bottom:2px}}.st-tg{{display:inline-flex;gap:4px;box-sizing:border-box;max-width:100%;margin:2px 4px 2px 0;padding:1px 7px;border-radius:9px;background:#e8f5ec;border:1px solid #b9dcc4;font-size:12px;white-space:nowrap;vertical-align:top}}.st-tg span{{overflow:hidden;text-overflow:ellipsis;min-width:0}}.st-tg i{{font-style:normal;color:#2a7}}.st-tg.rt{{background:#eaf0ff;border-color:#b8c8f5}}.st-tg svg{{width:13px;height:13px;stroke:#1f4fe0;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;align-self:center;flex-shrink:0}}.emg-pin{{animation:emgpulse 1.2s ease-in-out infinite}}@keyframes emgpulse{{0%,100%{{box-shadow:0 0 0 0 rgba(229,57,53,.8)}}50%{{box-shadow:0 0 0 14px rgba(229,57,53,0)}}}}.emg-pop{{color:#c62828;font-weight:700}}</style>
 </head><body><header><h1>MS MAP</h1><div class=hdr-status><span class=live></span><span id=status>Live</span><div class=hdr-user><span id=whoami></span><button id=login-btn onclick="doLogin()">Login</button><button id=logout-btn onclick="doLogout()">Logout</button></div><div class=ver>v{ver}</div></div></header><main class=wrap>
 <p><a class=backlink href="/">&larr; Back to dashboard</a></p>
 <section class=panel><h2>Radio positions</h2><div id=map></div>
@@ -617,15 +628,24 @@ const stType=b=>b.icon==='tbs'?'tbs':b.icon==='terminal'?'term':'tmo';
 const stLabel={{tmo:'Basestation',tbs:'Tower (TBS)',term:'Terminal'}};
 // RF kill switch / Suspend (Fleet Control `rf-standby-v1`): reachable but off the air = Stand-by.
 const btsIcon=b=>v2icon(stType(b),{{px:44,off:!b.connected&&!b.standby,status:b.standby?'standby':b.connected?(b.alarm||(stType(b)==='term'?null:'active')):null}});
+// Talkgroups attached by the radios on a station (most radios first, with the count) or by one
+// radio (by number), up to 12, then "+N more". A group a pool or linked talkgroup routes gets
+// the routing symbol of the Calls / Routing pages on the left (its tooltip names the pool / link).
+const RT_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="12" r="2"/><path d="M7 6h3a4 4 0 0 1 4 4 2 2 0 0 0 2 2h1M7 18h3a4 4 0 0 0 4-4"/></svg>';
+const grpLbl=b=>{{const g=b.groups||[];if(!g.length)return '';const n=g.reduce((m,x)=>Math.max(m,x.radios||0),0);
+  return `<div class=st-grp><small>Talkgroups</small>${{g.slice(0,12).map(x=>`<span class="st-tg${{x.routed?' rt':''}}" title="${{[x.routed?esc(x.routed).replace(/"/g,'&quot;'):'',x.radios?x.radios+' radio'+(x.radios===1?'':'s'):''].filter(Boolean).join(' &middot; ')}}">${{x.routed?RT_ICON:''}}<b>${{x.gssi}}</b>${{x.name?'<span>'+esc(x.name)+'</span>':''}}${{n>1?'<i>'+x.radios+'</i>':''}}</span>`).join('')}}${{g.length>12?`<span class=st-tg>+${{g.length-12}} more</span>`:''}}</div>`;}};
+// On a phone the popup is no wider than the map (Leaflet's 300 px plus padding is wider than a
+// narrow map) and stays clear of the zoom buttons at the top left.
+const popOpt=()=>{{const x=map.getSize().x;return x<500?{{maxWidth:Math.max(160,x-110),autoPanPaddingTopLeft:L.point(54,10)}}:{{}};}};
 async function loadBts(){{
   try{{
     const bts=await(await fetch('/api/bts-locations')).json();
     const seen=new Set();
     bts.forEach(b=>{{
       seen.add(b.id);
-      const html=`<b>${{esc(b.name||b.username)}}</b> (${{stLabel[stType(b)]}})${{b.alarm?'<br><span style="color:'+(b.alarm==='error'?'#c62828':'#d66a00')+'">Fleet Control '+(b.alarm==='error'?'alarm':'warning')+'</span>':''}}<br>${{b.lat.toFixed(5)}}, ${{b.lon.toFixed(5)}}<br>IP: ${{esc(b.ip||(b.origin?'via server '+b.origin.slice(0,8):'not connected'))}}<br>Source: ${{esc(b.source)}}<br>${{b.standby?'<span style="color:#a07c00">standby (RF off)</span>':b.connected?'<span style="color:#2a7">connected</span>':'<span style="color:#a55">offline</span>'}}`;
+      const html=`<b>${{esc(b.name||b.username)}}</b> (${{stLabel[stType(b)]}})${{b.alarm?'<br><span style="color:'+(b.alarm==='error'?'#c62828':'#d66a00')+'">Fleet Control '+(b.alarm==='error'?'alarm':'warning')+'</span>':''}}${{grpLbl(b)||'<br>'}}${{b.lat.toFixed(5)}}, ${{b.lon.toFixed(5)}}<br>IP: ${{esc(b.ip||(b.origin?'via server '+b.origin.slice(0,8):'not connected'))}}<br>Source: ${{esc(b.source)}}<br>${{b.standby?'<span style="color:#a07c00">standby (RF off)</span>':b.connected?'<span style="color:#2a7">connected</span>':'<span style="color:#a55">offline</span>'}}`;
       if(btsMarkers[b.id]){{btsMarkers[b.id].setLatLng([b.lat,b.lon]).setIcon(btsIcon(b)).setPopupContent(html);}}
-      else{{btsMarkers[b.id]=L.marker([b.lat,b.lon],{{icon:btsIcon(b)}}).addTo(map).bindPopup(html);}}
+      else{{btsMarkers[b.id]=L.marker([b.lat,b.lon],{{icon:btsIcon(b)}}).addTo(map).bindPopup(html,popOpt());}}
     }});
     bts.forEach(b=>{{btsMarkers[b.id]._name=b.name||b.username;}});
     Object.keys(btsMarkers).forEach(k=>{{if(!seen.has(k)){{map.removeLayer(btsMarkers[k]);delete btsMarkers[k];}}}});
@@ -657,10 +677,10 @@ function drawRadios(){{
   const d=lastMap;if(!d)return;const seen=new Set(),docked={{}},now=d.now_ms,fresh=(d.settings.dock_after_min||0)*60000;
   const put=(key,ll,icon,z,html,issi)=>{{seen.add(key);const m=markers[key];
     if(m){{m.setLatLng(ll).setIcon(icon).setZIndexOffset(z).setPopupContent(html);}}
-    else{{markers[key]=L.marker(ll,{{icon,zIndexOffset:z}}).addTo(map).bindPopup(html).on('click',()=>showTrack(issi));}}}};
+    else{{markers[key]=L.marker(ll,{{icon,zIndexOffset:z}}).addTo(map).bindPopup(html,popOpt()).on('click',()=>showTrack(issi));}}}};
   d.radios.forEach(r=>{{
     const f=r.fix,st=r.dock&&btsMarkers[r.dock];
-    const html=`${{r.emergency?'<div class=emg-pop>&#128680; EMERGENCY</div>':''}}<b>ISSI ${{r.issi}}${{nm(r.issi)}}</b>${{r.terminal?' (Terminal)':''}}${{r.vassi?'<br>As visitor: VASSI '+r.vassi:''}}${{r.online?'':'<br><span style="color:#a55">Offline (not registered)</span>'}}${{st?'<br>On station: '+esc(st._name||r.dock):''}}${{r.rssi?`<br>RSSI ${{r.rssi.dbfs.toFixed(1)}} dBFS <span style="color:#555">(${{ago(r.rssi.at_ms)}} ago, uplink at the station)</span>`:''}}${{f?`<br>Position ${{f.lat.toFixed(5)}}, ${{f.lon.toFixed(5)}} (${{ago(f.at_ms)}} ago)<br>${{new Date(f.at_ms).toLocaleString()}}<br><span style="color:#555">${{esc(f.source_text||'')}}</span>`:'<br>No position'}}${{r.points>1?`<br><span style="color:#555">${{r.points}} positions, click shows the track</span>`:''}}`;
+    const html=`${{r.emergency?'<div class=emg-pop>&#128680; EMERGENCY</div>':''}}<b>ISSI ${{r.issi}}${{nm(r.issi)}}</b>${{r.terminal?' (Terminal)':''}}${{r.vassi?'<br>As visitor: VASSI '+r.vassi:''}}${{r.online?'':'<br><span style="color:#a55">Offline (not registered)</span>'}}${{st?'<br>On station: '+esc(st._name||r.dock):''}}${{r.status?'<br>Status: <b>'+esc(r.status.name||('0x'+r.status.value.toString(16).toUpperCase().padStart(4,'0')))+'</b> <span style="color:#555">('+ago(r.status.at_ms)+' ago)</span>':''}}${{r.rssi?`<br>RSSI ${{r.rssi.dbfs.toFixed(1)}} dBFS <span style="color:#555">(${{ago(r.rssi.at_ms)}} ago, uplink at the station)</span>`:''}}${{grpLbl(r)}}${{f?`${{(r.groups||[]).length?'':'<br>'}}Position ${{f.lat.toFixed(5)}}, ${{f.lon.toFixed(5)}} (${{ago(f.at_ms)}} ago)<br>${{new Date(f.at_ms).toLocaleString()}}<br><span style="color:#555">${{esc(f.source_text||'')}}</span>`:((r.groups||[]).length?'':'<br>')+'No position'}}${{r.points>1?`<br><span style="color:#555">${{r.points}} positions, click shows the track</span>`:''}}`;
     const z=r.emergency?10000:sel===r.issi?900:0;
     if(r.docked&&st){{(docked[r.dock]=docked[r.dock]||[]).push([r,html,z]);}}
     else if(f){{put('r'+r.issi,[f.lat,f.lon],msMarkerIcon(r,44,0,0,fresh>0&&now-f.at_ms>fresh/2),z,html,r.issi);}}
@@ -1084,6 +1104,119 @@ pub async fn emergency_dismiss(State(state): State<Arc<AppState>>, headers: Head
     Json(serde_json::json!({"dismissed": dismissed})).into_response()
 }
 
+/// `GET /api/status-messages`: the status list, its settings, the last status
+/// of every radio, the history and what was sent (see `status_msg::snapshot`).
+pub async fn status_messages(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    Json(crate::status_msg::snapshot(&state).await)
+}
+
+/// Applies `[status]` and writes it to the config file without a restart.
+async fn status_apply(state: &Arc<AppState>, cfg: crate::config::StatusConfig) -> Response {
+    if let Err(e) = cfg.validate() { return (StatusCode::BAD_REQUEST, e).into_response(); }
+    tracing::warn!(ack = cfg.ack, sender_issi = cfg.sender_issi, dispatch = ?cfg.dispatch_issis, entries = cfg.list.len(), "status settings changed");
+    if let Ok(mut c) = state.status_cfg.write() { *c = cfg; }
+    crate::status_msg::list_changed(state).await;
+    let all = state.config_snapshot();
+    crate::CONFIG_WRITE_APPLIED_LIVE.store(true, std::sync::atomic::Ordering::SeqCst);
+    match save_config(state, &all).await {
+        Ok(_) => Json(crate::status_msg::snapshot(state).await).into_response(),
+        Err(e) => {
+            crate::CONFIG_WRITE_APPLIED_LIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+            (StatusCode::INTERNAL_SERVER_ERROR, format!("applied, but writing the config file failed: {e}")).into_response()
+        }
+    }
+}
+
+/// `POST /api/status-messages/settings` (admins): the whole `[status]`
+/// section, `{"ack":bool,"sender_issi":N,"dispatch_issis":[N],"list":[{"value":N,"name":"...","color":"..."}]}`.
+pub async fn status_messages_set(State(state): State<Arc<AppState>>, Json(mut req): Json<crate::config::StatusConfig>) -> Response {
+    req.list.sort_by_key(|e| e.value);
+    req.dispatch_issis.sort_unstable();
+    req.dispatch_issis.dedup();
+    status_apply(&state, req).await
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct StatusImportRequest {
+    pub csv: String,
+    /// Replace the list (default: add to it; a number already there gets the line of the file).
+    #[serde(default)]
+    pub replace: bool,
+}
+
+/// `POST /api/status-messages/import` (admins): the list from CSV
+/// (`number,name,colour`, see `status_msg::from_csv`).
+pub async fn status_messages_import(State(state): State<Arc<AppState>>, Json(req): Json<StatusImportRequest>) -> Response {
+    let new = match crate::status_msg::from_csv(&req.csv) {
+        Ok(l) if l.is_empty() => return (StatusCode::BAD_REQUEST, "no status found in the file").into_response(),
+        Ok(l) => l,
+        Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
+    };
+    let mut cfg = state.status_cfg.read().map(|c| c.clone()).unwrap_or_default();
+    if req.replace { cfg.list.clear(); }
+    for e in new {
+        cfg.list.retain(|o| o.value != e.value);
+        cfg.list.push(e);
+    }
+    cfg.list.sort_by_key(|e| e.value);
+    status_apply(&state, cfg).await
+}
+
+/// `GET /api/status-messages/export.csv`: the list as a file.
+pub async fn status_messages_export(State(state): State<Arc<AppState>>) -> Response {
+    let list = state.status_cfg.read().map(|c| c.list.clone()).unwrap_or_default();
+    ([(header::CONTENT_TYPE, "text/csv; charset=utf-8"), (header::CONTENT_DISPOSITION, "attachment; filename=\"status-list.csv\"")], crate::status_msg::to_csv(&list)).into_response()
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct StatusSendRequest {
+    pub to: u32,
+    pub value: u16,
+}
+
+/// `POST /api/status-messages/send` `{"to":N,"value":N}`: sends a status to a
+/// radio or a group as D-STATUS (see `status_msg::send`), with the right
+/// "DGNA & Radio actions" sending. Answers `{"stations":N}`.
+pub async fn status_messages_send(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<StatusSendRequest>) -> Response {
+    let a = access(&state, &headers);
+    if !a.manages_radios() {
+        return (StatusCode::FORBIDDEN, "Forbidden: this needs the right DGNA & Radio actions (sending)\n").into_response();
+    }
+    match crate::status_msg::send(&state, req.to, req.value, a.user.clone()).await {
+        Ok(r) => Json(r).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, e.text()).into_response(),
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct StatusClearRequest {
+    /// Also forget the last status of every radio.
+    #[serde(default)]
+    pub last: bool,
+}
+
+/// `POST /api/status-messages/clear` (admins): forgets the status history and
+/// what was sent; the list stays.
+pub async fn status_messages_clear(State(state): State<Arc<AppState>>, Json(req): Json<StatusClearRequest>) -> Json<serde_json::Value> {
+    if let Ok(mut b) = state.status.lock() { b.clear(req.last); }
+    Json(crate::status_msg::snapshot(&state).await)
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct StatusResetRequest {
+    pub issi: u32,
+}
+
+/// `POST /api/status-messages/reset` `{"issi":N}`: forgets the last status of
+/// one radio (it then has none in the lists and on the map). Nothing goes on
+/// the air; the history stays. Same right as sending a status.
+pub async fn status_messages_reset(State(state): State<Arc<AppState>>, Json(req): Json<StatusResetRequest>) -> Response {
+    let had = state.status.lock().map(|mut b| b.reset(req.issi)).unwrap_or(false);
+    if !had { return (StatusCode::NOT_FOUND, "This radio has no status").into_response(); }
+    tracing::info!(issi = req.issi, "last status of a radio reset from the dashboard");
+    Json(crate::status_msg::snapshot(&state).await).into_response()
+}
+
 /// `GET /api/emergencies/settings` (admins): `[emergency]`.
 pub async fn emergency_settings(State(state): State<Arc<AppState>>) -> Json<crate::config::EmergencyConfig> {
     Json(state.emergency_cfg.read().map(|c| *c).unwrap_or_default())
@@ -1217,6 +1350,41 @@ pub struct BtsLocation {
     /// The station is reachable over Fleet Control but its radio stack is
     /// suspended (RF kill switch or Suspend on the station): Stand-by marker.
     pub standby: bool,
+    /// The talkgroups the radios registered through this station have
+    /// attached (Brew AFFILIATE, i.e. the group attachments the station
+    /// forwards), with how many radios attached each, for the popup.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<StationGroup>,
+}
+
+/// One talkgroup in the map's station popup.
+#[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct StationGroup {
+    pub gssi: u32,
+    /// The name from the dashboard directory (`[gssi_names]`), else from the
+    /// Routing page (pool or linked talkgroup name), where there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// What routes the group (`map_track::GroupLabels::label`), if anything.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routed: Option<String>,
+    /// Radios registered through the station that attached this group.
+    pub radios: u32,
+}
+
+/// The talkgroups attached by the radios registered through the given Brew
+/// connections, most radios first, then by number. Only radios registered
+/// here count (an entry learnt over a peer link belongs to another server).
+fn station_groups(inner: &crate::state::Inner, clients: &[crate::state::ClientId], labels: &crate::map_track::GroupLabels) -> Vec<StationGroup> {
+    let mut count: std::collections::BTreeMap<u32, u32> = std::collections::BTreeMap::new();
+    for s in inner.subscribers.values().filter(|s| clients.contains(&s.client_id) && s.route.path.is_empty()) {
+        for g in &s.groups { *count.entry(*g).or_default() += 1; }
+    }
+    let mut out: Vec<StationGroup> = count.into_iter()
+        .map(|(gssi, radios)| { let (name, routed) = labels.label(gssi); StationGroup { gssi, name, routed, radios } })
+        .collect();
+    out.sort_by(|a, b| b.radios.cmp(&a.radios).then(a.gssi.cmp(&b.gssi)));
+    out
 }
 
 /// Basestation positions for the map, best source first: what a Basestation
@@ -1242,7 +1410,7 @@ pub async fn bts_locations_snapshot(
         out.push(BtsLocation {
             id: st.id.clone(), username: st.id.clone(),
             name: st.site_name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| st.id.clone()),
-            lat, lon, ip: st.ip.clone(), connected: true, source: "telemetry", origin: None, icon: None, alarm: None, standby: false,
+            lat, lon, ip: st.ip.clone(), connected: true, source: "telemetry", origin: None, icon: None, alarm: None, standby: false, groups: Vec::new(),
         });
     }
 
@@ -1254,7 +1422,7 @@ pub async fn bts_locations_snapshot(
         out.push(BtsLocation {
             id: format!("{origin}/{key}"), username: key.clone(),
             name: if b.name.is_empty() { key.clone() } else { b.name.clone() },
-            lat: b.lat, lon: b.lon, ip: None, connected: true, source: "federation", origin: Some(origin), icon: None, alarm: None, standby: false,
+            lat: b.lat, lon: b.lon, ip: None, connected: true, source: "federation", origin: Some(origin), icon: None, alarm: None, standby: false, groups: Vec::new(),
         });
     }
 
@@ -1268,8 +1436,14 @@ pub async fn bts_locations_snapshot(
             ip: live.and_then(|c| c.remote_addr).map(|a| a.ip().to_string()),
             connected: live.is_some(), source: "config", origin: None,
             // A login connected in Terminal mode (app, console) gets the terminal marker unless one is set.
-            icon: live.filter(|c| c.mode == crate::state::ClientMode::Terminal).map(|_| "terminal".to_owned()), alarm: None, standby: false,
+            icon: live.filter(|c| c.mode == crate::state::ClientMode::Terminal).map(|_| "terminal".to_owned()), alarm: None, standby: false, groups: Vec::new(),
         });
+    }
+    // The talkgroups for the popup: of the connection logged in with that name.
+    let labels = crate::map_track::GroupLabels::new(&state);
+    for b in out.iter_mut().filter(|b| b.source != "federation" && !config_only) {
+        let ids: Vec<crate::state::ClientId> = inner.clients.iter().filter(|(_, c)| c.username.as_deref() == Some(b.username.as_str())).map(|(id, _)| *id).collect();
+        b.groups = station_groups(&inner, &ids, &labels);
     }
     drop(inner);
     // Marker type from the Accounts page, alarms from Fleet Control
@@ -2707,6 +2881,54 @@ mod tests {
         state.fleet.lock().unwrap().set_online("bs-south", false, 2);
         let Json(out) = bts_locations_snapshot(State(state), axum::extract::Query(HashMap::new()), HeaderMap::new()).await;
         assert!(!out.iter().find(|b| b.id == "1000004").unwrap().standby, "control channel down: offline, not Stand-by");
+    }
+
+    /// The station popup lists the talkgroups its radios attached, with names from
+    /// the directory and how many radios each, most radios first; radios of other
+    /// stations and entries learnt over a peer link do not count.
+    #[tokio::test]
+    async fn bts_locations_list_the_talkgroups_of_the_station() {
+        let mut config = crate::config::Config::default();
+        let loc = |name: &str| crate::config::BtsLocationConfig { name: name.into(), lat: 48.2, lon: 16.3, icon: None };
+        config.bts_locations.insert("1000001".into(), loc("North"));
+        config.bts_locations.insert("1000002".into(), loc("South"));
+        config.bts_locations.insert("1000003".into(), loc("Offline"));
+        let (state, _rx) = crate::state::AppState::new(config, std::path::PathBuf::from("test.toml"));
+        let state = std::sync::Arc::new(state);
+        state.gssi_names.write().unwrap().insert("91".into(), "Wien".into());
+        // Routing page: a pool (its name for a group without a directory name), a linked
+        // talkgroup with a name, and one switched off (routes nothing).
+        let pool = |name: &str, groups: Vec<u32>, enabled: bool, linked: bool| crate::config::TalkgroupPoolConfig { name: name.into(), enabled, groups, linked,
+            remote: if linked { vec![crate::config::RemotePoolGroup { network: "Wien".into(), gssi: 909 }] } else { Vec::new() }, ..Default::default() };
+        *state.pools.write().unwrap() = vec![pool("Off", vec![91, 262], false, false), pool("Burgenland-Wien", vec![91, 262], true, false), pool("TG 9 Wien Ost", vec![9], true, true), pool("TG 4 ⇄ Wien:909", vec![4], true, true)];
+        let mut ids = Vec::new();
+        for login in ["1000001", "1000002"] {
+            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+            let id = uuid::Uuid::new_v4();
+            state.inner.write().await.clients.insert(id, crate::state::Client { tx, mode: crate::state::ClientMode::Basestation,
+                version: crate::protocol::ConnVersion::V0, version_announced: false, remote_addr: None, connected_at_ms: 0, username: Some(login.into()) });
+            ids.push(id);
+        }
+        {
+            let mut inner = state.inner.write().await;
+            let mut sub = |issi: u32, client: uuid::Uuid, groups: &[u32], path: Vec<u64>| {
+                inner.subscribers.insert(issi, crate::state::Subscriber { client_id: client, groups: groups.iter().copied().collect(),
+                    mode: crate::state::ClientMode::Basestation, route: crate::fedroute::Route { reg: 1, path } });
+            };
+            sub(2320001, ids[0], &[91, 262], vec![]);
+            sub(2320002, ids[0], &[262], vec![]);
+            sub(2320003, ids[0], &[], vec![]);
+            sub(2320004, ids[1], &[9, 4], vec![]);
+            sub(2320005, ids[0], &[777], vec![42]);
+        }
+        let Json(out) = bts_locations_snapshot(State(state), axum::extract::Query(HashMap::new()), HeaderMap::new()).await;
+        let by = |id: &str| out.iter().find(|b| b.id == id).unwrap();
+        assert_eq!(by("1000001").groups, [
+            StationGroup { gssi: 262, name: Some("Burgenland-Wien".into()), routed: Some("Pool Burgenland-Wien".into()), radios: 2 },
+            StationGroup { gssi: 91, name: Some("Wien".into()), routed: Some("Pool Burgenland-Wien".into()), radios: 1 },
+        ], "most radios first, named from the directory, the peer-link entry left out");
+        assert_eq!(by("1000002").groups, [StationGroup { gssi: 4, name: None, routed: Some("Linked Wien:909".into()), radios: 1 }, StationGroup { gssi: 9, name: Some("TG 9 Wien Ost".into()), routed: Some("Linked Wien:909".into()), radios: 1 }], "the name of a linked talkgroup, not the made-up one");
+        assert!(by("1000003").groups.is_empty(), "not connected: no groups");
     }
 
     #[tokio::test]

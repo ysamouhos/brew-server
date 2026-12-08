@@ -225,12 +225,30 @@ pub async fn run(app: Arc<crate::state::AppState>) -> anyhow::Result<()> {
         }
     }
 
-    // Periodic registration purge.
+    // Keepalive for peer trunks and inbound trunks with a known address:
+    // they never REGISTER, so an OPTIONS ping (RFC 3261 clause 11) is how we
+    // learn they are reachable.
+    for (name, tc) in &cfg.trunks {
+        if tc.enabled && tc.direction != TrunkDirection::Outbound {
+            if let Ok(peer_addr) = tc.remote_host.parse::<SocketAddr>() {
+                let t = transport.clone();
+                let name = name.clone();
+                tokio::spawn(async move { peer_keepalive_loop(t, name, peer_addr).await; });
+            }
+        }
+    }
+
+    // Periodic registration purge, and peer trunks that went silent fall
+    // back to down.
     {
         let state = state.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(15));
-            loop { tick.tick().await; state.purge_expired().await; }
+            loop {
+                tick.tick().await;
+                state.purge_expired().await;
+                state.expire_silent_trunks(PEER_TRUNK_SILENCE.as_millis() as u64).await;
+            }
         });
     }
 
@@ -264,6 +282,14 @@ async fn handle_datagram(t: Arc<SipTransport>, peer: SocketAddr, data: Vec<u8>) 
         debug!(%peer, bytes = data.len(), "dropping unparseable SIP datagram");
         return;
     };
+    // Anything from a peer/inbound trunk's address shows that trunk is up
+    // (they never REGISTER, so this is the only sign of life we get).
+    let seen = if msg.is_request() {
+        msg.method().map(|m| m.as_str().to_string()).unwrap_or_default()
+    } else {
+        format!("{} reply", msg.status_code().unwrap_or(0))
+    };
+    t.state.trunk_seen(&peer, &seen).await;
     if msg.is_request() {
         handle_request(t, peer, msg).await;
     } else {
@@ -762,6 +788,54 @@ async fn outbound_register_loop(t: Arc<SipTransport>, name: String, tc: SipTrunk
     }
 }
 
+/// How often a peer/inbound trunk is pinged with OPTIONS.
+const PEER_KEEPALIVE: Duration = Duration::from_secs(30);
+/// A peer/inbound trunk with no message for this long shows as down again.
+/// Longer than Asterisk's default qualify interval (60 s), so the peer's own
+/// OPTIONS keep the trunk up even where it does not answer ours.
+const PEER_TRUNK_SILENCE: Duration = Duration::from_secs(120);
+
+/// Pings a peer/inbound trunk with OPTIONS. Any answer (even 404 or 403)
+/// shows the peer is reachable; silence lets the trunk fall back to down via
+/// `expire_silent_trunks`.
+async fn peer_keepalive_loop(t: Arc<SipTransport>, name: String, peer: SocketAddr) {
+    let host = peer.ip().to_string();
+    let mut cseq = 1u32;
+    loop {
+        if let Some(code) = options_once(&t, &host, peer, &name, cseq).await {
+            t.state.trunk_seen(&peer, &format!("OPTIONS {code}")).await;
+        }
+        cseq = cseq.wrapping_add(1);
+        tokio::time::sleep(PEER_KEEPALIVE).await;
+    }
+}
+
+/// Sends one out-of-dialog OPTIONS on a throwaway socket (like
+/// `register_once`) and returns the response code, if any arrives in 3 s.
+async fn options_once(t: &Arc<SipTransport>, host: &str, peer: SocketAddr, user: &str, cseq: u32) -> Option<u16> {
+    let sock = UdpSocket::bind("0.0.0.0:0").await.ok()?;
+    let port = sock.local_addr().ok()?.port();
+    let req = options_request(&t.advertised_host, port, host, user, cseq);
+    sock.send_to(&req.to_bytes(), peer).await.ok()?;
+    let mut buf = vec![0u8; 65535];
+    match tokio::time::timeout(Duration::from_secs(3), sock.recv_from(&mut buf)).await {
+        Ok(Ok((n, from))) if from.ip() == peer.ip() => SipMessage::parse(&buf[..n])?.status_code(),
+        _ => None,
+    }
+}
+
+fn options_request(local_host: &str, local_port: u16, host: &str, user: &str, cseq: u32) -> SipMessage {
+    let mut req = SipMessage::new_request(Method::Options, format!("sip:{host}"));
+    req.push_header("Via", format!("SIP/2.0/UDP {local_host}:{local_port};rport;branch=z9hG4bK{}", rand_hex(16)));
+    req.push_header("Max-Forwards", "70");
+    req.push_header("From", format!("<sip:{user}@{local_host}>;tag={}", rand_hex(12)));
+    req.push_header("To", format!("<sip:{host}>"));
+    req.push_header("Call-ID", format!("{user}-ka-{}", rand_hex(8)));
+    req.push_header("CSeq", format!("{cseq} OPTIONS"));
+    req.push_header("Accept", "application/sdp");
+    req
+}
+
 /// Sends one REGISTER and waits (briefly) for a response, correlating by
 /// Call-ID via a temporary receive. Because the main recv loop consumes all
 /// datagrams, we instead do a short dedicated exchange on a throwaway socket so
@@ -836,6 +910,19 @@ mod tests {
         // link-local/private gateway), so this must never come back "0.0.0.0".
         let detected = detect_outbound_local_ip("0.0.0.0");
         assert_ne!(detected, "0.0.0.0", "must not advertise the unroutable wildcard address");
+    }
+
+    #[test]
+    fn keepalive_options_is_a_valid_request() {
+        let req = options_request("10.31.180.4", 40000, "10.31.175.34", "topstn", 7);
+        let raw = req.to_bytes();
+        let back = SipMessage::parse(&raw).expect("parses");
+        assert!(back.is_request());
+        assert_eq!(back.method(), Some(&Method::Options));
+        assert_eq!(back.cseq().map(|(n, m)| (n, m.to_string())), Some((7, "OPTIONS".to_string())));
+        let via = back.header("via").unwrap();
+        assert!(via.starts_with("SIP/2.0/UDP 10.31.180.4:40000;rport;branch=z9hG4bK"), "{via}");
+        assert!(back.call_id().is_some());
     }
 
     #[tokio::test]

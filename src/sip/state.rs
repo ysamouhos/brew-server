@@ -193,6 +193,49 @@ impl SipState {
         }
     }
 
+    /// Marks a peer/inbound trunk as up because a SIP message just arrived
+    /// from its address (any request or response, e.g. the peer's own OPTIONS
+    /// qualify, an INVITE, or the answer to our OPTIONS keepalive). Outbound
+    /// trunks are left alone: their state comes from the REGISTER exchange.
+    /// Matches the exact `host:port` first, else the same IP when only one
+    /// such trunk has it (a peer may send from another port than it listens
+    /// on). Returns the trunk name.
+    pub async fn trunk_seen(&self, addr: &SocketAddr, detail: &str) -> Option<String> {
+        let mut i = self.inner.write().await;
+        let watched = |t: &TrunkState| t.direction != "outbound" && t.detail != "disabled";
+        let name = i.trunks.iter()
+            .find(|(_, t)| watched(t) && t.peer_addr.as_ref() == Some(addr))
+            .map(|(n, _)| n.clone())
+            .or_else(|| {
+                let same_ip: Vec<_> = i.trunks.iter()
+                    .filter(|(_, t)| watched(t) && t.peer_addr.map(|a| a.ip()) == Some(addr.ip()))
+                    .map(|(n, _)| n.clone())
+                    .collect();
+                if same_ip.len() == 1 { same_ip.into_iter().next() } else { None }
+            })?;
+        let t = i.trunks.get_mut(&name)?;
+        t.status = TrunkStatus::Up;
+        t.detail = detail.to_string();
+        t.last_event_ms = now_ms();
+        Some(name)
+    }
+
+    /// Sets peer/inbound trunks that were up back to down when nothing has
+    /// arrived from them for `max_silence_ms`. Call periodically.
+    pub async fn expire_silent_trunks(&self, max_silence_ms: u64) {
+        let now = now_ms();
+        let mut i = self.inner.write().await;
+        for t in i.trunks.values_mut() {
+            if t.direction != "outbound" && t.status == TrunkStatus::Up
+                && now.saturating_sub(t.last_event_ms) > max_silence_ms
+            {
+                t.status = TrunkStatus::Down;
+                t.detail = "no answer".into();
+                t.last_event_ms = now;
+            }
+        }
+    }
+
     /// Returns the learned peer address for a named trunk, if any (used for
     /// Brew->SIP calls toward inbound trunks whose address we only know from
     /// their REGISTER).
@@ -355,5 +398,58 @@ mod tests {
         assert_eq!(snap.trunks[0].active_calls, 0);
         assert_eq!(snap.active_calls.len(), 0);
         assert_eq!(snap.total_calls, 1, "counter retained after end");
+    }
+
+    fn trunk(name: &str, direction: &str, peer: &str) -> TrunkState {
+        TrunkState {
+            name: name.into(), direction: direction.into(), remote_host: peer.into(),
+            status: TrunkStatus::Down, peer_addr: peer.parse().ok(), last_event_ms: now_ms(),
+            detail: "provisioned".into(), active_calls: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn peer_trunk_goes_up_when_its_peer_sends() {
+        let s = SipState::new(true, "0.0.0.0:5060".into(), "brew".into());
+        s.set_trunk(trunk("topstn", "peer", "10.31.175.34:5060")).await;
+        let from: SocketAddr = "10.31.175.34:5060".parse().unwrap();
+        assert_eq!(s.trunk_seen(&from, "OPTIONS").await.as_deref(), Some("topstn"));
+        let t = &s.snapshot().await.trunks[0];
+        assert_eq!(t.status, TrunkStatus::Up);
+        assert_eq!(t.detail, "OPTIONS");
+    }
+
+    #[tokio::test]
+    async fn peer_trunk_matches_same_ip_from_another_port() {
+        let s = SipState::new(true, "0.0.0.0:5060".into(), "brew".into());
+        s.set_trunk(trunk("topstn", "peer", "10.31.175.34:5060")).await;
+        let from: SocketAddr = "10.31.175.34:40123".parse().unwrap();
+        assert_eq!(s.trunk_seen(&from, "INVITE").await.as_deref(), Some("topstn"));
+        // Two trunks on that IP: the port must match exactly.
+        s.set_trunk(trunk("second", "peer", "10.31.175.34:5070")).await;
+        assert_eq!(s.trunk_seen(&from, "INVITE").await, None);
+    }
+
+    #[tokio::test]
+    async fn outbound_and_unknown_peers_are_not_touched() {
+        let s = SipState::new(true, "0.0.0.0:5060".into(), "brew".into());
+        s.set_trunk(trunk("itsp", "outbound", "192.0.2.1:5060")).await;
+        assert_eq!(s.trunk_seen(&"192.0.2.1:5060".parse().unwrap(), "x").await, None);
+        assert_eq!(s.trunk_seen(&"192.0.2.9:5060".parse().unwrap(), "x").await, None);
+        assert_eq!(s.snapshot().await.trunks[0].status, TrunkStatus::Down);
+    }
+
+    #[tokio::test]
+    async fn silent_peer_trunk_falls_back_to_down() {
+        let s = SipState::new(true, "0.0.0.0:5060".into(), "brew".into());
+        s.set_trunk(trunk("topstn", "peer", "10.31.175.34:5060")).await;
+        s.trunk_seen(&"10.31.175.34:5060".parse().unwrap(), "OPTIONS").await;
+        s.expire_silent_trunks(60_000).await;
+        assert_eq!(s.snapshot().await.trunks[0].status, TrunkStatus::Up, "still fresh");
+        s.inner.write().await.trunks.get_mut("topstn").unwrap().last_event_ms = now_ms() - 61_000;
+        s.expire_silent_trunks(60_000).await;
+        let t = &s.snapshot().await.trunks[0];
+        assert_eq!(t.status, TrunkStatus::Down);
+        assert_eq!(t.detail, "no answer");
     }
 }

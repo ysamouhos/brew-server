@@ -1299,6 +1299,19 @@ pub async fn api_bulk_cancel(State(state): State<Arc<AppState>>, headers: Header
     Json(json!({"ok": true})).into_response()
 }
 
+/// `POST /api/fleet/bulk/dismiss` (management): close the card of a finished run.
+pub async fn api_bulk_dismiss(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let a = crate::dashboard::access(&state, &headers);
+    if !a.manages_fleet() {
+        return refuse();
+    }
+    if !state.fleet.lock().unwrap_or_else(|e| e.into_inner()).dismiss_bulk() {
+        return (StatusCode::CONFLICT, "No finished bulk change to close").into_response();
+    }
+    state.monitor.emit("fleet_changed", json!({}));
+    Json(json!({"ok": true})).into_response()
+}
+
 #[derive(Deserialize)]
 pub struct NbQuery {
     pub id: String,

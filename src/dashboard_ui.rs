@@ -246,6 +246,13 @@ tr.off td{color:var(--text3)}
 .chip.w{color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,transparent);border-color:color-mix(in srgb,var(--warn) 30%,transparent)}
 .chip.d{color:var(--danger);background:color-mix(in srgb,var(--danger) 12%,transparent);border-color:color-mix(in srgb,var(--danger) 30%,transparent)}
 .chip.i{color:var(--text3)}
+#content .chip.stc-g{color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,transparent);border-color:color-mix(in srgb,var(--ok) 30%,transparent)}
+#content .chip.stc-b{color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);border-color:color-mix(in srgb,var(--accent) 28%,transparent)}
+#content .chip.stc-y{color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,transparent);border-color:color-mix(in srgb,var(--warn) 30%,transparent)}
+#content .chip.stc-r{color:var(--danger);background:color-mix(in srgb,var(--danger) 12%,transparent);border-color:color-mix(in srgb,var(--danger) 30%,transparent)}
+:root[data-theme=light] #content .chip.stc-g{--ok:#0e6a53}
+@media (prefers-color-scheme:light){:root:not([data-theme=dark]) #content .chip.stc-g{--ok:#0e6a53}}
+.chip .i{width:12px;height:12px}
 .tg{font:600 12px var(--mono);padding:2px 8px;border-radius:6px;background:var(--bg3);border:1px solid var(--border);display:inline-block;margin:1px 0;white-space:nowrap}
 .tg.src{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 35%,transparent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .st{display:inline-flex;align-items:center;gap:7px;font-weight:600;font-size:13px;white-space:nowrap}
@@ -567,7 +574,8 @@ const I={
  plus:'<path d="M12 5v14M5 12h14"/>',
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
  search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
- alert:'<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/>'
+ alert:'<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/>',
+ flag:'<path d="M5 21V4M5 4.5h12.5l-2.6 4 2.6 4H5"/>'
 };
 const ic=(n,cls)=>`<svg class="i${cls?' '+cls:''}" viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
 // Pages: [id, title, icon, group, embedded classic page or null, admin only]
@@ -577,7 +585,7 @@ const PAGES=[
  ['stations','Stations & Cells','bts','Infrastructure'],['routing','Routing','routing','Infrastructure'],['roaming','Roaming','roam','Infrastructure'],['multinet','Multi Network','globe','Infrastructure',null,true],
  ['telemetry','Telemetry','tele','Infrastructure'],['radioctl','DGNA & Radio actions','ctl','Infrastructure'],['fleet','Fleet Control','fleet','Infrastructure'],['accounts','Accounts','key','Infrastructure'],
  ['sip','SIP / VoIP','sip','Integrations'],['sipcfg','SIP Config','sipcfg','Integrations'],
- ['sms','SMS Center','sms','Integrations'],
+ ['sms','SMS Center','sms','Integrations'],['stm','Status','flag','Integrations'],
  ['ha','High Availability','ha','System'],['config','Config file','file','System',null,true],['settings','Server settings','set','System',null,true]
 ];
 const PG=Object.fromEntries(PAGES.map(p=>[p[0],p]));
@@ -586,8 +594,9 @@ const PG=Object.fromEntries(PAGES.map(p=>[p[0],p]));
 PG.tsds=['tsds','Telemetry SDS','tsds','Monitor'];
 // Pages this login sees (Server settings -> Users): an admin all of them, any other login the ones
 // ticked for it, someone not logged in the Viewer pages. The server refuses the rest anyway.
-// The station config page (Fleet Control -> Edit) goes with the Fleet Control page.
-const can=p=>!!PG[p]&&(D.who.admin||(!PG[p][5]&&(D.who.pages||[]).includes(p==='fleetcfg'||p==='fleettpl'||p==='fleetgraph'?'fleet':p)));
+// The station config page (Fleet Control -> Edit) goes with the Fleet Control page, the Status page
+// (it was a tab of the SMS Center) with the SMS Center.
+const can=p=>!!PG[p]&&(D.who.admin||(!PG[p][5]&&(D.who.pages||[]).includes(p==='stm'?'sms':p==='fleetcfg'||p==='fleettpl'||p==='fleetgraph'?'fleet':p)));
 const canAny=(...ps)=>ps.some(can);
 // A read route this login may ask (whoami 'allowed'); asking others would only be refused.
 const mayGet=u=>D.who.admin||(D.who.allowed||[]).includes(u.split('?')[0]);
@@ -704,7 +713,7 @@ function show(p){
   if(p==='calls'||p==='sds')refreshFast();
   loadPageData(p,true);
   // Lists only this page shows: ask for them now, not at the next slow refresh (up to 5 s of "Loading…").
-  if(p==='radios')getJ('/api/registrations').then(v=>{D.regs=v;if(UI.page===p)render();}).catch(()=>{});
+  if(p==='radios'){getJ('/api/registrations').then(v=>{D.regs=v;if(UI.page===p)render();}).catch(()=>{});if(mayGet('/api/status-messages'))getJ('/api/status-messages').then(v=>{D.stm=v;if(UI.page===p)render();}).catch(()=>{});}
   if(p==='accounts'&&mayGet('/api/accounts'))getJ('/api/accounts').then(v=>{D.acc=v;if(UI.page===p)render();}).catch(()=>{});
   if(mayGet('/api/fleet')&&(p==='fleet'||!D.fleet))getJ('/api/fleet').then(v=>{D.fleet=v;fleetInfo();if(UI.page===p)render();}).catch(()=>{});
 }
@@ -720,7 +729,7 @@ async function refreshFast(){
     D.status=st;D.pools=pools;D.emg=emg;ok=true;
   }catch(e){ok=false;}
   $('live').className='pill'+(ok?'':' d');$('live').lastChild.textContent=ok?'Live':'Offline';
-  if(['sip','sms','ha'].includes(UI.page)&&can(UI.page))loadPageData(UI.page,false);
+  if(['sip','sms','stm','ha'].includes(UI.page)&&can(UI.page))loadPageData(UI.page,false);
   $('emg').classList.toggle('on',D.emg.length>0);
   $('emg-list').innerHTML=D.emg.map(e=>`<span class="c">ISSI ${e.issi}${nameOf(e.issi)?' · '+esc(nameOf(e.issi)):''}${e.destination!=null?' → '+e.destination:''}${e.bts?' · '+esc(e.bts):''}${e.kind==='held'?`<span class="emg-held" title="No alarm and no emergency call right now. The radio stays in the list until its next ordinary call (PTT without emergency priority).">${e.ended?'ended by dispatch · ':''}radio still in emergency mode</span>`:''}${mayRadio()&&!e.remote?`<button class="emg-end" onclick="emgEnd(${e.issi})" title="End this emergency">End emergency</button>`:''}${mayRadio()&&e.kind==='held'?`<button class="emg-end" onclick="emgDismiss(${e.issi})" title="Take it off the list. Nothing is sent to the radio.">Dismiss</button>`:''}</span>`).join('');
   render();
@@ -751,7 +760,7 @@ async function refreshSlow(){
       // Admin-only route: asking it without a login answers 401 and opens the login window,
       // so an open (read-only) dashboard would get it every 5 s. Ask only once whoami says admin.
       if(v.admin)return getJ('/api/networks').then(n=>D.nets=n).catch(()=>{});})];
-  if(UI.page==='radios')tasks.push(opt('/api/registrations',v=>D.regs=v));
+  if(UI.page==='radios')tasks.push(opt('/api/registrations',v=>D.regs=v),opt('/api/status-messages',v=>D.stm=v));
   if(UI.page==='accounts')tasks.push(opt('/api/accounts',v=>D.acc=v));
   if(UI.page==='radioctl')tasks.push(opt('/api/dgna/assignments',v=>D.dgnaA=v));
   if(UI.page==='sipcfg'&&can('sipcfg'))loadPageData('sipcfg',false);
@@ -1087,8 +1096,8 @@ R.radios=()=>{
   const regs=(D.regs||[]).filter(r=>match(q,r.issi,r.bts));
   ms.sort((a,b)=>a.issi-b.issi);const isT=m=>asTerm(m.mode,m.basestation_name),radios=ms.filter(m=>!isT(m)),terms=ms.filter(isT);
   return `<div class="bar">${searchBox('radios','ISSI, group or station…')}</div>
-  <div class="card"><div class="ch"><h2>Registered radios</h2><span class="cnt">${radios.length}</span>${helpBtn('radios')}</div>${helpNote('radios',CELL_ID_HELP+' <i>Station</i> is the Brew login the radio is registered through. <i>Cell</i> is shown when the station reports cells (<code>bts-info</code>, <code>ms-cell</code>); a station without these extensions is shown without a cell. <i>RSSI</i> is the uplink signal strength the station last measured from the radio, in dBFS at its SDR (not calibrated to dBm), with its age: a radio is only measured when it transmits. It comes from the station the radio is registered on now, over Brew (FlowStation <code>[brew] feature_rssi_export</code>) or its telemetry link; plain Brew (TetraPack) has no RSSI. Numbers logged in as Terminal (apps, consoles, bridges) are listed in their own card below.')}<div class="tw"><table><thead><tr><th>ISSI</th><th>Station</th><th>Cell (global ID)</th><th>RSSI</th><th>Groups</th><th>Via</th><th>Station address</th></tr></thead><tbody>
-  ${radios.map(m=>`<tr><td>${issiCell(m.issi,true)}</td><td><b class="m">${esc(m.basestation_name||'—')}</b>${infoOf(m.basestation_name)?`<span class="sub">${esc(infoOf(m.basestation_name))}</span>`:''}</td><td>${cellCell(m.cell&&m.cell.name,m.mode)}</td><td>${rssiCell(m.rssi)}</td><td>${(m.groups||[]).map(g=>tgChip(g)).join(' ')||'<span class="mut">—</span>'}</td><td>${esc(m.mode)}</td><td class="m mut">${esc(m.basestation_addr||'')}</td></tr>`).join('')||'<tr><td colspan="7" class="mut">No radios registered</td></tr>'}
+  <div class="card"><div class="ch"><h2>Registered radios</h2><span class="cnt">${radios.length}</span>${helpBtn('radios')}</div>${helpNote('radios',CELL_ID_HELP+' <i>Station</i> is the Brew login the radio is registered through. <i>Cell</i> is shown when the station reports cells (<code>bts-info</code>, <code>ms-cell</code>); a station without these extensions is shown without a cell. <i>RSSI</i> is the uplink signal strength the station last measured from the radio, in dBFS at its SDR (not calibrated to dBm), with its age: a radio is only measured when it transmits. It comes from the station the radio is registered on now, over Brew (FlowStation <code>[brew] feature_rssi_export</code>) or its telemetry link; plain Brew (TetraPack) has no RSSI. Numbers logged in as Terminal (apps, consoles, bridges) are listed in their own card below.')}<div class="tw"><table><thead><tr><th>ISSI</th><th>Station</th><th>Cell (global ID)</th><th>RSSI</th><th>Status</th><th>Groups</th><th>Via</th><th>Station address</th></tr></thead><tbody>
+  ${radios.map(m=>`<tr><td>${issiCell(m.issi,true)}</td><td><b class="m">${esc(m.basestation_name||'—')}</b>${infoOf(m.basestation_name)?`<span class="sub">${esc(infoOf(m.basestation_name))}</span>`:''}</td><td>${cellCell(m.cell&&m.cell.name,m.mode)}</td><td>${rssiCell(m.rssi)}</td><td>${stCell(m.issi)}</td><td>${(m.groups||[]).map(g=>tgChip(g)).join(' ')||'<span class="mut">—</span>'}</td><td>${esc(m.mode)}</td><td class="m mut">${esc(m.basestation_addr||'')}</td></tr>`).join('')||'<tr><td colspan="7" class="mut">No radios registered</td></tr>'}
   </tbody></table></div></div>
   <div class="card"><div class="ch"><h2>Terminals &amp; bridges</h2><span class="cnt">${terms.length}</span>${helpBtn('rterms')}</div>${helpNote('rterms','Numbers registered in Terminal mode: apps and consoles (<i>Terminal</i>) and bridges to other systems (<i>Bridge</i>), plus the radios of a Basestation login whose type is set to Terminal or Bridge. The type is set on the Accounts, Stations &amp; Cells or Directory page (Auto: as it logs in). They have no cells.')}<div class="tw"><table><thead><tr><th>Number</th><th>Type</th><th>Login</th><th>Groups</th><th>Address</th></tr></thead><tbody>
   ${terms.map(m=>`<tr><td>${issiCell(m.issi,true)}</td><td>${tKindChip(m.basestation_name,m.issi)}</td><td><b class="m">${esc(m.basestation_name||'—')}</b>${infoOf(m.basestation_name)?`<span class="sub">${esc(infoOf(m.basestation_name))}</span>`:''}</td><td>${(m.groups||[]).map(g=>tgChip(g)).join(' ')||'<span class="mut">—</span>'}</td><td class="m mut">${esc(m.basestation_addr||'')}</td></tr>`).join('')||'<tr><td colspan="5" class="mut">No terminals or bridges registered</td></tr>'}
@@ -1522,7 +1531,7 @@ async function fcLoad(fresh){
     const was=fc.data&&fc.data.cfg.copy&&fc.data.cfg.copy.hash;
     fc.data=d;const copy=d.cfg.copy;
     // A new copy (first load, confirmed change, import): start editing from it.
-    if(fresh||!fc.v||(copy&&copy.hash!==was&&!fcDirty())){fc.raw=null;fc.orig=copy?copy.config:null;fcSortNets(fc.orig);fc.v=fcClone(fc.orig);fc.nb.edit=null;}
+    if(fresh||!fc.v||(copy&&copy.hash!==was&&!fcDirty())){fc.raw=null;fc.orig=copy?copy.config:null;fcExtras(fc.orig,copy,d.version);fcSortNets(fc.orig);fc.v=fcClone(fc.orig);fc.nb.edit=null;}
     if(fresh){fcHeartbeat(true);if(d.cfg.drift)fcDriftDlg();}
   }catch(e){fc.err=e.message;}
   if(UI.page==='fleetcfg')render(true);
@@ -1546,6 +1555,19 @@ function fcNetBody(n){return {name:n.name,mcc:n.mcc,mnc:n.mnc,via:n.mode==='via'
 function fcLinkBody(l){if(!l)return {enabled:false,host:''};const b={enabled:l.enabled!==false,host:l.host||'',port:l.port||443,use_tls:!!l.use_tls,username:l.username||'',password:l.password||''};if('site_name' in l){b.site_name=l.site_name||'';b.latitude=l.latitude??null;b.longitude=l.longitude??null;}return b;}
 const fcStrip=o=>{if(o==null||typeof o!=='object')return o;const c=Array.isArray(o)?o.map(fcStrip):{};if(!Array.isArray(o))for(const k in o)if(!['password','password_set','server_check','link_up','configured','extensions','fleet_control'].includes(k))c[k]=fcStrip(o[k]);return c;};
 const fcShow=v=>v==null||v===''?'—':typeof v==='boolean'?(v?'on':'off'):typeof v==='object'?JSON.stringify(v):String(v);
+// Station settings its config view does not name (`[status]`, `[emergency]`): read from the copy of its
+// config file (the station writes it out as plain TOML) and changed as single values (`raw`), so they
+// need nothing new at the station. A missing line is the station's default.
+function fcTomlVal(text,sec,key,def){let on=false;
+  for(const l of String(text||'').split('\n')){const s=l.trim();if(s[0]==='['){on=s==='['+sec+']';continue;}if(!on)continue;
+    const m=s.match(/^([A-Za-z0-9_]+)\s*=\s*([^#]*)/);if(m&&m[1]===key){const x=m[2].trim();return x==='true'?true:x==='false'?false:/^\d+$/.test(x)?+x:def;}}
+  return def;}
+const FC_EMG=[['forward_to_brew','Emergency: status to the Brew server'],['telegram_alert','Emergency: Telegram alert of the station'],['clear_timeout_secs','Emergency: clear after (s)']];
+// The station's own default of `[status] ack`: on from FlowStation v0.7.7, off before.
+function fcAckDef(ver){const m=String(ver||'').match(/(\d+)\.(\d+)\.(\d+)/);if(!m)return false;const a=+m[1],b=+m[2],c=+m[3];return a>0||b>7||(b===7&&c>=7);}
+function fcExtras(o,copy,ver){if(!o||!copy||typeof copy.text!=='string')return;const t=copy.text;
+  o.station_status={ack:fcTomlVal(t,'status','ack',fcAckDef(ver))};
+  o.emergency={forward_to_brew:fcTomlVal(t,'emergency','forward_to_brew',false),telegram_alert:fcTomlVal(t,'emergency','telegram_alert',true),clear_timeout_secs:fcTomlVal(t,'emergency','clear_timeout_secs',30)};}
 function fcDiff(o,v){
   const body={},lines=[];if(!o||!v)return {body,lines};
   const line=(what,a,b)=>lines.push(`${what}: ${fcShow(a)} → ${fcShow(b)}`);
@@ -1594,6 +1616,9 @@ function fcDiff(o,v){
     const oa=o.access,va=v.access;
     if(!fcSame(oa.issi_whitelist,va.issi_whitelist)){raw.push({path:['security','issi_whitelist'],value:va.issi_whitelist});line('ISSI whitelist',oa.issi_whitelist.join(', ')||'empty',va.issi_whitelist.join(', ')||'empty');}
     if(oa.whitelist_mode!==va.whitelist_mode){raw.push({path:['security','whitelist_mode'],value:va.whitelist_mode});line('Whitelist mode',oa.whitelist_mode,va.whitelist_mode);}}
+  if(o.station_status&&v.station_status&&!!o.station_status.ack!==!!v.station_status.ack){raw.push({path:['status','ack'],value:!!v.station_status.ack});line('Status acknowledgement',!!o.station_status.ack,!!v.station_status.ack);}
+  if(o.emergency&&v.emergency)for(const [k,l] of FC_EMG){const a=o.emergency[k],b=v.emergency[k];if(fcSame(a,b))continue;
+    raw.push(b==null?{path:['emergency',k],remove:true}:{path:['emergency',k],value:b});line(l,a,b==null?'default':b);}
   if(raw.length)body.raw=raw;
   // Links.
   if(!v.networks_explicit&&v.brew&&v.brew.link){const b=v.brew.link,ob=o.brew.link||{};
@@ -1767,7 +1792,13 @@ R.fleetcfg=()=>{
     wl=fcCard('ISSI whitelist','',fcHelp('Which radios may register here. auto: empty list = everyone, else only the list; open: everyone; enforce: only the list (empty = nobody).')+
       `<div style="padding:12px 18px">${fcGrid(fcFld('Mode',fcSel('access.whitelist_mode',[['auto','auto'],['open','open'],['enforce','enforce']],'str')),
         fcFld('ISSIs (comma or space separated)',`<input class="f${chgL?' chg':''}" value="${esc(a.issi_whitelist.join(', '))}" inputmode="numeric" spellcheck="false" onchange="fcWl(this)">`))}</div>`);}
-  return css+head+cards+fieldset(brew+nets+cells+nb+resel+hmd+wl+tel+cmd+ota)+raw;
+  // Pre-coded status and emergency handling of the station (`[status]`, `[emergency]` of its config file).
+  let stx='';
+  if(v.station_status&&v.emergency&&o.station_status&&o.emergency){const tg=(l,p,h)=>`<label style="display:flex;gap:12px;align-items:flex-start;padding:6px 0"><span style="padding-top:2px">${fcTog(p)}</span><span><b>${l}</b><div class="mut" style="font-size:12.5px">${h}</div></span></label>`;
+    stx=fcCard('Status at the station','',`<div style="padding:10px 18px 12px">${tg('Acknowledge a status','station_status.ack','The station answers a radio\'s status: 0xFE00 once the called radio took it, 0xFE05 when it is not reachable (TCCA TTR 001-01 clause 11). A status sent from this server\'s Status page becomes the radio\'s status only with this on. On by default at a station from v0.7.7, off before; a radio that does not know these numbers shows them as an incoming status, then switch it off. Needs a FlowStation with status messages; an older station refuses the change.')}</div>`)
+     +fcCard('Emergency at the station','',`<div style="padding:10px 18px 12px">${tg('Send the emergency status to the Brew server','emergency.forward_to_brew','The radio\'s emergency status (U-STATUS 0) also goes to this server. Off: it stays at the station.')}${tg('Telegram alert of the station','emergency.telegram_alert','The station\'s own Telegram bot reports an emergency when it starts.')}
+      ${fcGrid(fcFld('Clear after (seconds, 5 to 600)',fcF('emergency.clear_timeout_secs','intn','inputmode="numeric" placeholder="30"')))}<div class="mut" style="font-size:12.5px;margin-top:6px">The alarm of a radio ends this long after its last emergency status. Keep it well above the interval at which the radio repeats the status, or the alarm flaps. Empty: the station\'s default (30).</div></div>`);}
+  return css+head+cards+fieldset(brew+nets+cells+nb+resel+hmd+wl+stx+tel+cmd+ota)+raw;
 };
 // Networks of this server (Multi Network page), to fill in a new network.
 function fcServerNets(){const nets=D.nets&&D.nets.networks;if(!nets||!nets.length)return '';
@@ -2211,17 +2242,19 @@ function fleetTplCard(f){const m=f.can_manage;const ts=f.templates||[];
 // The bulk run card (like the update run card).
 function fleetBulkCard(f){const r=f.bulk;if(!r)return '';const live=bulkOn(f);
   if(r.finished_ms&&UI.nbcRun!==r.id+':'+r.finished_ms){const first=UI.nbcRun===undefined;UI.nbcRun=r.id+':'+r.finished_ms;if(!first&&UI.nbc)setTimeout(fleetNbLoad,0);}
-  if(!live&&r.finished_ms&&!r.cancelled&&!r.items.some(i=>['failed','skipped'].includes(i.state.state))&&Date.now()-r.finished_ms>60000)return '';
+  // Gone 30 s after the run is through (also with failed stations: the change log keeps them).
+  if(!live&&r.finished_ms){const left=r.finished_ms+30000-Date.now();if(left<=0)return '';if(UI.bkHide!==r.id+':'+r.finished_ms){UI.bkHide=r.id+':'+r.finished_ms;setTimeout(()=>render(true),left+200);}}
   const n=k=>r.items.filter(i=>i.state.state===k).length;const w=r.what;
   const what=w.kind==='reciprocal'?'Reciprocal neighbours':w.name?`Template "${esc(w.name)}"`:'Settings for this run';
   const fin=['done','saved','failed','skipped'];const p=r.items.length?Math.round(100*r.items.reduce((a,i)=>a+(fin.includes(i.state.state)?1:i.state.state==='applying'?0.6:i.state.state==='sending'?0.2:0),0)/r.items.length):0;
-  return `<div class="card"><div class="ch"><h2>Bulk config change</h2>${live?'<span class="chip b">running</span>':r.cancelled?'<span class="chip w">cancelled</span>':'<span class="chip a">finished</span>'}<span class="sp"></span><span class="mut" style="font-size:12px">${esc(tmd(r.started_ms))}${r.user?' · '+esc(r.user):''}</span>${live&&f.can_manage?'<button class="btn danger" onclick="fleetBulkCancel()">Cancel</button>':''}</div>
+  return `<div class="card"><div class="ch"><h2>Bulk config change</h2>${live?'<span class="chip b">running</span>':r.cancelled?'<span class="chip w">cancelled</span>':'<span class="chip a">finished</span>'}<span class="sp"></span><span class="mut" style="font-size:12px">${esc(tmd(r.started_ms))}${r.user?' · '+esc(r.user):''}</span>${live&&f.can_manage?'<button class="btn danger" onclick="fleetBulkCancel()">Cancel</button>':''}${!live&&f.can_manage?'<button class="btn" onclick="fleetBulkDismiss()" title="Remove this card; the change log keeps every step">Close</button>':''}</div>
    <div class="svc" style="font-size:13px"><b>${what}</b> · ${r.mode==='rolling'?'Rolling (one after another)':'Parallel (all at once)'} · ${r.during_call?'change during call':'calls interrupted after '+r.interrupt_min+' min'} · ${n('done')} changed, ${n('saved')} pending (offline), ${n('failed')} failed, ${n('skipped')} skipped${live?', '+r.items.filter(i=>!fin.includes(i.state.state)).length+' to go':''}</div>
    <div class="svc" style="display:flex;align-items:center;gap:10px"><div style="flex:1;height:8px;border-radius:4px;background:var(--bg4);overflow:hidden"><div style="height:8px;border-radius:4px;width:${p}%;background:var(${n('failed')?'--danger':'--accent'});transition:width .6s"></div></div><b class="m" style="font-size:13px;min-width:42px;text-align:right">${p} %</b></div>
    <div class="tw"><table><thead><tr><th>#</th><th>Station</th><th>State</th><th>Changes</th></tr></thead><tbody>${r.items.map((i,k)=>{const s=BULK_STATE[i.state.state]||[i.state.state,'i'];const why=i.state.reason;
      return `<tr${i.state.state==='failed'?' style="color:var(--danger)"':''}><td class="m">${k+1}</td><td><b>${esc(i.label)}</b></td><td><span class="chip ${s[1]}" style="white-space:normal">${s[0]}${why?' · '+esc(why):''}</span></td><td style="font-size:12px">${(i.summary||[]).slice(0,6).map(l=>`<div>${esc(l)}</div>`).join('')}${(i.summary||[]).length>6?`<div class="mut">… ${i.summary.length-6} more</div>`:''}${(i.notes||[]).map(l=>`<div class="mut">${esc(l)}</div>`).join('')}</td></tr>`;}).join('')}</tbody></table></div></div>`;}
 function fleetChangeCfg(){const f=D.fleet;const st=(f.stations||[]).filter(fleetCfgCap);const ids=UI.fsel.size?[...UI.fsel].filter(id=>st.some(x=>x.id===id)):st.map(x=>x.id);
   if((f.templates||[]).length)fleetBulkDlg({template:f.templates[0].id},ids);else tplOpen(null,null,null,ids);}
+async function fleetBulkDismiss(){try{await postJ('/api/fleet/bulk/dismiss',{});fleetReload();}catch(e){alert(e.message);}}
 async function fleetBulkCancel(){if(!confirm('Cancel the bulk config change? No further station starts; a station that is restarting finishes (with its rollback window).'))return;
   try{await postJ('/api/fleet/bulk/cancel',{});fleetReload();}catch(e){alert(e.message);}}
 // Bulk dialog: what (template, settings, reciprocal neighbours), preview per station, parallel / rolling, calls.
@@ -2982,6 +3015,7 @@ function loadPageData(p,first){
   if(p==='sip')set('sip','/api/sip');
   if(p==='sipcfg'){set('sipc','/api/sip/config');if(first&&D.who.admin)set('sipFull','/api/config/sip/full');}
   if(p==='sms')set('smsc','/api/sms-center');
+  if(p==='stm')set('stm','/api/status-messages');
   if(p==='ha'){set('ha','/api/ha');if(first&&D.who.admin)set('haCfg','/api/config/ha');}
   if(p==='settings'&&first&&D.who.admin){set('dusers','/api/dashboard-users');set('blk','/api/config/blacklist');set('allow','/api/config/allowlist');set('btsLocs','/api/bts-locations?config_only=1');set('mapSet','/api/map');set('parrot','/api/parrot');set('emgSet','/api/emergencies/settings');}
   if(t.length)Promise.all(t).then(()=>{if(UI.page===p)render(first);});
@@ -3101,7 +3135,9 @@ async function sipDel(kind,key){
 function sipSaved(){setMsg('sip-msg','ok','Saved. The server restarts to apply it; this page updates once it is back.');render(true);
   setTimeout(()=>{getJ('/api/config/sip/full').then(v=>{D.sipFull=v;}).catch(()=>{});loadPageData('sipcfg',false);},4000);}
 
-R.sms=()=>{
+R.sms=()=>{return smsMessages();};
+R.stm=()=>stmTab();
+function smsMessages(){
   const d=D.smsc;if(!d)return loading;
   const adm=D.who.admin,list=(d.messages||[]).slice().sort((a,b)=>b.stored_at_ms-a.stored_at_ms);
   return `${!d.enabled?`<div class="card"><div class="note">${ic('info')}<div>The SMS Center is switched off (<code>[sms_center]</code> on the Config file page).</div></div></div>`:''}
@@ -3109,7 +3145,171 @@ R.sms=()=>{
    <div class="tw"><table><thead><tr><th>Stored</th><th>From</th><th>To</th><th>Message</th><th>Status</th><th class="hide-s">Attempts</th><th class="hide-s">Expires</th>${adm?'<th></th>':''}</tr></thead><tbody>
    ${list.map(x=>`<tr><td class="m">${tmd(x.stored_at_ms)}</td><td class="m">${issiTxt(x.source_issi)}</td><td class="m">${issiTxt(x.destination)}</td><td>${x.text?esc(x.text):`<span class="m mut">${esc(String(x.data_hex||'').slice(0,24))}</span>`}</td><td>${x.in_flight?'<span class="chip w">Delivering</span>':'<span class="chip">Waiting</span>'}</td><td class="num hide-s">${x.attempts}</td><td class="m hide-s">${tmd(x.expires_at_ms)}</td>${adm?`<td style="text-align:right"><button class="btn danger" onclick="smsDel('${esc(x.id)}')">Delete</button></td>`:''}</tr>`).join('')||`<tr><td colspan="8" class="mut">No stored messages</td></tr>`}
    </tbody></table></div>${msgDiv('sms-msg','padding:12px 18px')}</div>`;
-};
+}
+// Status page (own menu entry under the SMS Center): what the pre-coded status numbers mean in this network, the last status of every radio,
+// what the radios sent and what was sent to them (status_msg.rs). Everything is edited in dialogs, so the page follows the live refresh.
+const STM_COL={none:'',green:'stc-g',blue:'stc-b',yellow:'stc-y',red:'stc-r'};
+const STM_COLS=[['none','None'],['green','Green'],['blue','Blue'],['yellow','Yellow'],['red','Red']];
+const stHex=n=>'0x'+Number(n).toString(16).toUpperCase().padStart(4,'0');
+// Where a status from here went: Basestations and apps (Terminal logins) are counted apart.
+const stWhere=x=>{const n=(k,w)=>k?[`${k} ${w}${k===1?'':'s'}`]:[];const p=n(x.stations||0,'station').concat(n(x.apps||0,'app'));return p.length?p.join(' and '):'0 stations';};
+// A status as a chip: its name in its colour, the number where it has no name. Emergency and call back requests stand out.
+// The Status list card folds away (kept per browser), so a long list does not push the radios down.
+// Folded unless it was opened in this browser.
+const stFold=()=>{try{return localStorage.getItem('brew-stm-open')!=='1';}catch(e){return true;}};
+function stFoldSet(on){try{localStorage.setItem('brew-stm-open',on?'0':'1');}catch(e){}render(true);}
+function stChip(value,name,color){
+  const c=value===0?'stc-r':value===0xFEFF||value===0xFEFC?'stc-y':STM_COL[color]||'';
+  return `<span class="chip ${c}" title="${stHex(value)} (${value})">${value===0xFEFF||value===0xFEFC?ic('call'):''}${name?esc(name):stHex(value)}</span>`;
+}
+const stLast=issi=>((D.stm||{}).last||[]).find(x=>x.issi===issi);
+const stCell=issi=>{const s=stLast(issi);return s?`${stChip(s.value,s.name,s.color)}<span class="sub">${ago(s.at_ms)} ago</span>`:'<span class="mut">—</span>';};
+function stmTab(){
+  const d=D.stm;if(!d)return D.stmErr?`<div class="card"><div class="empty">${esc(D.stmErr)}</div></div>`:loading;
+  const adm=D.who.admin,list=d.list||[],s=d.settings||{},send=mayRadio();
+  const old=d.stations-d.stations_capable;
+  const sent=(d.sent||[]),hist=(d.history||[]);
+  const sentState=x=>x.state==='acknowledged'?'<span class="chip stc-g">Acknowledged by the radio</span>':x.state==='failed'?`<span class="chip stc-r">${esc(x.answer_name||stHex(x.answer))}</span>`:`<span class="chip">Handed to ${stWhere(x)}</span>${x.assigned?` <span class="chip stc-g">Assigned to ${x.assigned} app${x.assigned===1?'':'s'}</span>`:''}`;
+  const open=!stFold();
+  return `<div class="card${open?'':' shut'}"><div class="ch tgh" role="button" tabindex="0" aria-expanded="${open}" title="${open?'Fold the list':'Show the list'}" onclick="stFoldSet(${open})" onkeydown="if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();this.click()}"><span class="chev" aria-hidden="true">▸</span><h2>Status list</h2><span class="cnt">${list.length}</span><span onclick="event.stopPropagation()">${helpBtn('stlist')}</span><span class="sp"></span><span style="display:contents" onclick="event.stopPropagation()">${list.length?`<a class="btn" href="/api/status-messages/export.csv" download="status-list.csv">CSV</a>`:''}${adm?`<button class="btn" onclick="stImport()">Import</button><button class="btn" onclick="stSettings()">Settings</button><button class="btn pri" onclick="stEdit(null)">${ic('plus')}Add status</button>`:''}</span></div>
+   ${open?`${helpNote('stlist',`A radio sends a pre-coded status as a number (U-STATUS, ETSI TS 100 392-2 clause 14.7.2.7). This list says what the numbers mean in this network; it has to match the status list in the codeplug of the radios. A network names the numbers ${stHex(d.user_min)} to ${stHex(d.user_max)} (${d.user_min} to ${d.user_max}); the others are reserved (TCCA TTR 001-01 clause 11.2). Saved as <code>[status]</code>, no restart.`)}
+   ${old>0?`<div class="svc mut" style="font-size:12.5px">${d.stations_capable} of ${d.stations} connected stations pass a status on as a status (extension <code>status-msg</code>, FlowStation v0.7.5). Through the other${old===1?'':'s'} it arrives as short data, as before.</div>`:''}
+   <div class="tw"><table><thead><tr><th>Number</th><th>Status</th>${adm?'<th></th>':''}</tr></thead><tbody>
+   ${list.map(e=>`<tr><td class="m"><b>${stHex(e.value)}</b><span class="sub">${e.value}</span></td><td>${stChip(e.value,e.name,e.color)}</td>${adm?`<td style="text-align:right;white-space:nowrap"><button class="btn" onclick="stEdit(${e.value})">Edit</button> <button class="btn danger" onclick="stDel(${e.value})">Delete</button></td>`:''}</tr>`).join('')||`<tr><td colspan="3" class="mut">No status named yet${adm?'. Add the numbers your radios send, or import the list as CSV.':''}</td></tr>`}
+   </tbody></table></div>`:''}${msgDiv('st-msg','padding:12px 18px')}</div>
+  <div class="card"><div class="ch"><h2>Last status of the radios</h2><span class="cnt">${(d.last||[]).length}</span>${helpBtn('stlast')}<span class="sp"></span>${send?`<button class="btn" onclick="stSend(0)" ${s.sender_issi?'':'disabled title="Set the sender ISSI first (Settings)"'}>Send a status</button>`:''}</div>
+   ${helpNote('stlast','What every radio said last, newest first. It stays until the radio sends another status, also over a restart of the server. <i>assigned</i>: the status was sent to the radio from here and the radio acknowledged it; from then on it counts as the radio\'s status (a radio answers through its station when <code>[status] ack</code> is on there, an app answers itself). A status to a talkgroup is taken over at once by the apps on that group (nobody answers a group status); radios at a Basestation keep their own. An emergency or a call back request is in the history only: it does not say how the radio is now. The same is shown in the radio list and on the map. <i>Reset</i> takes the status of one radio away here, in the radio list and on the map, until it sends the next one; nothing is sent to the radio and the history stays. <i>Send a status</i> sends a status to a radio or a group as D-STATUS, from the sender ISSI of the settings.')}
+   <div class="tw"><table><thead><tr><th>Radio</th><th>Status</th><th>To</th><th>When</th>${send?'<th></th>':''}</tr></thead><tbody>
+   ${(d.last||[]).map(x=>`<tr><td class="m">${issiTxt(x.issi)}</td><td>${stChip(x.value,x.name,x.color)}${x.assigned?' <span class="chip i" title="Sent to the radio from here and acknowledged by it">assigned</span>':''}</td><td class="m">${x.assigned?'<span class="mut">from</span> ':''}${issiTxt(x.to)}</td><td class="m">${tmd(x.at_ms)}<span class="sub">${ago(x.at_ms)} ago</span></td>${send?`<td style="text-align:right;white-space:nowrap"><button class="btn" onclick="stSend(${x.issi})" ${s.sender_issi?'':'disabled'}>Send</button> <button class="btn danger" title="Forget the status of this radio" onclick="stReset(${x.issi})">Reset</button></td>`:''}</tr>`).join('')||'<tr><td colspan="5" class="mut">No radio has sent a status yet</td></tr>'}
+   </tbody></table></div></div>
+  <div class="card"><div class="ch"><h2>Status history</h2><span class="cnt">${hist.length}</span>${helpBtn('sthist')}<span class="sp"></span>${adm&&(hist.length||sent.length)?`<button class="btn danger" onclick="stClear()">${ic('trash')}Clear</button>`:''}</div>
+   ${helpNote('sthist','Every status a radio sent or took over from dispatch (<i>assigned</i>), newest first (the last 500 are kept). <i>16 bits</i>: the station did not name it as a status (no <code>status-msg</code>), so it may also be 16 bits of user data.')}
+   <div class="tw sdsl"><table><thead><tr><th>When</th><th>Radio</th><th>Status</th><th>To</th></tr></thead><tbody>
+   ${hist.slice(0,100).map(x=>`<tr><td class="m">${tmd(x.at_ms)}</td><td class="m">${issiTxt(x.issi)}</td><td>${stChip(x.value,x.name,x.color)}${x.assigned?' <span class="chip i" title="Sent to the radio from here and acknowledged by it">assigned</span>':''}${x.marked?'':' <span class="chip i" title="Not named as a status by its station">16 bits</span>'}</td><td class="m">${x.assigned?'<span class="mut">from</span> ':''}${issiTxt(x.to)}</td></tr>`).join('')||'<tr><td colspan="4" class="mut">Nothing yet</td></tr>'}
+   </tbody></table></div></div>
+  ${sent.length?`<div class="card"><div class="ch"><h2>Sent from here</h2><span class="cnt">${sent.length}</span>${helpBtn('stsent')}</div>
+   ${helpNote('stsent','<i>Handed to the station</i>: the station has it and sends it as D-STATUS; nothing more is known when the station does not answer (its <code>[status] ack</code> is off) and for a group. Apps (Terminal logins) are counted apart from the stations. <i>Assigned to n apps</i>: a status to a group became the status of the apps on it at once. <i>Acknowledged by the radio</i>: the station answered 0xFE00, the radio acknowledged the status on layer 2. An error code of the station is shown with its meaning (TCCA TTR 001-01 clause 11.2).')}
+   <div class="tw"><table><thead><tr><th>When</th><th>To</th><th>Status</th><th>Delivery</th><th class="hide-s">By</th></tr></thead><tbody>
+   ${sent.slice(0,50).map(x=>`<tr><td class="m">${tmd(x.at_ms)}</td><td class="m">${issiTxt(x.to)}</td><td>${stChip(x.value,x.name,(list.find(e=>e.value===x.value)||{}).color)}</td><td>${sentState(x)}</td><td class="hide-s mut">${esc(x.by||'')}</td></tr>`).join('')}
+   </tbody></table></div></div>`:''}`;
+}
+async function stSave(cfg,msg){
+  try{D.stm=await postJ('/api/status-messages/settings',cfg);closeSheet();setMsg('st-msg','ok',msg);render(true);return true;}
+  catch(e){const m=$('sheet-msg');if(m&&$('scrim').classList.contains('on')){m.className='msg err';m.textContent=e.message;}else setMsg('st-msg','err',e.message);return false;}
+}
+const stCfg=()=>{const d=D.stm,s=d.settings;return {ack:s.ack,sender_issi:s.sender_issi,dispatch_issis:s.dispatch_issis.slice(),list:d.list.map(e=>Object.assign({},e))};};
+// A status number as people write it: 0x8001, 8001h or 32769.
+const stNum=t=>{t=String(t).trim().toLowerCase();const n=/^0x[0-9a-f]{1,4}$/.test(t)?parseInt(t.slice(2),16):/^[0-9a-f]{1,4}h$/.test(t)?parseInt(t,16):/^\d{1,5}$/.test(t)?Number(t):NaN;return n>=0&&n<=65535?n:NaN;};
+function stEdit(value){
+  const d=D.stm,e=value===null?{value:'',name:'',color:'none'}:d.list.find(x=>x.value===value);if(!e)return;
+  $('sheet').classList.remove('full');
+  $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">${value===null?'Add status':'Status '+stHex(value)}</h3></div><div class="sb">
+   <div><label class="l" for="ste-num">Number</label><input class="f" id="ste-num" value="${value===null?'':stHex(value)}" placeholder="${stHex(d.user_min)} to ${stHex(d.user_max)}" autocomplete="off" spellcheck="false" style="width:100%"><div class="mut" style="font-size:12px;margin-top:4px">As in the codeplug of the radios: hex (0x8001) or decimal (32769).</div></div>
+   <div><label class="l" for="ste-name">Name</label><input class="f" id="ste-name" maxlength="40" value="${esc(e.name)}" placeholder="e.g. Available" autocomplete="off" style="width:100%"></div>
+   <div><span class="l" style="display:block">Colour</span><div class="seg" role="radiogroup" id="ste-col" style="margin-top:5px">${STM_COLS.map(([k,l])=>`<button type="button" role="radio" data-v="${k}" aria-pressed="${e.color===k}" onclick="document.querySelectorAll('#ste-col button').forEach(b=>b.setAttribute('aria-pressed',b===this))">${l}</button>`).join('')}</div></div>
+   <div class="msg" id="sheet-msg" style="padding:0"></div></div>
+   <div class="acts"><button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="stEditSave(${value})">Save</button></div>`;
+  $('scrim').classList.add('on');setTimeout(()=>$(value===null?'ste-num':'ste-name').focus(),30);
+}
+function stEditSave(old){
+  const err=t=>{const m=$('sheet-msg');m.className='msg err';m.textContent=t;};
+  const value=stNum(v('ste-num')),name=v('ste-name').trim(),d=D.stm;
+  if(!(value>=d.user_min&&value<=d.user_max))return err(`Number: ${stHex(d.user_min)} to ${stHex(d.user_max)} (${d.user_min} to ${d.user_max}). The other numbers are reserved.`);
+  if(!name)return err('Give the status a name.');
+  const cfg=stCfg();
+  if(value!==old&&cfg.list.some(e=>e.value===value))return err(`${stHex(value)} is in the list already.`);
+  cfg.list=cfg.list.filter(e=>e.value!==old);
+  cfg.list.push({value,name,color:document.querySelector('#ste-col button[aria-pressed="true"]').dataset.v});
+  stSave(cfg,'Saved.');
+}
+async function stDel(value){
+  const e=D.stm.list.find(x=>x.value===value);if(!e)return;
+  if(!await askSheet('Delete status',`Take ${stHex(value)} "${e.name}" off the list? Radios can still send the number; it is then shown without a name.`,'Delete',true))return;
+  const cfg=stCfg();cfg.list=cfg.list.filter(x=>x.value!==value);stSave(cfg,'Deleted.');
+}
+function stSettings(){
+  const s=D.stm.settings;
+  $('sheet').classList.remove('full');
+  $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">Status settings</h3></div><div class="sb">
+   <label style="display:flex;gap:10px;align-items:center"><button class="tog" role="switch" id="sts-ack" aria-checked="${!!s.ack}" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button> <span>Acknowledge a status<span class="mut" style="display:block;font-size:12px;margin-top:2px">The server answers the radio with 0xFE00 for a status to a dispatch address, to a group and for an emergency request, and with 0xFE05 when nobody can take the status (TCCA TTR 001-01 clause 11.3). A status to another radio is answered by that radio's station, with its own switch. On by default. A radio that does not know these numbers shows them as an incoming status: then switch it off.</span></span></label>
+   <div><label class="l" for="sts-sender">Sender ISSI</label><input class="f" id="sts-sender" type="number" min="0" max="16777215" inputmode="numeric" value="${s.sender_issi||''}" placeholder="0 = sending from here is off" style="width:100%"><div class="mut" style="font-size:12px;margin-top:4px">The number a status sent from this page comes from. Not a radio and not a talkgroup. A status a radio sends to it is taken by the server.</div></div>
+   <div><label class="l" for="sts-disp">Dispatch addresses</label><input class="f" id="sts-disp" value="${esc((s.dispatch_issis||[]).join(', '))}" placeholder="e.g. 9000, 9001" autocomplete="off" style="width:100%"><div class="mut" style="font-size:12px;margin-top:4px">More numbers the radios send their status to (the status destination in the codeplug) and that no radio has. Without them such a status counts as not deliverable.</div></div>
+   <div class="msg" id="sheet-msg" style="padding:0"></div></div>
+   <div class="acts"><button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="stSettingsSave()">Save</button></div>`;
+  $('scrim').classList.add('on');
+}
+function stSettingsSave(){
+  const parts=v('sts-disp').split(/[\s,;]+/).filter(Boolean);
+  if(parts.some(p=>!/^\d{1,8}$/.test(p))){const m=$('sheet-msg');m.className='msg err';m.textContent='Dispatch addresses: numbers separated by commas.';return;}
+  const cfg=stCfg();cfg.ack=$('sts-ack').getAttribute('aria-checked')==='true';cfg.sender_issi=Number(v('sts-sender'))||0;cfg.dispatch_issis=parts.map(Number);
+  stSave(cfg,'Saved.');
+}
+function stSend(issi){
+  const d=D.stm,list=d.list||[];
+  UI.cf=Object.assign(UI.cf||{},{'stxr':{list:issi?[String(issi)]:[],kind:'issi',groups:true},'stxg':{list:[],kind:'gssi'},'stxd':{list:[],kind:'gssi',ph:'Pick a talkgroup, or type a new GSSI…',after:l=>{const e=$('stx-dgn');if(e&&l.length){const n=gName(+l[0]);if(n)e.value=n.slice(0,15);}}}});
+  $('sheet').classList.remove('full');
+  $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">Send a status</h3></div><div class="sb">
+   <div><label class="l" for="gx-in-stxr">Radios</label>${cfBox('stxr')}<div class="mut" style="font-size:12.5px;margin-top:6px">Each radio gets it as D-STATUS from ISSI ${d.settings.sender_issi} through the station it is registered on, and shows the text its own status list has for the number.</div></div>
+   <div><label class="l" for="gx-in-stxg">Talkgroups</label>${cfBox('stxg')}<div class="mut" style="font-size:12.5px;margin-top:6px">One D-STATUS to the group: every radio on it gets it as an incoming status. Their own status does not change.</div></div>
+   <div><label class="l" for="stx-val">Status</label><select class="f" id="stx-val" style="width:100%" onchange="stOwn(this.value==='x')">${list.map(e=>`<option value="${e.value}">${esc(e.name)} (${stHex(e.value)})</option>`).join('')}<option value="x">Another number…</option></select></div>
+   <div id="stx-own" style="display:${list.length?'none':'block'}"><label class="l" for="stx-num">Number</label><input class="f" id="stx-num" placeholder="0x8001 or 32769" autocomplete="off" spellcheck="false" style="width:100%"></div>
+   <div><label class="l" for="gx-in-stxd">Team talkgroup by DGNA (optional)</label>${cfBox('stxd')}<input class="f" id="stx-dgn" maxlength="15" placeholder="Name the radios show for it (up to 15 characters)" aria-label="Name of the team talkgroup" autocomplete="off" spellcheck="false" style="width:100%;margin-top:8px"><div class="mut" style="font-size:12.5px;margin-top:6px">Pick a talkgroup of the Directory by name or number (its name is filled in), or type a new GSSI and give it a name. The radios above also get this talkgroup assigned (SS-DGNA, as on <i>DGNA &amp; Radio actions</i>), so they can talk as a team. Empty: no group is assigned. Radios only: an app cannot take a DGNA. A radio that is not registered on a station with Fleet Control cannot be reached; the result names it. Take it back on the DGNA page.</div></div>
+   <div class="msg" id="sheet-msg" style="padding:0"></div></div>
+   <div class="acts"><button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" id="stx-go" onclick="stSendGo()">Send</button></div>`;
+  $('scrim').classList.add('on');setTimeout(()=>{stOwn(!list.length);const f=$(issi?'stx-val':'gx-in-stxr');if(f)f.focus();},30);
+}
+// The free number field only shows for "Another number".
+function stOwn(on){const e=$('stx-own');if(e)e.style.display=on?'block':'none';}
+// One status to every radio and talkgroup of the two chip fields, one after the other. What could not be
+// sent stays in the dialog with the reason.
+async function stSendGo(){
+  const err=t=>{const m=$('sheet-msg');m.className='msg err';m.textContent=t;};
+  if(!gxFlush('stxr')||!gxFlush('stxg')||!gxFlush('stxd'))return err('Radios and talkgroups: numbers, or pick a name from the list.');
+  const R=UI.cf.stxr,G=UI.cf.stxg,T=UI.cf.stxd,tos=[...R.list,...G.list.filter(x=>!R.list.includes(x))].map(Number);
+  const sel=v('stx-val'),value=sel==='x'||!sel?stNum(v('stx-num')):Number(sel);
+  if(!tos.length)return err('Add at least one radio or talkgroup.');
+  if(!(value>=0))return err('Status: a number like 0x8001 or 32769.');
+  if(T.list.length>1)return err('Team talkgroup: one group only.');
+  if(T.list.length&&!R.list.length)return err('Team talkgroup: add the radios that get the group.');
+  const go=$('stx-go');if(go){if(go.disabled)return;go.disabled=true;}
+  const ok=[],bad=[];const went={stations:0,apps:0,assigned:0};
+  for(const to of tos){try{const r=await postJ('/api/status-messages/send',{to,value});ok.push(String(to));for(const k in went)went[k]+=r[k]||0;}catch(e){bad.push(`${to}: ${e.message}`);}}
+  // The team talkgroup goes to the radios the status went to, in one DGNA request (same right as sending).
+  let team='',teamBad=false;const tg=T.list.length?+T.list[0]:0,rad=R.list.filter(x=>ok.includes(x)).map(Number);
+  if(tg&&rad.length){try{const res=await postJ('/api/dgna',{issis:rad,gssi:tg,name:(v('stx-dgn')||gName(tg)||'').trim().slice(0,15)||null,assign:true,attachment_mode:0});
+      const no=res.filter(r=>!r.sent),n=res.length-no.length;teamBad=no.length>0;
+      team=(n?` Talkgroup ${tg} assigned to ${n} radio${n===1?'':'s'} by DGNA.`:'')+(no.length?` Talkgroup ${tg} not sent to: `+no.map(b=>b.issi+' ('+(b.error||'unknown error')+')').join(', '):'');
+    }catch(e){team=` Talkgroup ${tg} not assigned: ${e.message}`;teamBad=true;}
+    T.list=[];}
+  loadPageData('stm',true);
+  if(!bad.length){closeSheet();setMsg('st-msg',teamBad?'err':'ok',(tos.length===1?`Handed to ${stWhere(went)}.`:`Sent to ${tos.length} addresses.`)+(went.assigned?` It is the status of ${went.assigned} app${went.assigned===1?'':'s'} now.`:'')+team);return;}
+  R.list=R.list.filter(x=>!ok.includes(x));G.list=G.list.filter(x=>!ok.includes(x));gxRe('stxr',false);gxRe('stxg',false);gxRe('stxd',false);
+  const sb=document.querySelector('#sheet .sb');if(sb)sb.dispatchEvent(new Event('change'));
+  if($('stx-go'))$('stx-go').disabled=false;
+  err((ok.length?`Sent to ${ok.length}.${team} `:'')+'Not sent: '+bad.join('; '));
+}
+function stImport(){
+  $('sheet').classList.remove('full');
+  $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">Import status list</h3></div><div class="sb">
+   <div><label class="l" for="sti-file">CSV file</label><input class="f" id="sti-file" type="file" accept=".csv,text/csv,text/plain" style="width:100%" onchange="const f=this.files[0];if(f)f.text().then(t=>{$('sti-text').value=t;})"></div>
+   <div><label class="l" for="sti-text">or the lines themselves</label><textarea class="f" id="sti-text" rows="7" spellcheck="false" placeholder="number,name,colour&#10;0x8001,Available,green&#10;32770,En route,blue" style="width:100%;font-family:var(--mono);font-size:12.5px"></textarea><div class="mut" style="font-size:12px;margin-top:4px">One status per line: number (hex with 0x or decimal), name, then optionally the colour (none, green, blue, yellow, red). Commas or semicolons.</div></div>
+   <label style="display:flex;gap:10px;align-items:center"><button class="tog" role="switch" id="sti-rep" aria-checked="false" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button> <span>Replace the list<span class="mut" style="display:block;font-size:12px;margin-top:2px">Off: the lines are added; a number already in the list gets the line of the file.</span></span></label>
+   <div class="msg" id="sheet-msg" style="padding:0"></div></div>
+   <div class="acts"><button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="stImportGo()">Import</button></div>`;
+  $('scrim').classList.add('on');
+}
+async function stImportGo(){
+  try{D.stm=await postJ('/api/status-messages/import',{csv:v('sti-text'),replace:$('sti-rep').getAttribute('aria-checked')==='true'});closeSheet();setMsg('st-msg','ok','Imported.');render(true);}
+  catch(e){const m=$('sheet-msg');m.className='msg err';m.textContent=e.message;}
+}
+async function stReset(issi){
+  if(!await askSheet('Reset the status','Forget the last status of '+issi+'? The radio then has no status here, in the radio list and on the map until it sends the next one. Nothing is sent to the radio; the history stays.','Reset',true))return;
+  try{D.stm=await postJ('/api/status-messages/reset',{issi});render(true);}catch(e){setMsg('st-msg','err',e.message);render(true);}
+}
+async function stClear(){
+  if(!await askSheet('Clear status history','Forget the status history and the list of what was sent from here? The status list and the last status of every radio stay.','Clear',true))return;
+  try{D.stm=await postJ('/api/status-messages/clear',{last:false});setMsg('st-msg','ok','Cleared.');render(true);}catch(e){setMsg('st-msg','err',e.message);}
+}
 // The radios the SMS Center has seen register, with their names where the server has one.
 function smsKnown(){
   const d=D.smsc||{},l=(d.known||[]).slice().sort((a,b)=>{const na=nameOf(a)||'',nb=nameOf(b)||'';return na&&!nb?-1:nb&&!na?1:na.localeCompare(nb)||a-b;});
@@ -3688,7 +3888,11 @@ mod tests {
     fn config_page_order_and_resolve() {
         // Sebastian 2026-11-12: Brew link, networks, cells, neighbours, reselection, Home Mode
         // Display, whitelist, telemetry, control, update source.
-        assert!(PAGE_HTML.contains("fieldset(brew+nets+cells+nb+resel+hmd+wl+tel+cmd+ota)+raw"));
+        assert!(PAGE_HTML.contains("fieldset(brew+nets+cells+nb+resel+hmd+wl+stx+tel+cmd+ota)+raw"));
+        // Status acknowledgement and emergency settings of the station: read from its config file, sent as raw values.
+        assert!(PAGE_HTML.contains("raw.push({path:['status','ack'],value:!!v.station_status.ack});"));
+        assert!(PAGE_HTML.contains("fcTomlVal(t,'emergency','clear_timeout_secs',30)") && PAGE_HTML.contains("fcTog(p)") && PAGE_HTML.contains("'emergency.forward_to_brew'"));
+
         // "Apply server config" is open whenever the station is online with a copy, also when
         // only settings the page does not show differ (the server sends those as raw patches).
         assert!(PAGE_HTML.contains(r#"value="apply" ${d.online&&c.copy?'':'disabled'}"#));
@@ -3806,6 +4010,26 @@ mod tests {
         assert!(PAGE_HTML.contains(r#"onclick="smsKnown()""#), "the count is a button");
         assert!(PAGE_HTML.contains("function smsKnown(){"));
         assert!(PAGE_HTML.contains("for(const i of ((D.smsc&&D.smsc.known)||[]))add(i);"), "call signs are looked up for them");
+    }
+
+    /// The Status page, its own menu entry right under the SMS Center. Its names must not collide with the
+    /// statistics page's (`ST_COL`, `stTab`): a second `const` of one name
+    /// stops the whole page script.
+    #[test]
+    fn status_has_its_own_page_under_the_sms_center() {
+        assert!(PAGE_HTML.contains("['sms','SMS Center','sms','Integrations'],['stm','Status','flag','Integrations'],"), "menu entry right after the SMS Center");
+        assert!(PAGE_HTML.contains("onclick=\"stReset(${x.issi})\"") && PAGE_HTML.contains("postJ('/api/status-messages/reset',{issi})"), "the last status of one radio can be reset");
+        assert!(PAGE_HTML.contains("cfBox('stxd')") && PAGE_HTML.contains("postJ('/api/dgna',{issis:rad,gssi:tg,name:(v('stx-dgn')||gName(tg)||'').trim().slice(0,15)||null,assign:true,attachment_mode:0})") && PAGE_HTML.contains("id=\"stx-dgn\" maxlength=\"15\""), "Send a status can assign a team talkgroup by DGNA to the radios");
+        assert!(PAGE_HTML.contains("function stFoldSet(on)") && PAGE_HTML.contains("localStorage.getItem('brew-stm-open')!=='1'") && PAGE_HTML.contains("onclick=\"stFoldSet(${open})\""), "the status list folds");
+        assert!(PAGE_HTML.contains("cfBox('stxr')") && PAGE_HTML.contains("cfBox('stxg')") && PAGE_HTML.contains("for(const to of tos){"), "Send a status takes several radios and talkgroups as chips");
+        assert!(PAGE_HTML.contains("R.stm=()=>stmTab();") && PAGE_HTML.contains("if(p==='stm')set('stm','/api/status-messages');"));
+        assert!(PAGE_HTML.contains("p==='stm'?'sms':"), "shown to whoever sees the SMS Center");
+        assert!(PAGE_HTML.contains("R.sms=()=>{return smsMessages();};"), "no tab bar in the SMS Center any more");
+        for name in ["const STM_COL=", "function stmTab(", "function stChip(", "function stEdit(", "function stSend(", "function stImport(", "function stSettings("] {
+            assert_eq!(PAGE_HTML.matches(name).count(), 1, "{name} once");
+        }
+        for name in ["const ST_COL=", "function stTab("] { assert!(PAGE_HTML.matches(name).count() <= 1, "{name} at most once"); }
+        assert!(PAGE_HTML.contains("<th>RSSI</th><th>Status</th><th>Groups</th>"), "last status in the radio list");
     }
 
     #[test]

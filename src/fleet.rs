@@ -797,6 +797,16 @@ impl Fleet {
         true
     }
 
+    /// Close the card of a finished bulk run (`false`: none, or it still runs).
+    pub fn dismiss_bulk(&mut self) -> bool {
+        if !self.data.bulk.as_ref().is_some_and(|r| r.is_finished()) {
+            return false;
+        }
+        self.data.bulk = None;
+        self.save();
+        true
+    }
+
     /// Count cell changes (cell names `from`, `to`).
     pub fn count_moves(&mut self, moves: &[(String, String)], now_ms: u64) {
         for (a, b) in moves {
@@ -1334,6 +1344,22 @@ mod tests {
         assert_eq!(log.len(), 2, "a reconnect with the same version is not a change");
         assert_eq!(log[0].text, "Basestation Wien Nord: software v0.5.9-aaa → v0.6.0-bbb");
         assert_eq!(f.get("bs1").unwrap().first_seen_ms, 1);
+    }
+
+    #[test]
+    fn a_finished_bulk_card_can_be_closed_a_running_one_not() {
+        let mut f = Fleet::load(None, 0);
+        f.hello("bs1", &hello(true, "v1"), 1, &no_names);
+        assert!(!f.dismiss_bulk(), "no run");
+        f.start_bulk(&["bs1".into()], crate::fleet_bulk::What::Reciprocal, crate::fleet_update::Mode::Rolling, false, 10, Some("admin"), 2, &no_names).unwrap();
+        assert!(!f.dismiss_bulk(), "a running change keeps its card");
+        assert!(f.bulk().is_some());
+        assert!(f.cancel_bulk(Some("admin"), 3));
+        let logged = f.log().len();
+        assert!(f.dismiss_bulk());
+        assert!(f.bulk().is_none(), "card gone");
+        assert_eq!(f.log().len(), logged, "the change log keeps the run");
+        assert!(!f.dismiss_bulk());
     }
 
     #[test]

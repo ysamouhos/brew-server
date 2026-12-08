@@ -2,6 +2,165 @@
 
 All notable changes to brew-server, newest first.
 
+Version 1.22.42 (talkgroups in the station and radio popups of the map) changes:
+
+- **Map: the station popup shows its talkgroups.** The popup of a station
+  lists the talkgroups the radios on that station have attached, with the
+  name from the directory and how many radios attached each (most first, up
+  to 12, then "+N more").
+- **Map: the radio popup shows its talkgroups** too: the groups that radio
+  has attached, with the name from the directory. On a phone both popups are
+  no wider than the map.
+- **Map: talkgroup names from the Routing page too.** In the station and
+  radio popups a group without a directory name takes the name of its
+  talkgroup pool or linked talkgroup, and a group that a pool or linked
+  talkgroup routes is shown blue with the routing symbol of the Calls page
+  on the left; its tooltip names the pool or the linked group.
+
+Version 1.22.39 (a group status from dispatch reaches the apps) changes:
+
+- **A status to a group is taken over by the apps on it.** A status sent
+  from the *Status* page to a talkgroup changed nothing at the server, so an
+  app that took it over and the dashboard showed different things. Nobody
+  answers a status to a group (TCCA TTR 001-01 clause 11.3), so the server
+  now notes it at once as the status of every app (Terminal login with
+  status messages) on that group: last status, map, history, marked
+  *assigned*. Radios at a Basestation keep their own status, as before.
+- **The app is told that dispatch assigns.** A status from the dashboard
+  with one of the network's own numbers (0x8000 to 0xEFFF) carries the new
+  field `assign` in its `status-msg` message, to a radio and to a group.
+  Only the dashboard can set it: a status that a radio or an app sends to
+  the group, also from a dispatch address, is shown and changes nobody's
+  status. Older apps and Basestations ignore the field.
+- **Status page: stations and apps are counted apart.** *Sent from here*
+  said "Handed to 1 station" when the one connection was an app. It now
+  says for example "Handed to 2 stations and 1 app", and "Assigned to 3
+  apps" for a group status.
+
+Version 1.22.38 (the bulk config change card goes away) changes:
+
+- **Fleet Control: the bulk config change card goes away.** 30 s after a
+  *Bulk config change* is through (100 %), its card leaves the page, also
+  when a station failed or was skipped (it stayed until the next bulk
+  change). **Close** removes it at once (Fleet manager). The change log and
+  the alarms keep every step.
+- **Fleet Control: no more "ALARM · no result" for a kept change.** When a
+  station took the confirmation of a config change but its answer did not
+  reach the server, the change stayed open and the bulk run ended with
+  *ALARM · no result*. The next login of the station (new config, nothing
+  waiting) now counts as confirmed; a station that reports yet another
+  config gives an alarm with that reason.
+
+Version 1.22.37 (status acknowledgement on by default) changes:
+
+- **Status acknowledgement is on by default.** The server now answers a
+  status that ends here with 0xFE00, or 0xFE05 when nobody can take it
+  (TCCA TTR 001-01 clause 11.3), without anything being set. A server
+  whose `[status]` section already says `ack = false` (written when the
+  Status settings were saved before) keeps that: switch it on once under
+  *Status*, *Settings*. Switch it off there when a radio shows the answer
+  as an incoming status.
+- **Fleet Control: the station switch follows the station's default.**
+  FlowStation v0.7.7 answers a status by default too; *Status at the
+  station* shows the switch as on for such a station when its config says
+  nothing, and as off for older ones. Switch it off there for a station
+  whose radios show the answer as an incoming status.
+- Still open by design: a status a radio sends to ISSI 0 is not answered,
+  because 0 is not an address of the server. Set the status target of the
+  radios to the sender ISSI or a dispatch address of the *Status* settings.
+
+Version 1.22.36 (peer SIP trunks show up) changes:
+
+- **SIP: peer trunks show up again.** A trunk with direction `peer` (or
+  `inbound` with a `remote_host`) stayed *down / provisioned* on the SIP
+  page although calls over it worked. The server now pings such a trunk
+  with SIP OPTIONS every 30 s and counts any message from it (also the
+  PBX's own qualify) as a sign of life: the trunk shows *up* with the last
+  message as detail, and falls back to *down* after 2 minutes of silence.
+
+Version 1.22.35 (a team talkgroup by DGNA with the status) changes:
+
+- **Send a status: a team talkgroup by DGNA.** The dialog *Send a status*
+  has a new optional field *Team talkgroup by DGNA*. With a group in it,
+  the radios of the dialog also get that talkgroup assigned (SS-DGNA, as on
+  *DGNA & Radio actions*): pick a talkgroup of the Directory, or type a new
+  GSSI and the name the radios show for it. A team gets its status and its
+  group in one step; pick an ISSI group under *Radios* to take a whole
+  team. Empty: no group is assigned. Radios only (stations with Fleet
+  Control); an app cannot take a DGNA.
+- **Status page: the status list starts folded.** Open it with a click on
+  its head; the browser remembers that.
+
+Version 1.22.33 (reset the status of a radio) changes:
+
+- **Status page: reset the status of one radio.** The list *Last status of
+  the radios* has a *Reset* button per radio (for whoever may send a
+  status). The radio then has no status on the page and in the Radios list
+  until it sends the next one. Nothing is sent to the radio and the history
+  stays.
+
+Version 1.22.32 (station's status acknowledgement and emergency settings in Fleet Control) changes:
+
+- **Fleet Control: the station's status acknowledgement and its emergency settings.**
+  The config form of a station has two new cards. *Status at the station*:
+  the switch *Acknowledge a status* (`[status] ack` of the station). *Emergency at the station*: send the
+  emergency status to the Brew server, the station's own Telegram alert and
+  after how many seconds an alarm ends (`[emergency]`). The values are read
+  from the station's config file and go to it as single values, so the
+  station needs no update for the form; they are applied like every other
+  change (check, restart, undo when the station does not come back).
+
+Version 1.22.31 (a status to several radios and talkgroups, the status list folds) changes:
+
+- **A status you send becomes the radio's status once it is acknowledged.**
+  Send a status to a radio and it answers (a radio through its station
+  with `[status] ack` on there, an app by itself): the list of last
+  statuses, the Radios list and the map popup then show that status (the
+  Status page marks it *assigned*). Without an answer, with an error or for a talkgroup nothing
+  changes.
+- **Send a status to several at once.** The dialog has the chip fields of
+  the block list and the pools: *Radios* (ISSI, call sign or Directory
+  name) and *Talkgroups* (GSSI or group name). One status goes to every
+  entry; what could not be sent stays in the dialog with the reason. A
+  status to a talkgroup reaches every radio on it as an incoming status and
+  does not change their own.
+- **The status list folds away.** A click on the head of the *Status list*
+  card hides the list, so the radios come first on a phone. The browser
+  remembers it; *Add status*, *Import*, *Settings* and *CSV* stay in reach.
+
+Version 1.22.30 (Status page of its own) changes:
+
+- **Status has its own page.** The status list, the last status of every
+  radio, the history and *Send a status* moved out of the SMS Center to
+  their own menu entry *Status*, right below it. Whoever may see the SMS
+  Center sees it; nothing has to be set again.
+
+Version 1.22.29 (pre-coded status messages) changes:
+
+- **Status list.** SDS Center has a new tab *Status*: give the status numbers
+  your radios send (0x8000 to 0xEFFF, as in the codeplug) a name and a
+  colour. The tab shows the last status of every radio, the history and what
+  was sent from the page; the Radios list and the map popup show the last
+  status too. The list can be exported and imported as CSV.
+- **A status arrives as a status.** Between Basestations a status used to
+  reach the other radio as 16 bits of short data. With the new Brew
+  extension `status-msg` (FlowStation from v0.7.5 on) it goes out as
+  D-STATUS, also to the members of a group. Older Basestations work as
+  before; the tab says how many of the connected ones pass it on.
+- **Send a status from the dashboard** to a radio or a talkgroup, with what
+  became of it (handed to the station, acknowledged by the radio, not
+  reachable). Needs a sender ISSI in the tab's *Settings*.
+- **Apps can use status messages.** `status-msg` is offered to app logins
+  (Terminal) too: an app that accepts it is told which SDS is a status,
+  its own status reaches the radio as a status, and it is sent the status
+  list and the dispatch addresses, also whenever you change them.
+- **Status acknowledgement (off by default).** With the switch in the tab's
+  *Settings* (`[status] ack`) the server answers a status to a dispatch
+  address, to a group and an emergency request with 0xFE00, and one nobody
+  can take with 0xFE05 (TCCA TTR 001-01 clause 11.3). Try it with your
+  radios first: one that does not know these numbers shows them as an
+  incoming status.
+
 Version 1.22.28 (an emergency ended by dispatch can leave the list by itself) changes:
 
 - **Ended by dispatch: off the list after a set time.** Server settings →

@@ -113,6 +113,8 @@ to a Basestation that named the capability in its last `SERVICE_BTS_INFO`
 | `0x2A` | `SERVICE_EMERGENCY_CLEAR` | server → Terminal app → server (12.4) | `emergency-clear` (Terminal logins only) | – |
 | `0x2B` | `SERVICE_SDS_TIME` | Basestation → server (12j) | `sds-time` | – |
 | `0x2C` | `SERVICE_EMERGENCY_END` | Basestation → server (12k) | `emergency-end` | – |
+| `0x2D` | `SERVICE_STATUS_MSG` | both directions; also Terminal app ↔ server (12l) | `status-msg` | `status-msg` |
+| `0x2E` | `SERVICE_STATUS_LIST` | server → Terminal app (12l) | `status-msg` | – |
 
 A minimal server can implement `bts-info` and `handover-v1` alone (announced
 reselection), and add the others one by one; each is independent except where
@@ -991,7 +993,7 @@ a Brew extension between server and app only: no air-interface content.
 | Item | Rule |
 | --- | --- |
 | Name in `X-Brew-Extensions` | `emergency-clear` |
-| Offer | on the 101 of every Terminal upgrade (`group-access[, mni], emergency-clear`); never to a Basestation |
+| Offer | on the 101 of every Terminal upgrade (`group-access[, mni], emergency-clear, status-msg`); never to a Basestation |
 | Acceptance by the app | an empty `SERVICE_EMERGENCY_CLEAR` (`{}`) after its `SUB_REGISTER`. Only then does the server send the message to that connection; the acceptance ends with the connection |
 | Message type | `SERVICE_EMERGENCY_CLEAR` = `0x2A`, class `CLASS_SERVICE` (`0xF4`), NUL-terminated JSON like the other service messages |
 | Server → app | `{"issi":2320997,"by":"dispatch"}`. `issi` is registered over this connection; `by` is a short free text for the display and may be missing |
@@ -1282,6 +1284,111 @@ from a Basestation login and only for an ISSI registered over that
 connection, and then drops the held emergency of that radio (12.4) at once.
 A new emergency status or emergency call of the radio is a new emergency.
 Unknown fields are ignored.
+
+## 12l. Pre-coded status (`status-msg`)
+
+A radio sends a pre-coded status as U-STATUS and receives one as D-STATUS
+(ETSI TS 100 392-2 V3.10.1 clauses 14.7.2.7 and 14.7.1.11; the values are
+in clause 14.8.34, table 14.72). Brew carries it as an SDS of 16 bits, which cannot be told
+from 16 bits of user defined data, so the receiving Basestation sent it to
+the radio as D-SDS-DATA. With `status-msg` the status is named:
+
+| | |
+|---|---|
+| Message type | `SERVICE_STATUS_MSG` = `0x2D`, class `CLASS_SERVICE` (`0xF4`), NUL-terminated JSON |
+| JSON | `{"uuid":"…","status":33281,"acked":false}` |
+| `uuid` | The uuid of the `SHORT_TRANSFER` / `SDS_TRANSFER` pair that follows |
+| `status` | The pre-coded status, the same 16 bits the SDS carries |
+| `acked` | `true`: the sender already had the network's answer (below); nobody answers again |
+
+It is sent **right before** the `SHORT_TRANSFER` of the same uuid, by a
+Basestation only to a server that offers `status-msg`, and by the server only
+to a Basestation that names `status-msg` in its `SERVICE_BTS_INFO`
+capabilities. The SDS itself is unchanged, so everything without the
+extension sees what it saw before. A Basestation that gets the message sends
+the SDS as D-STATUS, to a radio or to the members of a group. The server
+takes it only from a Basestation login, drops one whose SDS does not follow
+within 30 s or whose 16 bits differ, and does not keep a named status in the
+SMS Center (a status says what is true now). Unknown fields are ignored.
+
+**The answer.** ETSI has no acknowledgement for a status. The TETRA
+Interoperability Profile (TCCA TTR 001-01 V7.0.0 clause 11.2, table 11)
+reserves status values for it, sent as an ordinary status from the called
+address back to the sender; clause 11.3 leaves it to the network, except
+for the emergency request, which is answered. Of these, two are used:
+
+| Value | Meaning | When |
+|---|---|---|
+| `0xFE00` | General status acknowledgement | the called radio acknowledged the D-STATUS on layer 2; at once for a group and for the emergency request |
+| `0xFE05` | Destination not reachable | no route, or the radio did not acknowledge |
+
+Both sides answer only with their switch on (`[status] ack`, on by
+default, off in the first releases; a radio that does not know the values
+may show them as an incoming status, then switch it off). For a status to a radio the Basestation that delivers it answers,
+after the layer 2 result; for a group and for the emergency request the
+Basestation of the sender answers and sets `acked`. The server answers for
+its own addresses (`[status] sender_issi`, `dispatch_issis`), and with
+`0xFE05` when it can hand the status to nobody. Values `0xFE00` to `0xFE1F`
+and SDS-TL short reports (`0x7C00` to `0x7FFF`) are never answered.
+
+**Apps (Terminal logins).** The server offers `status-msg` on the 101 of a
+Terminal upgrade too. An app has no `SERVICE_BTS_INFO`; it accepts the offer
+by sending `SERVICE_STATUS_MSG` with an empty object (`{}`) once after its
+login, like `emergency-clear` (12.4). From then on it gets the message in
+front of every status sent to its ISSI or to a group it is in, and it names
+a status it sends the same way (message, then `SHORT_TRANSFER`, then the
+16 bit `SDS_TRANSFER`), so the radio's Basestation sends D-STATUS. Answers
+(`0xFE00`, `0xFE05`) reach it as a status from the called address. Nobody
+answers a radio for the app: an app that wants to acknowledge sends status
+`0xFE00` back itself (the called party may, TTR 001-01 clause 11.2). An
+app that did not accept gets and sends the plain 16 bits, as before, and a
+`SERVICE_STATUS_MSG` from it is ignored.
+
+**The list for apps.** An app that accepted gets the network's status list,
+right after its accept and again whenever the list or the addresses change:
+
+| | |
+|---|---|
+| Message type | `SERVICE_STATUS_LIST` = `0x2E`, class `CLASS_SERVICE` (`0xF4`), NUL-terminated JSON |
+| JSON | `{"list":[{"value":32769,"name":"Available","color":"green"}],"dispatch":[9001,9000]}` |
+| `list` | Every named status: `value` (`0x8000` to `0xEFFF`), `name` (up to 40 characters), `color` (`none`, `green`, `blue`, `yellow`, `red`) |
+| `dispatch` | The addresses the server takes a status for (`dispatch_issis`, then `sender_issi`); may be empty |
+
+Each message replaces the list the app had. Sending the accept (`{}`) again
+brings the list again. Basestations and apps that did not accept never get
+it. Unknown fields are ignored.
+
+The server's status list (`[[status.list]]`, Status page) names the
+user values `0x8000` to `0xEFFF` (table 11) for the dashboard and the apps;
+it is not part of the protocol.
+
+**A status from the server (dispatch assigns a status).** A status sent
+from the dashboard goes out from `sender_issi` like any other status
+(marker, header, 16 bits). It is a message to the radio. Once the radio's
+side answers `0xFE00` to `sender_issi`, the server takes that status as the
+radio's own from then on (last status, map, history, marked *assigned*): a
+Basestation answers when the radio acknowledged the D-STATUS on layer 2 and
+its `[status] ack` is on, an app answers itself. No answer or an error code
+changes nothing. An app that takes over such a status as its own shows it
+and answers `0xFE00`; it does not need to send the status again.
+
+For such a status with a user value (`0x8000` to `0xEFFF`) the marker
+carries one more field, `"assign": true`:
+`{"uuid":"…","status":33281,"acked":false,"assign":true}`. It says that
+dispatch means the status as the new status of who gets it. Only the
+server's own sender sets it; the field of a Basestation or an app is dropped
+on the way. Without the field it is `false`. A Basestation ignores it.
+
+**To a group.** Nobody answers a status to a group (TTR 001-01 clause 11.3),
+so the server does not wait: for every app (Terminal login that accepted
+`status-msg`) with a radio on that group it notes the status as that radio's
+own at once (last status, map, history, marked *assigned*). The app takes it
+over when the marker says `"assign": true` and sends no `0xFE00`. An app
+gets the marker for every group it is affiliated to; the server does not
+know which one is selected. Radios at a Basestation keep their own status,
+and so does an app that did not accept the extension. A status to a group
+from anybody else (a radio, an app, also under a dispatch address) is shown
+and changes nobody's status.
 
 ## 12c. Fleet Control (`fleet-control`)
 

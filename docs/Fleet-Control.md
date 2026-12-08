@@ -628,7 +628,9 @@ Fleet Control → **Edit** (or **Resolve…** when the config differs) opens one
 page per station with a back arrow: Brew link, cells (carrier, colour code,
 LA, network; add / remove), Multi Network, cell reselection, neighbours per
 cell (manual or picked from the server's cell directory), telemetry, command
-channel, Home Mode Display, ISSI whitelist, update source and the config
+channel, Home Mode Display, ISSI whitelist, status acknowledgement
+(`[status] ack`), emergency settings (`[emergency]`: status to the Brew
+server, Telegram alert, clear time), update source and the config
 file (editable; passwords and keys hidden, only changed values are sent).
 Networks with their own Brew server (home included) show their whole link. A network no cell uses
 is marked *unused* and can be saved when the station announces `networks-unused-v1` (it keeps the
@@ -749,6 +751,7 @@ cancels bulk changes. The confirmation window is an admin setting.
 | `POST /api/fleet/bulk/preview` | management | `{ids, template? \| sections? \| reciprocal}` | per station changes or skip reason |
 | `POST /api/fleet/bulk/start` | management | preview body + `{mode: rolling\|parallel, during_call, interrupt_min}` | start the run |
 | `POST /api/fleet/bulk/cancel` | management | | cancel the run |
+| `POST /api/fleet/bulk/dismiss` | management | | close the card of a finished run (the change log keeps it) |
 | `GET /api/fleet/neighbours?id=&radius_km=` | visibility | | suggestions and marks per cell |
 | `GET /api/fleet/neighbours/check` | visibility | | fleet-wide check |
 | `POST /api/fleet/config/settings` | admin | `{confirm_secs}` | confirmation window |

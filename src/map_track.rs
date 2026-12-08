@@ -238,6 +238,9 @@ pub struct RadioOut {
     /// Positions in the track.
     pub points: usize,
     pub emergency: bool,
+    /// The last pre-coded status the radio sent (`status_msg`): value, name, colour, time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<serde_json::Value>,
     /// Registered here over a Terminal connection (app, console), drawn with
     /// the terminal marker instead of the radio.
     pub terminal: bool,
@@ -252,6 +255,67 @@ pub struct RadioOut {
     /// Uplink RSSI from the station the radio is registered on now (dBFS).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rssi: Option<crate::telemetry::RssiReading>,
+    /// The talkgroups the radio has attached (Brew AFFILIATE from its
+    /// station), by number, with the directory name, for the popup.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<RadioGroup>,
+}
+
+/// One talkgroup in a radio's popup on the map.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct RadioGroup {
+    pub gssi: u32,
+    /// The name from the dashboard directory (`[gssi_names]`), else from the
+    /// Routing page (pool or linked talkgroup name), where there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// What routes the group, when an enabled talkgroup pool or linked
+    /// talkgroup has it: "Pool <name>" or "Linked <network>:<GSSI>".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routed: Option<String>,
+}
+
+/// The name the Routing page gives a linked talkgroup saved without one
+/// (`autoLink` in dashboard_ui.rs: "TG <own> ⇄ <network>:<gssi>", 40 characters at most).
+fn is_auto_link_name(p: &crate::config::TalkgroupPoolConfig) -> bool {
+    let (Some(g), Some(r)) = (p.groups.first(), p.remote.first()) else { return false };
+    let auto: String = format!("TG {g} ⇄ {}:{}", r.network, r.gssi).chars().take(40).collect();
+    p.linked && p.name == auto
+}
+
+/// Names and routing of talkgroups for the map popups: the dashboard
+/// directory (`[gssi_names]`) and the enabled `[[talkgroup_pools]]`.
+pub struct GroupLabels {
+    names: std::collections::BTreeMap<String, String>,
+    pools: Vec<crate::config::TalkgroupPoolConfig>,
+}
+
+impl GroupLabels {
+    pub fn new(state: &AppState) -> Self {
+        Self {
+            names: state.gssi_names.read().map(|n| n.clone()).unwrap_or_default(),
+            pools: state.pools.read().map(|p| p.iter().filter(|p| p.enabled).cloned().collect()).unwrap_or_default(),
+        }
+    }
+
+    /// The name (directory first, then the pool / link name) and what routes the group.
+    pub fn label(&self, gssi: u32) -> (Option<String>, Option<String>) {
+        let pool = self.pools.iter().find(|p| p.groups.contains(&gssi));
+        let routed = pool.map(|p| match (p.linked, p.remote.first()) {
+            (true, Some(r)) => format!("Linked {}:{}", r.network, r.gssi),
+            _ => format!("Pool {}", p.name),
+        });
+        // A linked talkgroup saved without a name of its own carries the made-up
+        // "TG a ⇄ net:b" (`autoLink` on the Routing page): no name then.
+        let pool_name = pool.filter(|p| !is_auto_link_name(p)).map(|p| p.name.trim()).filter(|n| !n.is_empty()).map(str::to_owned);
+        let name = self.names.get(&gssi.to_string()).map(|n| n.trim()).filter(|n| !n.is_empty()).map(str::to_owned).or(pool_name);
+        (name, routed)
+    }
+
+    pub fn radio_group(&self, gssi: u32) -> RadioGroup {
+        let (name, routed) = self.label(gssi);
+        RadioGroup { gssi, name, routed }
+    }
 }
 
 #[derive(Serialize)]
@@ -286,6 +350,16 @@ pub async fn api_snapshot(axum::extract::State(state): axum::extract::State<Arc<
         if h == i || !docks.contains_key(&h) { docks.insert(h, d); }
     }
     let emergencies: std::collections::HashSet<u32> = crate::emergency::snapshot(&state).await.iter().map(|e| home(e.issi)).collect();
+    // Attached talkgroups per radio, sorted by number, named from the directory.
+    let groups: HashMap<u32, Vec<RadioGroup>> = {
+        let labels = GroupLabels::new(&state);
+        let inner = state.inner.read().await;
+        inner.subscribers.iter().filter(|(_, s)| !s.groups.is_empty()).map(|(&issi, s)| {
+            let mut g: Vec<u32> = s.groups.iter().copied().collect();
+            g.sort_unstable();
+            (home(issi), g.into_iter().map(|gssi| labels.radio_group(gssi)).collect())
+        }).collect()
+    };
     let terminals: std::collections::HashSet<u32> = terminal_issis(&state).await.into_iter().map(home).collect();
     let (registered, mut online): (std::collections::HashSet<u32>, std::collections::HashSet<u32>) = {
         let inner = state.inner.read().await;
@@ -298,6 +372,7 @@ pub async fn api_snapshot(axum::extract::State(state): axum::extract::State<Arc<
     for f in fixes { by_issi.insert(f.issi, Some(f)); }
     let rssi: HashMap<u32, crate::telemetry::RssiReading> =
         crate::dashboard::ms_rssi_readings(&state).await.into_iter().map(|(i, r)| (home(i), r)).collect();
+    let status: HashMap<u32, serde_json::Value> = crate::status_msg::last_by_issi(&state).into_iter().map(|(i, s)| (home(i), s)).collect();
     let t = state.tracks.lock().unwrap_or_else(|e| e.into_inner());
     let radios = by_issi.into_iter().filter(|(issi, fix)| {
         !hidden_offline(online.contains(issi), emergencies.contains(issi), fix.as_ref(), settings.hide_offline_after_h, now)
@@ -310,8 +385,9 @@ pub async fn api_snapshot(axum::extract::State(state): axum::extract::State<Arc<
         let terminal = terminals.contains(&issi) || (!registered.contains(&issi) && shown.is_some_and(|n| n.terminal));
         RadioOut {
             issi, docked: docked(dock.as_deref(), fix.as_ref(), fix_station.as_deref(), settings.dock_after_min, now),
-            dock, points: if hide { 0 } else { t.len(issi) }, emergency: emergencies.contains(&issi), fix,
+            dock, points: if hide { 0 } else { t.len(issi) }, emergency: emergencies.contains(&issi), status: status.get(&issi).cloned(), fix,
             terminal, online: online.contains(&issi), vassi: vassi_of.get(&issi).copied(), rssi: rssi.get(&issi).copied(),
+            groups: groups.get(&issi).cloned().unwrap_or_default(),
         }
     }).collect();
     axum::Json(MapSnapshot { settings, now_ms: now, radios })
@@ -597,6 +673,27 @@ mod tests {
         state.inner.write().await.subscribers.insert(2320100, crate::state::Subscriber { client_id: bs, groups: Default::default(), mode: ClientMode::Basestation, route: Default::default() });
         assert_eq!(term(snap(state.clone()).await), Some(false), "now registered on a station");
         assert!(snap(state.clone()).await.radios.iter().any(|r| r.issi == 2320100 && r.online));
+    }
+
+    /// A radio's popup lists the talkgroups it attached, by number, named from the directory.
+    #[tokio::test]
+    async fn radios_carry_their_talkgroups() {
+        let state = AppState::for_test();
+        state.gssi_names.write().unwrap().insert("91".into(), "Wien".into());
+        {
+            let mut inner = state.inner.write().await;
+            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+            let bs = uuid::Uuid::new_v4();
+            inner.clients.insert(bs, crate::state::Client { tx, mode: ClientMode::Basestation, version: crate::protocol::ConnVersion::V0, version_announced: false, remote_addr: None, connected_at_ms: 0, username: Some("1000001".into()) });
+            inner.subscribers.insert(2320972, crate::state::Subscriber { client_id: bs, groups: [262, 91].into_iter().collect(), mode: ClientMode::Basestation, route: Default::default() });
+            inner.subscribers.insert(2320973, crate::state::Subscriber { client_id: bs, groups: Default::default(), mode: ClientMode::Basestation, route: Default::default() });
+        }
+        let now = crate::telemetry::now_ms();
+        for issi in [2320972, 2320973] { state.telemetry.write().await.record_sds_position(issi, 48.21, 16.37, now, "lip".into()); }
+        let snap = api_snapshot(axum::extract::State(state.clone()), axum::http::HeaderMap::new()).await.0;
+        let groups = |issi: u32| snap.radios.iter().find(|r| r.issi == issi).unwrap().groups.clone();
+        assert_eq!(groups(2320972), [RadioGroup { gssi: 91, name: Some("Wien".into()), routed: None }, RadioGroup { gssi: 262, name: None, routed: None }]);
+        assert!(groups(2320973).is_empty(), "no group attached");
     }
 
     #[tokio::test]
