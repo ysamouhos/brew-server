@@ -820,7 +820,11 @@ sends `SUB_REGISTER`, `SUB_REREGISTER` or `SUB_AFFILIATE`, the server adds it
 to every running group call to the ISSI's groups that does not reach it yet,
 and sends it that call's `GROUP_TX` (in the connection's own message layout)
 before any further voice frame. Federation links, the talker's own connection
-and connections already in the call are skipped.
+and connections already in the call are skipped, except a Terminal connection
+whose ISSI joined a group it was not in before: it gets the call's `GROUP_TX`
+again even when it is already in the call (it may have been sent the call
+while not in the group, by broadcast routing or before leaving and rejoining
+the group in the same over, and dropped the header then).
 
 A target Basestation that registers the radio (forward registration, or the
 radio's own registration after an unannounced change) is then in the call

@@ -2,6 +2,16 @@
 
 All notable changes to brew-server, newest first.
 
+Version 1.22.43 (late entry for apps on a talkgroup change) changes:
+
+- **Late entry for apps on a talkgroup change.** A Terminal login (app)
+  that switches to a group with a call running gets the call's header
+  again, so it joins the call at once and not only at the next over. Before,
+  it only worked after a reconnect when the call had already been sent to
+  every connection (`route_without_affiliations` or
+  `fallback_broadcast_when_no_affiliations`) or when the app left the group
+  and came back within one over. Basestations are not affected.
+
 Version 1.22.42 (talkgroups in the station and radio popups of the map) changes:
 
 - **Map: the station popup shows its talkgroups.** The popup of a station
