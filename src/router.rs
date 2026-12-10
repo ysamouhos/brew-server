@@ -1190,14 +1190,24 @@ fn is_peer(inner: &Inner, client: ClientId) -> bool {
 /// one, gets a synthesized header). The caller sends them while it still
 /// holds the lock, so they go out ahead of any further frame of those calls.
 ///
+/// A Terminal (an app: one ISSI per connection) that is already a
+/// participant still gets the GROUP_TX for a group in `fresh` (one its ISSI
+/// was not in before this message): it was put in the call without being in
+/// the group (a call or pool leg sent to every connection, see
+/// `route_without_affiliations` / `fallback_broadcast_when_no_affiliations`,
+/// or a group it left and came back to within one over) and dropped the
+/// header then, so the voice that follows has no call to go to. A
+/// Basestation keeps a call's header itself and is left as it is.
+///
 /// Federation peer links are left out: they learn of calls by route and
 /// prune duplicates themselves.
-fn late_entry(inner: &mut Inner, client: ClientId, groups: &HashSet<u32>) -> Vec<(mpsc::UnboundedSender<Vec<u8>>, Vec<u8>)> {
+fn late_entry(inner: &mut Inner, client: ClientId, groups: &HashSet<u32>, fresh: &HashSet<u32>) -> Vec<(mpsc::UnboundedSender<Vec<u8>>, Vec<u8>)> {
     if groups.is_empty() || is_peer(inner, client) {
         return Vec::new();
     }
     let Some(c) = inner.clients.get(&client) else { return Vec::new() };
     let (tx, version) = (c.tx.clone(), c.forward_version());
+    let terminal = c.mode == ClientMode::Terminal;
     // A dispatch console is told an emergency call by its priority, as at call
     // set-up (`handle_group_tx`) and when the alarm is raised mid-call.
     let console = inner.consoles.contains(&client);
@@ -1208,7 +1218,11 @@ fn late_entry(inner: &mut Inner, client: ClientId, groups: &HashSet<u32>) -> Vec
         if call.kind != CallKind::Group || !groups.contains(&call.destination) {
             continue;
         }
-        if call.owner == client || call.peers.contains(&client) {
+        if call.owner == client {
+            continue;
+        }
+        let rejoin = call.peers.contains(&client);
+        if rejoin && !(terminal && fresh.contains(&call.destination)) {
             continue;
         }
         call.peers.insert(client);
@@ -1220,7 +1234,11 @@ fn late_entry(inner: &mut Inner, client: ClientId, groups: &HashSet<u32>) -> Vec
             header = with_emergency_priority(&header);
         }
         out.push((tx.clone(), protocol::adapt_to_version(&header, version).into_owned()));
-        info!(%client, uuid=%id, gssi=call.destination, src_issi=call.source_issi, "late entry: joined running group call");
+        if rejoin {
+            info!(%client, uuid=%id, gssi=call.destination, src_issi=call.source_issi, "late entry: terminal joined the group of a call it was already sent, header sent again");
+        } else {
+            info!(%client, uuid=%id, gssi=call.destination, src_issi=call.source_issi, "late entry: joined running group call");
+        }
     }
     out
 }
@@ -1364,10 +1382,16 @@ async fn handle_subscriber(state: &Arc<AppState>, source: ClientId, msg: Subscri
             .unwrap_or_default(),
         _ => HashSet::new(),
     };
+    // The groups this message put the ISSI in on this connection (all of
+    // them when it came from another connection or was not known).
+    let fresh: HashSet<u32> = match old.as_ref().filter(|o| o.client_id == source) {
+        Some(o) => joined.difference(&o.groups).copied().collect(),
+        None => joined.clone(),
+    };
     // Sent before the lock is released: a voice frame of the call can only be
     // routed to the new participant under the lock, so it cannot overtake
     // the header (an unbounded send never blocks).
-    for (tx, packet) in late_entry(&mut inner, source, &joined) {
+    for (tx, packet) in late_entry(&mut inner, source, &joined, &fresh) {
         let _ = tx.send(packet);
     }
     if let Some((from, Some(notice), _)) = &moved {
@@ -2713,6 +2737,104 @@ mod late_entry_tests {
             assert_eq!(drain(rx), vec![gt.clone(), voice(&id)]);
         }
         assert_eq!(state.inner.read().await.calls[&id].peers.len(), 10);
+    }
+
+    /// Every call goes to every connection (`route_without_affiliations`),
+    /// as on a server with that switch on.
+    fn broadcast_state() -> Arc<AppState> {
+        let mut config = crate::config::Config::default();
+        config.storage.enabled = false;
+        config.sms_center.enabled = false;
+        config.route_without_affiliations = true;
+        Arc::new(AppState::new(config, "test.toml".into()).0)
+    }
+
+    async fn terminal(state: &AppState) -> (ClientId, mpsc::UnboundedReceiver<Vec<u8>>) {
+        connect(state, ClientMode::Terminal, ConnVersion::V1).await
+    }
+
+    #[tokio::test]
+    async fn a_terminal_sent_a_broadcast_call_gets_its_header_again_on_joining_the_group() {
+        let state = broadcast_state();
+        let (a, _a_rx) = bts(&state).await;
+        let (app, mut app_rx) = terminal(&state).await;
+        sub(&state, app, SUB_REGISTER, 2320997, &[]).await;
+        sub(&state, app, SUB_AFFILIATE, 2320997, &[92]).await;
+        let (id, gt) = start_call(&state, a, 91, 0).await;
+        // The app is sent the call although it is not in 91 (and drops it).
+        assert_eq!(drain(&mut app_rx), vec![protocol::adapt_to_version(&gt, ConnVersion::V1).into_owned()]);
+        assert!(state.inner.read().await.calls[&id].peers.contains(&app));
+
+        // 92 → 91 within the over: the header again, then the voice.
+        sub(&state, app, SUB_DEAFFILIATE, 2320997, &[92]).await;
+        sub(&state, app, SUB_AFFILIATE, 2320997, &[91]).await;
+        handle_packet(state.clone(), a, voice(&id)).await;
+        assert_eq!(drain(&mut app_rx), vec![protocol::adapt_to_version(&gt, ConnVersion::V1).into_owned(), voice(&id)]);
+
+        // A repeated affiliation to a group it is already in sends nothing more.
+        sub(&state, app, SUB_AFFILIATE, 2320997, &[91]).await;
+        handle_packet(state.clone(), a, voice(&id)).await;
+        assert_eq!(drain(&mut app_rx), vec![voice(&id)]);
+    }
+
+    #[tokio::test]
+    async fn a_terminal_sent_a_broadcast_pool_leg_gets_its_header_on_joining_the_legs_group() {
+        let state = broadcast_state();
+        *state.pools.write().unwrap() = vec![crate::config::TalkgroupPoolConfig {
+            name: "Pool".into(), enabled: true, both_ways: true, groups: vec![91, 26200], ..Default::default()
+        }];
+        let (a, _a_rx) = bts(&state).await;
+        let (app, mut app_rx) = terminal(&state).await;
+        sub(&state, app, SUB_REGISTER, 2320997, &[]).await;
+        sub(&state, app, SUB_AFFILIATE, 2320997, &[92]).await;
+        let (id, _) = start_call(&state, a, 91, 0).await;
+        let leg = *state.inner.read().await.pools.legs.iter().find(|(_, o)| **o == id).expect("leg on 26200").0;
+        let leg_gt = state.inner.read().await.group_tx_raw[&leg].clone();
+        assert!(state.inner.read().await.calls[&leg].peers.contains(&app), "the leg went to every connection");
+        drain(&mut app_rx);
+
+        sub(&state, app, SUB_DEAFFILIATE, 2320997, &[92]).await;
+        sub(&state, app, SUB_AFFILIATE, 2320997, &[26200]).await;
+        let got = drain(&mut app_rx);
+        assert_eq!(got, vec![protocol::adapt_to_version(&leg_gt, ConnVersion::V1).into_owned()], "the leg's header, not the original call's");
+    }
+
+    #[tokio::test]
+    async fn a_terminal_switching_away_and_back_in_one_over_gets_the_header_again() {
+        let state = strict_state();
+        let (a, _a_rx) = bts(&state).await;
+        let (app, mut app_rx) = terminal(&state).await;
+        sub(&state, app, SUB_REGISTER, 2320997, &[]).await;
+        sub(&state, app, SUB_AFFILIATE, 2320997, &[91]).await;
+        let (id, gt) = start_call(&state, a, 91, 0).await;
+        let header = protocol::adapt_to_version(&gt, ConnVersion::V1).into_owned();
+        assert_eq!(drain(&mut app_rx), vec![header.clone()]);
+
+        // 91 → 92: still in the call's peers (voice keeps coming), no header.
+        sub(&state, app, SUB_DEAFFILIATE, 2320997, &[91]).await;
+        sub(&state, app, SUB_AFFILIATE, 2320997, &[92]).await;
+        handle_packet(state.clone(), a, voice(&id)).await;
+        assert_eq!(drain(&mut app_rx), vec![voice(&id)]);
+
+        // 92 → 91: the header again, ahead of the next voice frame.
+        sub(&state, app, SUB_DEAFFILIATE, 2320997, &[92]).await;
+        sub(&state, app, SUB_AFFILIATE, 2320997, &[91]).await;
+        handle_packet(state.clone(), a, voice(&id)).await;
+        assert_eq!(drain(&mut app_rx), vec![header, voice(&id)]);
+        assert_eq!(state.inner.read().await.calls[&id].peers.iter().filter(|p| **p == app).count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_basestation_sent_a_broadcast_call_gets_no_second_header() {
+        let state = broadcast_state();
+        let (a, _a_rx) = bts(&state).await;
+        let (b, mut b_rx) = bts(&state).await;
+        sub(&state, b, SUB_REGISTER, 7001, &[]).await;
+        let (id, gt) = start_call(&state, a, 91, 0).await;
+        assert_eq!(drain(&mut b_rx), vec![gt]);
+        sub(&state, b, SUB_AFFILIATE, 7001, &[91]).await;
+        handle_packet(state.clone(), a, voice(&id)).await;
+        assert_eq!(drain(&mut b_rx), vec![voice(&id)], "a station keeps the header itself");
     }
 }
 

@@ -18,6 +18,13 @@ yet, and sends it that call's `GROUP_TX`.
   can reach the new participant ahead of it.
 - Federation peer links are left to their routes. The talker's own connection
   and connections already in the call are skipped.
+- Except a Terminal (an app, one ISSI per connection) that joins a group it
+  was not in before: it gets the `GROUP_TX` again even if it is already in the
+  call. It can be there without being in the group (with
+  `route_without_affiliations` or `fallback_broadcast_when_no_affiliations`
+  every call and pool leg goes to every connection, or it left the group and
+  came back within one over) and has then dropped the header. A Basestation
+  keeps the header itself and gets no second one.
 
 This is also what an announced cell reselection between two Basestations
 needs: the target Basestation registers the ISSI and joins its call before the
