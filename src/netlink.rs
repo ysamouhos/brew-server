@@ -2903,6 +2903,94 @@ mod e2e {
     }
 
     #[tokio::test]
+    async fn statuses_never_cross_a_network_link() {
+        let (tp, tp_addr) = serve(base_config()).await;
+        let mut cfg = base_config();
+        cfg.multi_network.mcc = 901;
+        cfg.multi_network.mnc = 9999;
+        cfg.multi_network.networks.push(NetworkConfig {
+            name: "TP".into(), mcc: 901, mnc: 1234, remote_host: tp_addr.to_string(), bridge_issi: 9_000_001, reconnect_interval_seconds: 5,
+            forward_unknown: true, ..Default::default()
+        });
+        cfg.status.dispatch_issis = vec![9001];
+        let (main, main_addr) = serve(cfg).await;
+        run(main.clone()).await;
+        wait_until("link up", async || main.inner.read().await.netlinks.len() == 1).await;
+        // 10 stations, 25 radios; station 0 has the mni extension.
+        let mut stations = Vec::new();
+        let mut issi = 2_320_001;
+        for s in 0..10u32 {
+            let n = if s < 5 { 3 } else { 2 };
+            let radios: Vec<u32> = (0..n).map(|k| issi + k).collect();
+            issi += n;
+            let mut st = station(main_addr, &radios, &[2321]).await;
+            if s == 0 {
+                st.send(Message::Binary(protocol::build_service(protocol::SERVICE_BTS_INFO, r#"{"mcc":901,"mnc":9999,"cells":[],"capabilities":["mni"]}"#).into())).await.unwrap();
+                next_service(&mut st, protocol::SERVICE_NETWORKS, 2000).await.expect("networks");
+            }
+            stations.push(st);
+        }
+        wait_until("all radios registered", async || main.inner.read().await.subscribers.len() == 25).await;
+        let mut far = station(tp_addr, &[1234, 5678], &[909]).await;
+        stations[0].send(svc(protocol::SERVICE_MS_NETWORK, serde_json::json!({"issi": 2_320_050, "mcc": 901, "mnc": 1234}))).await.unwrap();
+        stations[0].send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_REGISTER, 2_320_050, &[]).into())).await.unwrap();
+        wait_until("visitor at TetraPack", async || tp.inner.read().await.subscribers.contains_key(&2_320_050)).await;
+        let reached_tp = async |to: u32| tp.inner.read().await.sds_routes.values().any(|r| r.destination == to);
+
+        // Out: a status to the dispatch address stays here completely, so
+        // does one named by the `status-msg` marker. Without the marker a
+        // status shows only in its payload: to a radio of the other network or
+        // to an ISSI nobody here has ("forward unknown targets" picks the
+        // link) the header may go, the status itself does not, and the
+        // dashboard names no network it went to. An SDS-TL short report
+        // (16 bits, 0x7C00-0x7FFF) goes where its text went.
+        send_sds(&mut stations[3], 2_320_010, 9001, &[0x80, 0x03]).await;
+        send_sds(&mut stations[3], 2_320_010, 200_999, &[0x80, 0x03]).await;
+        let plain = Uuid::new_v4();
+        stations[3].send(Message::Binary(protocol::build_short_transfer(&plain, 2_320_011, 1234).into())).await.unwrap();
+        stations[3].send(Message::Binary(protocol::build_sds_transfer_frame(&plain, 16, &[0x80, 0x04]).into())).await.unwrap();
+        let marked = Uuid::new_v4();
+        stations[4].send(svc(protocol::SERVICE_STATUS_MSG, serde_json::json!({"uuid": marked, "status": 0x8005}))).await.unwrap();
+        stations[4].send(Message::Binary(protocol::build_short_transfer(&marked, 2_320_013, 1234).into())).await.unwrap();
+        stations[4].send(Message::Binary(protocol::build_sds_transfer_frame(&marked, 16, &[0x80, 0x05]).into())).await.unwrap();
+        send_sds(&mut stations[3], 2_320_012, 1234, &[0x7C, 0x00]).await;
+        send_sds(&mut stations[3], 2_320_010, 5678, &[0x82, 0x04, 0x01, 0x01, b'H', b'i']).await;
+        let mut headers = Vec::new();
+        let mut payloads = Vec::new();
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(1500);
+        while let Ok(Some(Ok(Message::Binary(b)))) = tokio::time::timeout(deadline.saturating_duration_since(tokio::time::Instant::now()), far.next()).await {
+            match protocol::parse(&b) {
+                Ok(protocol::BrewMessage::Frame(f)) => payloads.push(f.data.clone()),
+                _ if b.len() >= 26 && b[0] == protocol::CLASS_CALL_CONTROL && b[1] == protocol::CALL_SHORT_TRANSFER => headers.push((u32::from_le_bytes(b[18..22].try_into().unwrap()), dest(&b))),
+                _ => {}
+            }
+        }
+        assert!(headers.contains(&(2_320_010, 5678)) && payloads.iter().any(|d| d.first() == Some(&0x82)), "the text SDS crosses");
+        assert!(headers.contains(&(2_320_012, 1234)) && payloads.contains(&vec![0x7C, 0x00]), "the short report crosses");
+        assert!(!payloads.iter().any(|d| d.len() == 2 && d[0] == 0x80), "no status crosses: {payloads:02X?}");
+        assert!(!headers.iter().any(|h| matches!(h, (_, 9001) | (2_320_013, _))), "named statuses and those to the dispatch address leave no header there: {headers:?}");
+        assert!(!reached_tp(9001).await, "the status to the dispatch address did not reach the other network");
+        let snap = main.monitor.snapshot(0, 0, 0).await;
+        assert!(snap.recent_sds.iter().find(|r| r.uuid == plain).is_some_and(|r| r.nets.to.is_empty()), "the dashboard names no network for the status");
+
+        // In: the status of a radio of the other network does not reach our
+        // visitor (its header alone is dropped by the station), a text does.
+        send_sds(&mut far, 1234, 2_320_050, &[0x80, 0x06]).await;
+        send_sds(&mut far, 5678, 2_320_050, &[0x82, 0x04, 0x01, 0x01, b'H', b'i']).await;
+        let mut payloads = Vec::new();
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(1500);
+        while let Ok(Some(Ok(Message::Binary(b)))) = tokio::time::timeout(deadline.saturating_duration_since(tokio::time::Instant::now()), stations[0].next()).await {
+            if let Ok(protocol::BrewMessage::Frame(f)) = protocol::parse(&b) { payloads.push(f.data.clone()); }
+        }
+        assert!(payloads.iter().any(|d| d.first() == Some(&0x82)), "the text SDS comes in");
+        assert!(!payloads.contains(&vec![0x80, 0x06]), "no status comes in: {payloads:02X?}");
+
+        // Between our own stations a status is delivered as before.
+        send_sds(&mut stations[3], 2_320_010, 2_320_001, &[0x80, 0x03]).await;
+        assert!(next_call(&mut stations[0], protocol::CALL_SHORT_TRANSFER, 2000).await.is_some_and(|x| (x.1, x.2) == (2_320_010, 2_320_001)), "local status still delivered");
+    }
+
+    #[tokio::test]
     async fn forwarding_an_unknown_target_to_this_same_server_stops_at_once() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

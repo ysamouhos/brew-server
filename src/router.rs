@@ -490,9 +490,14 @@ async fn handle_sds_header(state: &Arc<AppState>, source: ClientId, id: uuid::Uu
         }
     }
     targets.remove(&source);
+    // Statuses stay on this server: a status, and any SDS to an address this
+    // server takes statuses for (dispatch), never crosses a network link, in
+    // either direction. Status numbers mean something else in every network.
+    let own_address = crate::status_msg::is_own_address(state, destination);
+    let marked_status = crate::status_msg::is_marked(&inner, &id);
     // Nobody here: "forward unknown targets" of a linked network, if on.
     let mut forwarded = false;
-    if targets.is_empty() && !multi_network && !inner.group_clients.contains_key(&destination) {
+    if targets.is_empty() && !multi_network && !own_address && !marked_status && !inner.group_clients.contains_key(&destination) {
         if let Some(link) = crate::visitors::forward_unknown(state, &mut inner, source, source_issi, destination) {
             targets.insert(link);
             forwarded = true;
@@ -511,6 +516,18 @@ async fn handle_sds_header(state: &Arc<AppState>, source: ClientId, id: uuid::Uu
     // shows only in the payload, so the header waits for it.
     let from_no_lip = crate::netlink::lip_barred(state, &inner, source);
     let no_lip: HashSet<ClientId> = targets.iter().copied().filter(|t| crate::netlink::lip_barred(state, &inner, *t)).collect();
+    // A status: no link gets it. Named by `status-msg` or to a dispatch
+    // address, the header already stays here. Otherwise it shows only in the
+    // payload (16 bits), which then stays here; the header alone carries no
+    // status and the far end drops it (normal SDS are not held for this).
+    let from_status_link = crate::netlink::link_name(state, &inner, source).is_some();
+    let links: HashSet<ClientId> = targets.iter().copied().filter(|t| crate::netlink::link_name(state, &inner, *t).is_some()).collect();
+    let status_barred = own_address || marked_status;
+    if status_barred && !links.is_empty() {
+        targets.retain(|t| !links.contains(t));
+        info!(%source, uuid=%id, source_issi, destination, "status not passed across a network link");
+    }
+    let no_status = if status_barred { HashSet::new() } else { links };
     let hold = lip_only || from_no_lip || !no_lip.is_empty();
     // Always remember the UUID -> source ISSI mapping so a following
     // SDS_TRANSFER can be attributed (and its position decoded) even when the
@@ -521,17 +538,16 @@ async fn handle_sds_header(state: &Arc<AppState>, source: ClientId, id: uuid::Uu
     // SDS_TRANSFER carrying the payload arrives.
     // An address this server takes statuses for never registers, and a
     // status is not kept at all: it says how things are now.
-    let own_address = crate::status_msg::is_own_address(state, destination);
     let store_offline = !lip_only
         && !own_address
-        && !crate::status_msg::is_marked(&inner, &id)
+        && !marked_status
         && !multi_network
         && !forwarded
         && !from_barred_link
         && targets.is_empty()
         && !inner.group_clients.contains_key(&destination)
         && state.sms_center.wants(destination);
-    inner.sds_routes.insert(id, SdsRoute { source_client: source, targets: targets.clone(), source_issi, destination, created_at: Instant::now(), store_offline, lip_only, held_header: hold.then(|| raw.clone()), no_lip, from_no_lip });
+    inner.sds_routes.insert(id, SdsRoute { source_client: source, targets: targets.clone(), source_issi, destination, created_at: Instant::now(), store_offline, lip_only, held_header: hold.then(|| raw.clone()), no_lip, from_no_lip, no_status, from_status_link });
     if targets.is_empty() {
         drop(inner);
         if store_offline {
@@ -569,6 +585,7 @@ async fn handle_sds_transfer(state: &Arc<AppState>, source: ClientId, id: uuid::
     // Look up the route (stored by the SHORT_TRANSFER header, even when the SDS
     // was undeliverable) to recover the source ISSI and any delivery targets.
     let mut held_status: Vec<(mpsc::UnboundedSender<Vec<u8>>, Vec<u8>)> = Vec::new();
+    let unnoted: Vec<String>;
     let (source_issi, txs, store_for, held, destination) = {
         let mut inner = state.inner.write().await;
         let from_peer = is_peer(&inner, source);
@@ -582,6 +599,25 @@ async fn handle_sds_transfer(state: &Arc<AppState>, source: ClientId, id: uuid::
             }
             return;
         }
+        // A status (16 bits, see `handle_sds_header`) does not cross a link;
+        // the dashboard then shows no network it went to.
+        let mut barred_links = HashSet::new();
+        let status = matches!(protocol::parse(&raw), Ok(BrewMessage::Frame(ref f)) if crate::status_msg::is_status(f.length_bits, &f.data));
+        if let Some(r) = inner.sds_routes.get_mut(&id).filter(|r| r.source_client == source && status) {
+            if r.from_status_link {
+                let r = inner.sds_routes.remove(&id).expect("route present");
+                info!(%source, uuid=%id, source_issi = r.source_issi, destination = r.destination, "status from a network link dropped");
+                return;
+            }
+            if !r.no_status.is_empty() {
+                let barred = std::mem::take(&mut r.no_status);
+                r.targets.retain(|t| !barred.contains(t));
+                info!(%source, uuid=%id, source_issi = r.source_issi, destination = r.destination, "status not passed across a network link");
+                if r.targets.is_empty() { r.held_header = None; }
+                barred_links = barred;
+            }
+        }
+        unnoted = barred_links.iter().filter_map(|t| crate::netlink::link_name(state, &inner, *t)).collect();
         // "Forward LIP" off: a position report does not cross that link.
         let location = sds_pid(&raw).is_some_and(is_location_pid);
         if let Some(r) = inner.sds_routes.get_mut(&id).filter(|r| r.source_client == source && location) {
@@ -646,6 +682,7 @@ async fn handle_sds_transfer(state: &Arc<AppState>, source: ClientId, id: uuid::
         state.monitor.note_networks(id, from_net, to_nets).await;
     }
     for tx in &txs { let _ = tx.send(raw.clone()); }
+    if !unnoted.is_empty() { state.monitor.unnote_networks(id, &unnoted).await; }
     // The kind of SDS (text, position, WAP ...) for the dashboard: the
     // protocol identifier, first byte of the type 4 user data (ETSI TS 100
     // 392-2 clause 29.4.3.9).

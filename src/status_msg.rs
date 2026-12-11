@@ -59,6 +59,12 @@ pub fn is_answer(value: u16) -> bool { (0xFE00..=0xFE1F).contains(&value) }
 /// An SDS-TL short report (TS 100 392-2 table 14.72, clause 29.4.2.3): not a status.
 fn is_sds_tl(value: u16) -> bool { (0x7C00..=0x7FFF).contains(&value) }
 
+/// Whether an SDS payload is a status: 16 bits and not an SDS-TL short
+/// report (the report of a text SDS goes where the text went).
+pub fn is_status(length_bits: u16, data: &[u8]) -> bool {
+    length_bits == 16 && data.len() >= 2 && !is_sds_tl(u16::from_be_bytes([data[0], data[1]]))
+}
+
 /// What the reserved numbers mean, for the display (TS 100 392-2 table 14.72,
 /// TTR 001-01 table 11).
 pub fn reserved_name(value: u16) -> Option<&'static str> {
