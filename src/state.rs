@@ -158,6 +158,12 @@ pub struct SdsRoute {
     pub no_lip: HashSet<ClientId>,
     /// Came in over such a link: a LIP payload is dropped.
     pub from_no_lip: bool,
+    /// Links among the targets of an SDS not yet known to be a status: a
+    /// status payload does not go to them (the header is held until it shows).
+    pub no_status: HashSet<ClientId>,
+    /// Came in over a link and not yet known to be a status: a status
+    /// payload is dropped.
+    pub from_status_link: bool,
 }
 
 #[derive(Default)]

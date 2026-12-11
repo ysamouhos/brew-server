@@ -1334,6 +1334,7 @@ Basestation of the sender answers and sets `acked`. The server answers for
 its own addresses (`[status] sender_issi`, `dispatch_issis`), and with
 `0xFE05` when it can hand the status to nobody. Values `0xFE00` to `0xFE1F`
 and SDS-TL short reports (`0x7C00` to `0x7FFF`) are never answered.
+A status never crosses a Multi Network link (12b, docs/Multi-Network.md).
 
 **Apps (Terminal logins).** The server offers `status-msg` on the 101 of a
 Terminal upgrade too. An app has no `SERVICE_BTS_INFO`; it accepts the offer

@@ -176,6 +176,16 @@ identifier is in the payload, so the SDS header is held until it arrives.
 A report that stays here is still read for its position (map, APRS), also
 when it was addressed to an ISSI nobody here has.
 
+Statuses never cross a link, in either direction: status numbers mean
+something else in every network. A status to an address this server takes
+statuses for (`[status] sender_issi`, `dispatch_issis`) or one a station
+named with `status-msg` stays here completely, also when `forward_unknown`
+would hand its address to a network. An unnamed status (16 bit SDS, not an
+SDS-TL short report `0x7C00` to `0x7FFF`) shows only in the payload: SDS
+headers are not held for it, so its header may cross, the 16 bits do not
+(the far end drops a header without payload), and one coming from a link is
+dropped. Statuses between this server's own radios are not affected.
+
 A link speaks to the other network like a FlowStation with radios: every
 subscriber message carries the time (seconds and nanoseconds since 1970,
 after the ISSI), a radio already registered there is registered again with

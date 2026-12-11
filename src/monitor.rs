@@ -283,6 +283,12 @@ impl Monitor {
         }).await;
     }
 
+    /// Takes networks off the ones `uuid` went to: a status that stayed here
+    /// after its header was routed towards a link.
+    pub async fn unnote_networks(&self, uuid: Uuid, nets: &[String]) {
+        self.update_tag(uuid, |tag| tag.to.retain(|n| !nets.contains(n))).await;
+    }
+
     /// Notes when the station received the late SDS `uuid` (`sds-time`). Only
     /// for an SDS that reached this server within the last minute, with a
     /// time before that and at most a day back. True when it was taken.

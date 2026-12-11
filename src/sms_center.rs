@@ -489,6 +489,8 @@ async fn originate(state: &Arc<AppState>, client: ClientId, brew_uuid: Uuid, sou
                 held_header: None,
                 no_lip: HashSet::new(),
                 from_no_lip: false,
+                no_status: HashSet::new(),
+                from_status_link: false,
             },
         );
         tx

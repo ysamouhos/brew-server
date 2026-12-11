@@ -2,6 +2,13 @@
 
 All notable changes to brew-server, newest first.
 
+Version 1.22.44 (statuses stay on this server) changes:
+
+- **Statuses stay on this server.** A status never goes to another network
+  over a Multi Network link (TetraPack and the like), in either direction.
+  Before, a status to a dispatch address could go out there through
+  "forward unknown targets". Statuses between own radios are not affected.
+
 Version 1.22.43 (late entry for apps on a talkgroup change) changes:
 
 - **Late entry for apps on a talkgroup change.** A Terminal login (app)
