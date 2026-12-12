@@ -66,6 +66,15 @@ pub struct Visitors {
     /// `SERVICE_MS_NETWORK`): treated like a station with the capability
     /// (docs/Brew-Extensions.md 12b.6).
     terminals: HashSet<ClientId>,
+    /// (station, ISSI) -> the MNI `SERVICE_MS_NETWORK` named for the radio,
+    /// where it is neither this server's nor a linked network's. The radio
+    /// is one of this server's all the same (rule 1); the MNI only says
+    /// whose group a group it attached without a network is, see
+    /// [`own_group_note`].
+    unlinked: HashMap<(ClientId, u32), Mni>,
+    /// (station, ISSI, GSSI) -> the MNI `SERVICE_GROUP_NETWORK` named for a
+    /// group, where it is this server's own or one it has no link for.
+    unlinked_groups: HashMap<(ClientId, u32, u32), Mni>,
 }
 
 /// Loop guard of "forward unknown targets" (as `fedroute::CALL_DEDUP_WINDOW`).
@@ -96,15 +105,81 @@ fn adopt_terminal(state: &AppState, inner: &mut Inner, id: ClientId) -> bool {
 }
 
 /// A station of another network: it speaks the `mni` extension and every
-/// cell it announced broadcasts an MNI other than this server's own (a cell
-/// serving radios of another network through this server). Such a station
-/// only takes this server's group calls where a radio of this network that
-/// migrated there is in the group (an affiliation), never a broadcast.
-/// Without the extension, or without this server's MNI set, nothing changes.
+/// cell it announced broadcasts an MNI other than this server's own, at
+/// least one of them a linked network's (a cell serving radios of another
+/// network through this server). Such a station only takes this server's
+/// group calls where a radio of this network that migrated there is in the
+/// group (an affiliation), never a broadcast. Without the extension, or
+/// without this server's MNI set, nothing changes. A station whose cells
+/// broadcast an MNI this server has no link for is one of this network
+/// (see [`slot_of`] and [`own_group_note`]).
 pub fn other_network_station(state: &AppState, inner: &Inner, id: ClientId) -> bool {
     let cfg = state.networks.read().map(|c| (c.mcc, c.mnc)).unwrap_or_default();
     if cfg == (0, 0) || !has_capability(inner, id) { return false; }
-    inner.carriers.info(id).is_some_and(|i| !i.cells.is_empty() && i.cells.iter().all(|c| (c.key.mcc, c.key.mnc) != cfg))
+    inner.carriers.info(id).is_some_and(|i| {
+        !i.cells.is_empty()
+            && i.cells.iter().all(|c| (c.key.mcc, c.key.mnc) != cfg)
+            && i.cells.iter().any(|c| slot_of(state, Mni { mcc: c.key.mcc, mnc: c.key.mnc }).is_some())
+    })
+}
+
+/// The MNI station `id` broadcasts when this server takes it as its own
+/// network although the numbers differ: the station speaks `mni`, all its
+/// cells broadcast the same MNI, and that is neither this server's nor a
+/// linked network's (an operator's station with its own MNI on this server).
+pub fn unlinked_station_network(state: &AppState, inner: &Inner, id: ClientId) -> Option<Mni> {
+    let cfg = state.networks.read().map(|c| (c.mcc, c.mnc)).unwrap_or_default();
+    if cfg == (0, 0) || !has_capability(inner, id) { return None; }
+    let cells = &inner.carriers.info(id)?.cells;
+    let first = cells.first()?;
+    let mni = Mni { mcc: first.key.mcc, mnc: first.key.mnc };
+    ((mni.mcc, mni.mnc) != cfg && cells.iter().all(|c| (c.key.mcc, c.key.mnc) == (mni.mcc, mni.mnc)) && slot_of(state, mni).is_none()).then_some(mni)
+}
+
+/// `SERVICE_CALL_NETWORK` to send station `id` before `packet`, a `GROUP_TX`
+/// on a group of this network. A station takes a `GROUP_TX` without it as a
+/// group of the network this server named as its own (`SERVICE_NETWORKS`):
+/// on a cell of another MNI it plays that only on the (V)GSSI of radios that
+/// attached this server's group as such (migrated here, or with the group's
+/// network), else it drops it. Where this server takes the station's MNI as
+/// its own network (no link for it), a radio at home there that attached the
+/// group without a network is in the station's group of that number (TS 100
+/// 392-2 clause 16.8.7, GIAT 0), which is this server's group all the same.
+/// So the server names the group as the station's own when that is how the
+/// station's radios have it. `None`: nothing to say (any other station, a
+/// group of another network, another packet), or a radio there has the
+/// group as this server's: then the call goes as it always did, to the
+/// (V)GSSI, since a station plays a call on one address.
+pub fn own_group_note(state: &AppState, inner: &Inner, id: ClientId, packet: &[u8]) -> Option<Vec<u8>> {
+    let mni = unlinked_station_network(state, inner, id)?;
+    let dest = group_tx_own_group(packet)?;
+    attached_as(&inner.visitors, &inner.subscribers, id, dest, mni).then(|| group_note(mni, packet)).flatten()
+}
+
+/// The group of `packet` when it is a `GROUP_TX` on a group of this network.
+fn group_tx_own_group(packet: &[u8]) -> Option<u32> {
+    if packet.len() < 26 || packet[0] != protocol::CLASS_CALL_CONTROL || packet[1] != protocol::CALL_GROUP_TX { return None; }
+    let dest = u32::from_le_bytes(packet[22..26].try_into().ok()?);
+    (dest != 0 && split_alias(dest).is_none()).then_some(dest)
+}
+
+/// Whether the radios on `station` that are in `gssi` have it as a group of
+/// `mni` (the station's own MNI, one this server has no link for): the MNI
+/// `SERVICE_GROUP_NETWORK` named for the group, else the one
+/// `SERVICE_MS_NETWORK` named for the radio, else this server's. True with
+/// no radio in the group (a broadcast). False as soon as one radio has it as
+/// another network's group.
+pub fn attached_as(visitors: &Visitors, subscribers: &HashMap<u32, crate::state::Subscriber>, station: ClientId, gssi: u32, mni: Mni) -> bool {
+    subscribers.iter().filter(|(_, s)| s.client_id == station && s.groups.contains(&gssi)).all(|(issi, _)| {
+        visitors.unlinked_groups.get(&(station, *issi, gssi)).or_else(|| visitors.unlinked.get(&(station, *issi))) == Some(&mni)
+    })
+}
+
+/// The `SERVICE_CALL_NETWORK` of [`own_group_note`]: `packet`'s group as a
+/// group of `mni`.
+pub fn group_note(mni: Mni, packet: &[u8]) -> Option<Vec<u8>> {
+    let dest = group_tx_own_group(packet)?;
+    Some(build_call_network(&Uuid::from_slice(&packet[2..18]).ok()?, dest, mni))
 }
 
 /// Slot of the switched-on network with this MNI (`None`: this server's own
@@ -139,6 +214,13 @@ pub async fn handle_ms_network(state: &AppState, source: ClientId, json: &str) {
     if !has_capability(&inner, source) {
         debug!(%source, issi = m.issi, "MS network from a station without the mni capability ignored");
         return;
+    }
+    // Kept for `own_group_note`: an MNI that is neither ours nor linked.
+    let own = state.networks.read().map(|c| (c.mcc, c.mnc)).unwrap_or_default();
+    if slot.is_none() && (m.mcc, m.mnc) != (0, 0) && (m.mcc, m.mnc) != own && (inner.visitors.unlinked.len() < MAX_VISITORS || inner.visitors.unlinked.contains_key(&(source, m.issi))) {
+        inner.visitors.unlinked.insert((source, m.issi), Mni { mcc: m.mcc, mnc: m.mnc });
+    } else {
+        inner.visitors.unlinked.remove(&(source, m.issi));
     }
     match slot {
         Some(slot) => {
@@ -189,6 +271,15 @@ pub async fn handle_group_network(state: &AppState, source: ClientId, json: &str
             }
             continue;
         }
+        if !visitor && slot_of(state, Mni { mcc: g.mcc, mnc: g.mnc }).is_none() {
+            // This server's own network or one it has no link for: the
+            // group is one of ours (rule 1); kept for `own_group_note`.
+            if inner.visitors.unlinked_groups.len() < MAX_VISITORS || inner.visitors.unlinked_groups.contains_key(&(source, m.issi, g.gssi)) {
+                debug!(%source, issi = m.issi, gssi = g.gssi, mcc = g.mcc, mnc = g.mnc, "group network names no linked network; group is this network's");
+                inner.visitors.unlinked_groups.insert((source, m.issi, g.gssi), Mni { mcc: g.mcc, mnc: g.mnc });
+            }
+            continue;
+        }
         warn!(%source, issi = m.issi, gssi = g.gssi, mcc = g.mcc, mnc = g.mnc, "multi network: group of a third network not supported yet, ignored");
     }
 }
@@ -236,10 +327,19 @@ pub fn group_alias(inner: &Inner, source: ClientId, issi: u32, gssi: u32) -> u32
     inner.visitors.foreign.get(&(source, issi, gssi)).map_or(gssi, |slot| alias(*slot, gssi))
 }
 
+/// A radio left a group: the network `SERVICE_GROUP_NETWORK` named for it
+/// (where not a linked one) is forgotten, so attaching the cell's group of
+/// the same number later is not taken for it.
+pub fn forget_group(inner: &mut Inner, source: ClientId, issi: u32, gssi: u32) {
+    inner.visitors.unlinked_groups.remove(&(source, issi, gssi));
+}
+
 /// A radio left its station (deregistered, or the station went away): its
 /// groups of linked networks are forgotten.
 pub fn forget_foreign(inner: &mut Inner, source: ClientId, issi: Option<u32>) {
     inner.visitors.foreign.retain(|(s, i, _), _| *s != source || issi.is_some_and(|x| x != *i));
+    inner.visitors.unlinked.retain(|(s, i), _| *s != source || issi.is_some_and(|x| x != *i));
+    inner.visitors.unlinked_groups.retain(|(s, i, _), _| *s != source || issi.is_some_and(|x| x != *i));
 }
 
 /// Groups a registration keeps when the radio registers on connection `to` after `from`

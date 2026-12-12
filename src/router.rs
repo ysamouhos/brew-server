@@ -405,10 +405,14 @@ async fn handle_group_tx(state: &Arc<AppState>, source: ClientId, id: uuid::Uuid
     let raised = (emergency && gt.priority < EMERGENCY_PRIORITY).then(|| with_emergency_priority(&raw));
     let txs = targets.iter().filter_map(|cid| inner.clients.get(cid).map(|c| {
         let raise = raised.is_some() && (inner.consoles.contains(cid) || c.mode == ClientMode::Peer);
-        (c.tx.clone(), c.forward_version(), raise, c.mode == ClientMode::Network)
+        // A station with its own MNI that this server takes as its own
+        // network is told the group is its own (`visitors::own_group_note`).
+        let own = if bridged { None } else { crate::visitors::own_group_note(state, &inner, *cid, &raw) };
+        (c.tx.clone(), c.forward_version(), raise, c.mode == ClientMode::Network, own)
     })).collect::<Vec<_>>();
     drop(inner);
-    for (tx, version, raise, link) in txs {
+    for (tx, version, raise, link, own) in txs {
+        if let Some(n) = own { let _ = tx.send(n); }
         let packet = if raise { raised.as_deref().unwrap_or(&raw) } else { &raw };
         if bridged && !link {
             // A station: the group's own GSSI, with its network before it.
@@ -1241,7 +1245,7 @@ fn is_peer(inner: &Inner, client: ClientId) -> bool {
 ///
 /// Federation peer links are left out: they learn of calls by route and
 /// prune duplicates themselves.
-fn late_entry(inner: &mut Inner, client: ClientId, groups: &HashSet<u32>, fresh: &HashSet<u32>) -> Vec<(mpsc::UnboundedSender<Vec<u8>>, Vec<u8>)> {
+fn late_entry(state: &AppState, inner: &mut Inner, client: ClientId, groups: &HashSet<u32>, fresh: &HashSet<u32>) -> Vec<(mpsc::UnboundedSender<Vec<u8>>, Vec<u8>)> {
     if groups.is_empty() || is_peer(inner, client) {
         return Vec::new();
     }
@@ -1251,7 +1255,10 @@ fn late_entry(inner: &mut Inner, client: ClientId, groups: &HashSet<u32>, fresh:
     // A dispatch console is told an emergency call by its priority, as at call
     // set-up (`handle_group_tx`) and when the alarm is raised mid-call.
     let console = inner.consoles.contains(&client);
-    let Inner { calls, group_tx_raw, .. } = inner;
+    // A station with its own MNI that this server takes as its own network
+    // is told the group is its own (`visitors::own_group_note`).
+    let own = crate::visitors::unlinked_station_network(state, inner, client);
+    let Inner { calls, group_tx_raw, subscribers, visitors, .. } = inner;
     group_tx_raw.retain(|call_id, _| calls.contains_key(call_id));
     let mut out = Vec::new();
     for (id, call) in calls.iter_mut() {
@@ -1272,6 +1279,9 @@ fn late_entry(inner: &mut Inner, client: ClientId, groups: &HashSet<u32>, fresh:
             .unwrap_or_else(|| protocol::build_group_tx(id, call.source_issi, call.destination, call.priority));
         if console && call.priority >= EMERGENCY_PRIORITY {
             header = with_emergency_priority(&header);
+        }
+        if let Some(note) = own.filter(|m| crate::visitors::attached_as(visitors, subscribers, client, call.destination, *m)).and_then(|m| crate::visitors::group_note(m, &header)) {
+            out.push((tx.clone(), note));
         }
         out.push((tx.clone(), protocol::adapt_to_version(&header, version).into_owned()));
         if rejoin {
@@ -1387,6 +1397,7 @@ async fn handle_subscriber(state: &Arc<AppState>, source: ClientId, msg: Subscri
             for gssi in &msg.groups {
                 let a = crate::visitors::group_alias(&inner, source, msg.issi, *gssi);
                 sub.groups.remove(&a);
+                crate::visitors::forget_group(&mut inner, source, msg.issi, *gssi);
                 info!(%source, issi=msg.issi, gssi, "subscriber deaffiliated");
             }
             Some(sub)
@@ -1431,7 +1442,7 @@ async fn handle_subscriber(state: &Arc<AppState>, source: ClientId, msg: Subscri
     // Sent before the lock is released: a voice frame of the call can only be
     // routed to the new participant under the lock, so it cannot overtake
     // the header (an unbounded send never blocks).
-    for (tx, packet) in late_entry(&mut inner, source, &joined, &fresh) {
+    for (tx, packet) in late_entry(&state, &mut inner, source, &joined, &fresh) {
         let _ = tx.send(packet);
     }
     if let Some((from, Some(notice), _)) = &moved {

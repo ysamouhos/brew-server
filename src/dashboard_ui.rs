@@ -730,6 +730,7 @@ async function refreshFast(){
   }catch(e){ok=false;}
   $('live').className='pill'+(ok?'':' d');$('live').lastChild.textContent=ok?'Live':'Offline';
   if(['sip','sms','stm','ha'].includes(UI.page)&&can(UI.page))loadPageData(UI.page,false);
+  if(UI.page==='settings'&&D.who.admin&&D.apps)appsRefresh();
   $('emg').classList.toggle('on',D.emg.length>0);
   $('emg-list').innerHTML=D.emg.map(e=>`<span class="c">ISSI ${e.issi}${nameOf(e.issi)?' · '+esc(nameOf(e.issi)):''}${e.destination!=null?' → '+e.destination:''}${e.bts?' · '+esc(e.bts):''}${e.kind==='held'?`<span class="emg-held" title="No alarm and no emergency call right now. The radio stays in the list until its next ordinary call (PTT without emergency priority).">${e.ended?'ended by dispatch · ':''}radio still in emergency mode</span>`:''}${mayRadio()&&!e.remote?`<button class="emg-end" onclick="emgEnd(${e.issi})" title="End this emergency">End emergency</button>`:''}${mayRadio()&&e.kind==='held'?`<button class="emg-end" onclick="emgDismiss(${e.issi})" title="Take it off the list. Nothing is sent to the radio.">Dismiss</button>`:''}</span>`).join('');
   render();
@@ -793,6 +794,7 @@ async function csLookup(){
   for(const r of (D.regs||[]))add(r.issi);
   for(const i of ((D.smsc&&D.smsc.known)||[]))add(i);
   for(const m of ((D.smsc&&D.smsc.messages)||[])){add(m.source_issi);add(m.destination);}
+  if(D.apps)for(const i of appsIssis(D.apps))add(i);
   const ask=[...want].filter(i=>!(D.issi||{})[i]&&!CS_ASKED.has(i)).slice(0,500);
   if(!ask.length)return;
   try{const m=await getJ('/api/callsigns?issi='+ask.join(','));ask.forEach(i=>CS_ASKED.add(i));D.cs=Object.assign(D.cs||{},m);}catch(e){}
@@ -2973,7 +2975,7 @@ R.config=()=>{
     <select class="f" onchange="jumpSec(this.value);this.value=''" aria-label="Jump to section"><option value="">Jump to section…</option>${[...new Set(secs)].map(x=>`<option>${esc(x)}</option>`).join('')}</select>
     <button class="btn" onclick="if(!UI.rawDirty||confirm('Throw away your changes and load the file again?'))loadRaw()">Reload</button>
     <button class="btn pri" onclick="saveRaw()">Save and apply</button></div>
-   ${helpNote('cfg','Every setting of the server. <b>Save and apply</b> checks the text first; a mistake is shown and nothing is saved. Then the server restarts within a few seconds to apply it: running calls drop and stations reconnect by themselves, and you sign in again. Logins (Accounts), talkgroup pools (Routing) and the ISSI blacklist change without a restart on their own pages. With high availability on, apply the file from the High Availability page.')}
+   ${helpNote('cfg','Every setting of the server. <b>Save and apply</b> checks the text first; a mistake is shown and nothing is saved. Then the server restarts within a few seconds to apply it: running calls drop and stations reconnect by themselves, and you sign in again. Logins (Accounts), talkgroup pools (Routing), the ISSI blacklist and blocked apps change without a restart on their own pages. With high availability on, apply the file from the High Availability page.')}
    ${msgDiv('cfg-msg','padding:10px 18px')}
    <textarea class="cfg" id="cfg" spellcheck="false" autocapitalize="off" aria-label="Configuration file" oninput="UI.raw=this.value;UI.rawDirty=true">${esc(UI.raw)}</textarea></div>`;
 };
@@ -3017,7 +3019,7 @@ function loadPageData(p,first){
   if(p==='sms')set('smsc','/api/sms-center');
   if(p==='stm')set('stm','/api/status-messages');
   if(p==='ha'){set('ha','/api/ha');if(first&&D.who.admin)set('haCfg','/api/config/ha');}
-  if(p==='settings'&&first&&D.who.admin){set('dusers','/api/dashboard-users');set('blk','/api/config/blacklist');set('stun','/api/config/ms-disable');set('allow','/api/config/allowlist');set('btsLocs','/api/bts-locations?config_only=1');set('mapSet','/api/map');set('parrot','/api/parrot');set('emgSet','/api/emergencies/settings');}
+  if(p==='settings'&&first&&D.who.admin){set('dusers','/api/dashboard-users');set('blk','/api/config/blacklist');set('stun','/api/config/ms-disable');set('allow','/api/config/allowlist');set('apps','/api/config/blocked-apps');set('btsLocs','/api/bts-locations?config_only=1');set('mapSet','/api/map');set('parrot','/api/parrot');set('emgSet','/api/emergencies/settings');}
   if(t.length)Promise.all(t).then(()=>{if(UI.page===p)render(first);});
 }
 const adminOnly=what=>`<div class="card"><div class="empty">${what} is for admins. <button class="btn" onclick="openLogin(false)">Log in</button></div></div>`;
@@ -3407,6 +3409,7 @@ R.settings=()=>{
    <div class="card"><div class="ch"><h2>ISSI allow list</h2><span class="cnt">${a.issis.length}</span>${helpBtn('alw')}<span class="sp"></span><label style="display:flex;gap:10px;align-items:center;font-size:13px;font-weight:600">Enforce<button class="tog" role="switch" aria-checked="${!!a.enabled}" aria-label="Enforce the allow list" onclick="allowEnforce(this.getAttribute('aria-checked')!=='true')"></button></label></div>${helpNote('alw','The closed-network counterpart of the block list: while enforced, only the listed ISSIs may transmit to groups, make or receive individual calls, or send or receive SDS through this server, whichever station they are on. Any other radio is barred like a blocked one (SS-AL, LIP and emergency calls still pass, and it can still register). The block list applies on top. Applies at once, no restart.')}
     <div class="svc">${alState}</div>
     <div style="padding:14px 18px 4px">${cfBox('alw')}${a.issis.length?'':'<div class="mut" style="font-size:12.5px;margin-top:8px">No ISSI is on the allow list</div>'}</div>${msgDiv('al-msg','padding:12px 18px')}</div>
+   <div class="card" id="apps-card">${appsCardBody()}</div>
    <div class="card"><div class="ch"><h2>Station positions (static)</h2><span class="cnt">${l.length}</span>${helpBtn('btsl')}<span class="sp"></span><a data-go="accounts" href="#accounts">Accounts ›</a></div>${helpNote('btsl','Configured names and positions of stations by Brew login (<code>[bts_locations]</code>), shown on the map. A position a station reports over telemetry, or one relayed by another server, comes first. Usually set together with the login on the <a data-go="accounts" href="#accounts">Accounts</a> page. Saving restarts the server.')}
     <div class="tw"><table><thead><tr><th>Login</th><th>Name</th><th>Position</th><th></th></tr></thead><tbody>
     ${l.map(x=>`<tr><td class="m"><b>${esc(x.username)}</b></td><td>${esc(x.name)}</td><td class="m" style="font-size:12px">${(+x.lat).toFixed(4)}, ${(+x.lon).toFixed(4)}</td><td style="text-align:right"><button class="btn danger" onclick="btsLocDel('${esc(x.username)}')">Delete</button></td></tr>`).join('')||'<tr><td colspan="4" class="mut">No static station positions</td></tr>'}
@@ -3419,6 +3422,64 @@ R.settings=()=>{
    ${fleetMonSettingsCard()}
    ${usersCard()}`;
 };
+// Server settings: apps blocked by their User-Agent (live, admins only), with the honeypot.
+const appKinds=c=>[c.stations?`${c.stations} station${c.stations===1?'':'s'}`:'',c.terminals?`${c.terminals} terminal${c.terminals===1?'':'s'}`:'',c.peers?`${c.peers} server link${c.peers===1?'':'s'}`:''].filter(Boolean).join(' · ');
+const appConn=n=>((D.apps||{}).connected||[]).find(c=>c.name.toLowerCase()===String(n).toLowerCase());
+// A name inside an onclick: URI-encoded, the apostrophe too, so no name can end the string.
+const appArg=n=>`decodeURIComponent('${encodeURIComponent(n).replace(/'/g,'%27')}')`;
+// Who stood behind a blocked attempt: the Brew login it sent (checked against [auth]) and the ISSIs it registered.
+const APP_OUT={honeypot:'<span class="chip a">Honeypot</span>',refused:'<span class="chip w">403</span>',dropped:'<span class="chip d">Dropped</span>'};
+const APP_LS={ok:'password correct',['wrong password']:'wrong password',['unknown login']:'unknown login'};
+const appLogin=l=>l?`<b class="m">${esc(l.name)}</b>${APP_LS[l.state]?`<span class="sub">${esc(APP_LS[l.state])}</span>`:''}`:'';
+const appIssis=l=>(l||[]).map(i=>`<div>${issiCell(i)}</div>`).join('');
+const appWho=(ls,is)=>(ls&&ls.length?`<span class="sub">Login: ${ls.map(esc).join(', ')}</span>`:'')+(is&&is.length?`<span class="sub">ISSI: ${is.map(issiTxt).join(', ')}</span>`:'');
+function appsIssis(d){const s=new Set();(d.attempts||[]).forEach(a=>(a.issis||[]).forEach(i=>s.add(i)));(d.trapped||[]).forEach(t=>(t.issis||[]).forEach(i=>s.add(i)));return [...s];}
+function appsCardBody(){
+  const d=D.apps;
+  if(!d)return `<div class="ch"><h2>Blocked apps</h2></div><div class="empty">${D.appsErr?esc(D.appsErr):'Loading…'}</div>`;
+  const conn=d.connected.filter(c=>!c.blocked),hp=d.honeypot,held=d.trapped||[],att=d.attempts||[];
+  const v=UI.appIn||'';
+  return `<div class="ch"><h2>Blocked apps</h2><span class="cnt">${d.entries.length}</span>${helpBtn('apps')}<span class="sp"></span><label style="display:flex;gap:10px;align-items:center;font-size:13px;font-weight:600">Honeypot<button class="tog" role="switch" aria-checked="${!!hp}" aria-label="Send blocked apps to the honeypot" onclick="appsHoneypot(this.getAttribute('aria-checked')!=='true')"></button></label></div>${helpNote('apps','Apps that may not use this server, by the name in their User-Agent: the part before the "/". <code>TetraTerminal</code> blocks <code>TetraTerminal/1.4.2</code> and every other version of it; upper and lower case do not matter, and you can paste a whole User-Agent. A blocked app that is connected is dropped at once. <b>Honeypot</b> on: when it comes back it is let in as usual (also without a login), but the connection leads nowhere. Nothing it sends reaches the network, nothing reaches it, and it gets no error to retry on. Honeypot off: it gets <i>403 Forbidden</i>. <b>Unblock</b> lets it in again at once. This is about Brew connections (apps, stations, bridges, linked servers); the telemetry and control channels of stations are not affected. Every attempt is listed with the Brew login it sent (checked against <code>[auth]</code>: ok, wrong password or unknown login) and the ISSIs it registered. Applies at once, no restart (<code>[blocked_apps]</code>). Admins only.')}
+   <div class="svc">${hp?`<span class="chip a">Honeypot</span> A blocked app is let in to a dead end and sees no error.${held.length?` <b>${held.length}</b> connection${held.length===1?'':'s'} held now.`:''}`:'<span class="chip i">Refused</span> A blocked app gets <i>403 Forbidden</i> and keeps trying.'}</div>
+   <div class="tgadd"><input class="f" id="app-in" list="app-dl" maxlength="200" autocomplete="off" spellcheck="false" placeholder="App name or whole User-Agent, e.g. TetraTerminal/1.4.2" value="${esc(v)}" style="flex:1;min-width:200px" oninput="UI.appIn=this.value" onkeydown="if(event.key==='Enter')appsBlock(this.value)"><datalist id="app-dl">${conn.map(c=>`<option value="${esc(c.name)}">`).join('')}</datalist><button class="btn danger" onclick="appsBlock($('app-in').value)">Block</button></div>
+   <div class="tw"><table><thead><tr><th>App</th><th>Attempts</th><th class="hide-s">Last attempt</th><th></th></tr></thead><tbody>
+   ${d.entries.map(e=>`<tr><td><b>${esc(e.name)}</b><span class="sub">every version</span></td><td class="num">${e.attempts}${e.trapped?`<span class="sub">${e.trapped} in the honeypot now</span>`:''}${appWho(e.logins,e.issis)}</td><td class="m hide-s">${e.last_attempt_ms?tmd(e.last_attempt_ms):'<span class="mut">—</span>'}</td><td style="text-align:right"><button class="btn" onclick="appsSet(${appArg(e.name)},false)">Unblock</button></td></tr>`).join('')||'<tr><td colspan="4" class="mut">No app is blocked</td></tr>'}
+   </tbody></table></div>
+   ${held.length?`<div class="svc"><div class="l" style="margin-bottom:6px">In the honeypot now</div></div><div class="tw"><table><thead><tr><th>App</th><th>Login / ISSI</th><th class="hide-s">User-Agent</th><th class="hide-s">Address</th><th>Since</th></tr></thead><tbody>
+   ${held.map(t=>`<tr><td><b>${esc(t.name)}</b></td><td>${appLogin(t.login)}${appIssis(t.issis)}</td><td class="hide-s">${software(t.agent)}</td><td class="m hide-s">${esc(t.remote_addr)}</td><td>${ago(t.since_ms)}</td></tr>`).join('')}</tbody></table></div>`:''}
+   ${att.length?`<div class="svc"><div class="l" style="margin-bottom:6px">Recent attempts</div></div><div class="tw"><table><thead><tr><th>Time</th><th>App</th><th>Login</th><th>ISSI</th><th class="hide-s">Address</th><th>Result</th></tr></thead><tbody>
+   ${att.slice(0,30).map(a=>`<tr><td class="m">${tmd(a.at_ms)}</td><td><b>${esc(a.name)}</b><span class="sub">${esc(a.agent||'')}</span></td><td>${appLogin(a.login)||'<span class="mut">—</span>'}</td><td>${appIssis(a.issis)||'<span class="mut">—</span>'}</td><td class="m hide-s">${esc(a.remote_addr||'')}</td><td>${APP_OUT[a.outcome]||esc(a.outcome)}</td></tr>`).join('')}</tbody></table></div>`:''}
+   <div class="svc"><div class="l" style="margin-bottom:6px">Connected now</div></div><div class="tw"><table><thead><tr><th>App</th><th>Connections</th><th class="hide-s">Versions</th><th></th></tr></thead><tbody>
+   ${conn.map(c=>`<tr><td><b>${esc(c.name)}</b></td><td>${esc(appKinds(c))}</td><td class="hide-s">${c.agents.map(software).join('<br>')}</td><td style="text-align:right"><button class="btn danger" onclick="appsBlock(${appArg(c.name)})">Block</button></td></tr>`).join('')||'<tr><td colspan="4" class="mut">No app is connected</td></tr>'}
+   </tbody></table></div>${msgDiv('apps-msg','padding:12px 18px')}`;
+}
+// Only this card, on the live refresh, and never while its field has the focus.
+async function appsRefresh(){
+  if(!D.who.admin)return;
+  try{D.apps=await getJ('/api/config/blocked-apps');D.appsErr='';}catch(e){D.appsErr=e.message;}
+  const el=$('apps-card');if(el&&UI.page==='settings'&&!el.contains(document.activeElement))el.innerHTML=appsCardBody();
+}
+function appsBlock(raw){
+  const name=String(raw||'').split('/')[0].trim();
+  if(!name){setMsg('apps-msg','err','Enter the name of the app: the part of its User-Agent before the "/".');$('app-in').focus();return;}
+  const c=appConn(name);
+  const n=c?c.stations+c.terminals+c.peers:0;
+  if(c&&!confirm(`Block ${name}?\n\nIts ${n===1?'connection':n+' connections'} (${appKinds(c)}) ${n===1?'is':'are'} dropped now.`+(c.stations?`\n\nCareful: stations use this software. They lose this server until you unblock it.`:'')))return;
+  appsSet(name,true);
+}
+async function appsSet(name,blocked){
+  setMsg('apps-msg','mut',blocked?'Blocking…':'Unblocking…');
+  try{const r=await postJ('/api/config/blocked-apps',{name,blocked});
+    if(blocked){UI.appIn='';const i=$('app-in');if(i)i.value='';}
+    setMsg('apps-msg','ok',blocked?`${r.name} is blocked, every version.`+(r.closed?` ${r.closed} connection${r.closed===1?'':'s'} dropped.`:''):`${r.name} may connect again.`);
+  }catch(e){setMsg('apps-msg','err',e.message);}
+  await appsRefresh();
+}
+async function appsHoneypot(on){
+  try{await postJ('/api/config/blocked-apps/honeypot',{enabled:on});setMsg('apps-msg','ok',on?'Blocked apps go to the honeypot.':'Blocked apps get 403 Forbidden.');}
+  catch(e){setMsg('apps-msg','err',e.message);}
+  await appsRefresh();
+}
 // Server settings: the map's radio layer ([map], live, no restart).
 function mapSettingsCard(){
   const m=D.mapSet;if(!m||!m.settings)return '';const c=m.settings;
@@ -4065,5 +4126,18 @@ mod tests {
         assert!(radio.contains("dgnaCard(mr)") && radio.contains("KickMs") && radio.contains("AmbienceListen") && radio.contains("mayRadio()"));
         assert!(PAGE_HTML.contains("box('radioctl_manage','DGNA & Radio actions: send')"), "own right to send");
         assert!(PAGE_HTML.contains("<h2>Graphs and alarms</h2>") && !PAGE_HTML.contains("Fleet Control graphs and alarms"));
+    }
+    /// Blocked apps card: every attempt shows the login it sent and the
+    /// ISSIs it registered, with the call sign next to the ISSI.
+    #[test]
+    fn blocked_apps_show_login_and_issi_with_names() {
+        assert!(PAGE_HTML.contains("<div class=\"card\" id=\"apps-card\">${appsCardBody()}</div>"));
+        assert!(PAGE_HTML.contains("<th>Time</th><th>App</th><th>Login</th><th>ISSI</th>"), "recent attempts table");
+        assert!(PAGE_HTML.contains("<th>App</th><th>Login / ISSI</th>"), "honeypot table shows login and ISSI");
+        assert!(PAGE_HTML.contains("const appIssis=l=>(l||[]).map(i=>`<div>${issiCell(i)}</div>`).join('');"), "ISSI with its name");
+        assert!(PAGE_HTML.contains("if(D.apps)for(const i of appsIssis(D.apps))add(i);"), "call signs asked for the ISSIs of the attempts");
+        for name in ["const APP_OUT=", "const appLogin=", "const appWho=", "function appsIssis(", "function appsCardBody("] {
+            assert_eq!(PAGE_HTML.matches(name).count(), 1, "{name} once");
+        }
     }
 }

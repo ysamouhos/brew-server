@@ -244,10 +244,16 @@ type Out = Vec<(mpsc::UnboundedSender<Vec<u8>>, Vec<u8>)>;
 
 /// Queues `header` for connection `c`: a station gets a group of another
 /// network as that group's own GSSI with its network before it (`mni`).
-fn push_to(state: &AppState, c: &crate::state::Client, header: &[u8], out: &mut Out) {
+fn push_to(state: &AppState, inner: &Inner, cid: ClientId, header: &[u8], out: &mut Out) {
+    let Some(c) = inner.clients.get(&cid) else { return };
     if c.mode == ClientMode::Network {
         out.push((c.tx.clone(), protocol::adapt_to_version(header, c.forward_version()).into_owned()));
         return;
+    }
+    // A station with its own MNI that this server takes as its own network
+    // is told the group is its own (`visitors::own_group_note`).
+    if let Some(note) = crate::visitors::own_group_note(state, inner, cid, header) {
+        out.push((c.tx.clone(), note));
     }
     for p in crate::visitors::for_station(state, header) {
         out.push((c.tx.clone(), protocol::adapt_to_version(&p, c.forward_version()).into_owned()));
@@ -263,9 +269,7 @@ fn reannounce_leg(state: &AppState, inner: &mut Inner, leg: Uuid, gssi: u32, sou
     if let Some(x) = except { peers.remove(&x); }
     let header = protocol::build_group_tx(&leg, source_issi, gssi, priority);
     for cid in &peers {
-        if let Some(c) = inner.clients.get(cid) {
-            push_to(state, c, &header, out);
-        }
+        push_to(state, inner, *cid, &header, out);
     }
     if let Some(call) = inner.calls.get_mut(&leg) {
         call.owner = POOL_OWNER;
@@ -290,9 +294,7 @@ fn announce_answer(state: &AppState, inner: &mut Inner, origin: Uuid, leg: Uuid,
         audience.remove(&source);
         let header = protocol::build_group_tx(&origin, source_issi, gssi, priority);
         for cid in &audience {
-            if let Some(c) = inner.clients.get(cid) {
-                push_to(state, c, &header, out);
-            }
+            push_to(state, inner, *cid, &header, out);
         }
         call.touch();
         inner.group_tx_raw.insert(origin, header);
@@ -312,9 +314,7 @@ fn start_leg(state: &AppState, inner: &mut Inner, origin: Uuid, gssi: u32, out: 
     let peers = leg_targets(state, inner, gssi);
     let header = protocol::build_group_tx(&leg, run.source_issi, gssi, run.priority);
     for cid in &peers {
-        if let Some(c) = inner.clients.get(cid) {
-            push_to(state, c, &header, out);
-        }
+        push_to(state, inner, *cid, &header, out);
     }
     inner.calls.insert(leg, ActiveCall {
         kind: CallKind::Group,
