@@ -1172,7 +1172,23 @@ network than the server's own:
   it, else it drops it. The server, for its part, does not broadcast its own
   group calls (`route_without_affiliations`, the no-affiliation fallback) to
   a Basestation with the capability whose announced cells all carry another
-  MNI; such a Basestation gets them only through affiliations.
+  MNI, at least one of them a linked network's; such a Basestation gets them
+  only through affiliations.
+- Server → station, the Basestation's own MNI: where every cell the
+  Basestation announced broadcasts one MNI that is neither the server's own
+  nor a linked network's, the server takes that MNI as its own network (as
+  it does for the radios, 12b.2). Before a `GROUP_TX` on a group of its own
+  network (call set-up, late entry, talkgroup pool legs) it sends this
+  message with the group and that MNI when the Basestation's radios have
+  the group as that MNI's: for each radio there in the group, the MNI
+  `SERVICE_GROUP_NETWORK` named for the group, else the one
+  `SERVICE_MS_NETWORK` named for the radio, else the server's own. With no
+  radio in the group (a broadcast) it is sent too. As soon as one radio has
+  the group as the server's (a migrated radio on a (V)GSSI), nothing is
+  sent and the call goes as without this rule. The Basestation then plays
+  the call as its own group of that number instead of dropping it; it needs
+  nothing new for this: it is the rule above ("a group of the network this
+  cell broadcasts keeps its GSSI").
 - The other network may answer an over from here with `GROUP_IDLE` at once
   (TetraPack does). The server still sends the rest of the over and its own
   end there, so the call does not hang on the far side.

@@ -183,6 +183,31 @@ pub(crate) async fn brew_discovery(
     let (mut parts, _body) = request.into_parts();
     let request_uri = parts.uri.path().to_string();
 
+    let is_upgrade = parts.headers.get(header::UPGRADE).and_then(|v| v.to_str().ok())
+        .map(|v| v.eq_ignore_ascii_case("websocket")).unwrap_or(false);
+
+    // A blocked app (Server settings) never gets further than this: into the
+    // honeypot, or 403. With [auth] on it is asked for its login as anyone
+    // is; whatever it gives is taken and kept with the attempt.
+    let verdict = crate::app_block::verdict(&state, user_agent(&parts.headers));
+    if verdict != crate::app_block::Verdict::Admit {
+        let agent = user_agent(&parts.headers);
+        let login = if !is_upgrade && state.brew_auth_enabled() {
+            match blocked_login(&state, &parts.headers, &request_uri).await {
+                Some(login) => Some(login),
+                None => return digest_challenge(&state).await,
+            }
+        } else {
+            None
+        };
+        return match verdict {
+            crate::app_block::Verdict::Trap(entry) if is_upgrade => trap_upgrade(state, &mut parts, remote_addr, entry, None).await,
+            crate::app_block::Verdict::Trap(_) => honeypot_discovery(&state, login),
+            crate::app_block::Verdict::Refuse(entry) => crate::app_block::refuse(&state, &entry, agent, remote_addr, login),
+            crate::app_block::Verdict::Admit => unreachable!(),
+        };
+    }
+
     // `None` when the request announced no version at all.
     let seed_version = match check_brew_version(&parts.headers) {
         Ok(v) => parts.headers.contains_key(X_BREW_VERSION).then_some(v),
@@ -190,9 +215,6 @@ pub(crate) async fn brew_discovery(
     };
 
     let mode = brew_mode(&parts.headers);
-
-    let is_upgrade = parts.headers.get(header::UPGRADE).and_then(|v| v.to_str().ok())
-        .map(|v| v.eq_ignore_ascii_case("websocket")).unwrap_or(false);
 
     // Direct WS mode remains available only when Digest is disabled. A
     // Basestation announces its mode and version on the discovery GET and
@@ -249,6 +271,118 @@ pub(crate) async fn brew_discovery(
     ).into_response()
 }
 
+/// The login a blocked app gives on its discovery GET with `[auth]` on, and
+/// whether it is right; `None` while it has given none (it is then asked
+/// for one, as anyone is). Its password is never kept or shown.
+async fn blocked_login(state: &Arc<AppState>, headers: &HeaderMap, uri: &str) -> Option<crate::app_block::Login> {
+    let value = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok())?;
+    if !value.starts_with("Digest ") { return None; }
+    let name: String = parse_digest(value).get("username")?.chars().filter(|c| !c.is_control()).take(32).collect();
+    if name.is_empty() { return None; }
+    let known = state.logins.brew.read().is_ok_and(|u| u.contains_key(&name));
+    let state_txt = if verify_digest(state, headers, "GET", uri).await.is_some() {
+        "ok"
+    } else if known {
+        "wrong password"
+    } else {
+        "unknown login"
+    };
+    Some(crate::app_block::Login { name, state: state_txt })
+}
+
+/// The answer to a blocked app's discovery GET when it goes to the honeypot:
+/// the one any client gets, with a session path when `[auth]` is on (that
+/// path leads into the honeypot too; the login it gave is kept for it).
+fn honeypot_discovery(state: &AppState, login: Option<crate::app_block::Login>) -> Response {
+    let base = normalized_path(&state.config.websocket_path);
+    let path = if state.brew_auth_enabled() {
+        let token = Uuid::new_v4().simple().to_string();
+        if let Some(login) = login { state.app_block.hold_login(token.clone(), login, crate::telemetry::now_ms()); }
+        format!("{base}/session/{token}")
+    } else {
+        base
+    };
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "text/plain"),
+            (header::HeaderName::from_static("x-brew-version"), version_header_value()),
+        ],
+        path,
+    ).into_response()
+}
+
+/// The honeypot (see `app_block`): a blocked app's WebSocket upgrade is
+/// accepted like any other, but the connection is never attached, so
+/// nothing it sends reaches the network and nothing is sent to it.
+async fn trap_upgrade(state: Arc<AppState>, parts: &mut axum::http::request::Parts, remote_addr: SocketAddr, entry: String, login: Option<crate::app_block::Login>) -> Response {
+    let agent = user_agent(&parts.headers).unwrap_or_default().chars().take(120).collect::<String>();
+    match WebSocketUpgrade::from_request_parts(parts, &state).await {
+        Ok(ws) => {
+            let protocol = state.config.websocket_subprotocol.clone();
+            ws.protocols([protocol])
+                .on_upgrade(move |socket| honeypot_session(state, socket, remote_addr, entry, agent, login))
+                .into_response()
+        }
+        Err(rejection) => rejection.into_response(),
+    }
+}
+
+/// Holds a blocked app's connection: reads and drops what it sends (noting
+/// the ISSIs it registers, for the card), answers its pings, pings it as any
+/// link and closes once it is silent past the keepalive timeout, and lets it
+/// go once its entry is removed or the honeypot is switched off (it then
+/// comes back in properly, or gets 403).
+async fn honeypot_session(state: Arc<AppState>, socket: WebSocket, remote_addr: SocketAddr, entry: String, agent: String, login: Option<crate::app_block::Login>) {
+    let id = Uuid::new_v4();
+    let now = crate::telemetry::now_ms();
+    let attempt = state.app_block.record(&entry, &agent, remote_addr, login.clone(), Vec::new(), "honeypot", now);
+    let held = crate::app_block::Trapped { name: entry.clone(), agent: agent.clone(), remote_addr: remote_addr.to_string(), since_ms: now, login, issis: Vec::new(), attempt };
+    if !state.app_block.trap(id, held) {
+        debug!(%remote_addr, app = %entry, "honeypot full; connection dropped");
+        return;
+    }
+    debug!(%id, %remote_addr, app = %entry, "blocked app held in the honeypot");
+    let mut changes = state.app_block.subscribe();
+    // An entry removed between the upgrade and here lets it go at once.
+    changes.mark_changed();
+    let (mut ws_tx, mut ws_rx) = socket.split();
+    let keepalive = crate::federation::Keepalive::from_config(&state.config.federation);
+    let mut ping = keepalive.map(crate::federation::Keepalive::ping_timer);
+    let mut last_seen = tokio::time::Instant::now();
+    loop {
+        let silent = async {
+            match keepalive {
+                Some(k) => tokio::time::sleep_until(last_seen + k.timeout).await,
+                None => std::future::pending::<()>().await,
+            }
+        };
+        tokio::select! {
+            item = ws_rx.next() => match item {
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                // Dropped: nothing reaches the network. Only the ISSIs it
+                // registers are noted.
+                Some(Ok(Message::Binary(data))) => {
+                    last_seen = tokio::time::Instant::now();
+                    if let Ok(crate::protocol::BrewMessage::Subscriber(m)) = crate::protocol::parse(&data) {
+                        if matches!(m.msg_type, crate::protocol::SUB_REGISTER | crate::protocol::SUB_REREGISTER | crate::protocol::SUB_AFFILIATE) {
+                            state.app_block.note_issi(id, m.issi);
+                        }
+                    }
+                }
+                Some(Ok(_)) => last_seen = tokio::time::Instant::now(),
+            },
+            _ = silent => break,
+            _ = crate::federation::ping_due(&mut ping) => {
+                if ws_tx.send(Message::Ping(Default::default())).await.is_err() { break; }
+            }
+            _ = crate::app_block::until_released(&state, &mut changes, &agent) => break,
+        }
+    }
+    state.app_block.release(id);
+    debug!(%id, %remote_addr, app = %entry, "honeypot connection ended");
+}
+
 fn version_header_value() -> &'static str {
     // BREW_PROTOCOL_VERSION is a small constant; map it to a static string so it
     // can be used directly in the header array without allocation.
@@ -265,13 +399,29 @@ async fn brew_session_endpoint(
     request: Request<axum::body::Body>,
 ) -> Response {
     state.purge_ephemeral().await;
-    if !state.brew_auth_enabled() { return StatusCode::NOT_FOUND.into_response(); }
-    let valid = state.inner.read().await.auth_sessions.contains_key(&token);
-    if !valid { return StatusCode::UNAUTHORIZED.into_response(); }
-
     let (mut parts, _body) = request.into_parts();
     let is_upgrade = parts.headers.get(header::UPGRADE).and_then(|v| v.to_str().ok())
         .map(|v| v.eq_ignore_ascii_case("websocket")).unwrap_or(false);
+    // A blocked app: the honeypot's session path (from `honeypot_discovery`)
+    // or a real one, it goes no further. The login comes from its discovery.
+    let verdict = crate::app_block::verdict(&state, user_agent(&parts.headers));
+    if verdict != crate::app_block::Verdict::Admit {
+        let login = match state.app_block.take_login(&token, crate::telemetry::now_ms()) {
+            Some(login) => Some(login),
+            None => state.inner.write().await.auth_sessions.remove(&token)
+                .and_then(|(_, _, _, user)| user)
+                .map(|name| crate::app_block::Login { name, state: "ok" }),
+        };
+        return match verdict {
+            crate::app_block::Verdict::Trap(entry) if is_upgrade => trap_upgrade(state, &mut parts, remote_addr, entry, login).await,
+            crate::app_block::Verdict::Trap(_) => StatusCode::BAD_REQUEST.into_response(),
+            crate::app_block::Verdict::Refuse(entry) => crate::app_block::refuse(&state, &entry, user_agent(&parts.headers), remote_addr, login),
+            crate::app_block::Verdict::Admit => unreachable!(),
+        };
+    }
+    if !state.brew_auth_enabled() { return StatusCode::NOT_FOUND.into_response(); }
+    let valid = state.inner.read().await.auth_sessions.contains_key(&token);
+    if !valid { return StatusCode::UNAUTHORIZED.into_response(); }
     if !is_upgrade { return StatusCode::BAD_REQUEST.into_response(); }
 
     // Session URLs are single-use. The established WebSocket is the authenticated
@@ -471,6 +621,12 @@ async fn client_session(state: Arc<AppState>, socket: WebSocket, mode: ClientMod
     if console {
         state.inner.write().await.consoles.insert(id);
     }
+    // An app blocked while it is connected is closed at once (and comes back
+    // into the honeypot, or gets 403). Checked once right away too, in case
+    // it was blocked between the upgrade and here.
+    let mut app_changes = state.app_block.subscribe();
+    app_changes.mark_changed();
+    let app = agent.clone();
     if let Some(agent) = agent {
         state.inner.write().await.client_agents.insert(id, agent);
     }
@@ -499,7 +655,21 @@ async fn client_session(state: Arc<AppState>, socket: WebSocket, mode: ClientMod
     });
 
     loop {
-        let item = match crate::federation::next_frame(&mut ws_rx, keepalive).await {
+        let next = tokio::select! {
+            next = crate::federation::next_frame(&mut ws_rx, keepalive) => next,
+            entry = crate::app_block::until_refused(&state, &mut app_changes, app.as_deref()) => {
+                warn!(%id, %remote_addr, app = %entry, login = username.as_deref().unwrap_or(""), "connection of a blocked app closed");
+                // Kept for the card: who it was, and the ISSIs it had registered.
+                let mut issis: Vec<u32> = state.inner.read().await.subscribers.iter()
+                    .filter(|(_, s)| s.client_id == id).map(|(issi, _)| *issi).collect();
+                issis.sort_unstable();
+                issis.truncate(20);
+                let login = username.clone().map(|name| crate::app_block::Login { name, state: "ok" });
+                state.app_block.record(&entry, app.as_deref().unwrap_or_default(), remote_addr, login, issis, "dropped", crate::telemetry::now_ms());
+                break;
+            }
+        };
+        let item = match next {
             Ok(Some(item)) => item,
             Ok(None) => break,
             Err(_) => { warn!(%id, %remote_addr, "link silent past keepalive timeout; closing"); break; }
@@ -812,5 +982,202 @@ mod tests {
         // ...nor for a peer, which announces Peer on its own upgrade.
         discover("User-Agent: brew-server/1\r\nX-Brew-Mode: Peer\r\nX-Brew-Version: 1\r\n").await;
         assert_eq!(connect(Some("brew-server/1")).await, defaults);
+    }
+
+    /// A Brew listener for `state` on a free port, with the session route.
+    async fn listen(state: std::sync::Arc<super::AppState>) -> std::net::SocketAddr {
+        use super::{brew_discovery, brew_session_endpoint, get, SocketAddr};
+        let app = axum::Router::new()
+            .route("/brew", get(brew_discovery))
+            .route("/brew/session/{token}", get(brew_session_endpoint))
+            .with_state(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await });
+        addr
+    }
+
+    /// Status line and body of a plain GET with this User-Agent.
+    async fn http_get(addr: std::net::SocketAddr, path: &str, agent: &str) -> (String, String) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut http = tokio::net::TcpStream::connect(addr).await.unwrap();
+        http.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\nUser-Agent: {agent}\r\nX-Brew-Mode: Terminal\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+        let mut response = Vec::new();
+        http.read_to_end(&mut response).await.unwrap();
+        let text = String::from_utf8_lossy(&response).to_string();
+        let status = text.lines().next().unwrap_or_default().to_string();
+        let body = text.split("\r\n\r\n").nth(1).unwrap_or_default().to_string();
+        (status, body)
+    }
+
+    async fn ws(addr: std::net::SocketAddr, path: &str, agent: &str) -> Result<tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>, tokio_tungstenite::tungstenite::Error> {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut request = format!("ws://{addr}{path}").into_client_request().unwrap();
+        request.headers_mut().insert("User-Agent", agent.parse().unwrap());
+        request.headers_mut().insert("X-Brew-Mode", "Terminal".parse().unwrap());
+        tokio_tungstenite::connect_async(request).await.map(|(ws, _)| ws)
+    }
+
+    async fn eventually(what: &str, check: impl Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>>) {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !check().await {
+            assert!(tokio::time::Instant::now() < deadline, "timed out waiting: {what}");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Whether the server closed this connection (within a few seconds).
+    async fn closed_by_server<S: futures_util::Stream<Item = Result<tokio_tungstenite::tungstenite::Message, tokio_tungstenite::tungstenite::Error>> + Unpin>(ws: &mut S) -> bool {
+        use futures_util::StreamExt;
+        let wait = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                match ws.next().await {
+                    None | Some(Err(_)) | Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) => return,
+                    Some(Ok(_)) => {}
+                }
+            }
+        });
+        wait.await.is_ok()
+    }
+
+    #[tokio::test]
+    async fn a_blocked_app_is_closed_held_in_the_honeypot_and_let_back_in() {
+        use futures_util::SinkExt;
+        let state = super::AppState::for_test();
+        let addr = listen(state.clone()).await;
+        let clients = || { let s = state.clone(); Box::pin(async move { s.inner.read().await.clients.len() }) };
+
+        // Connected while it is still allowed, with a radio registered.
+        let mut before = ws(addr, "/brew", "TetraTerminal/1.4.2").await.unwrap();
+        let _other = ws(addr, "/brew", "TetraDispatch/1.0.0").await.unwrap();
+        eventually("both attached", || { let c = clients(); Box::pin(async move { c.await == 2 }) }).await;
+        before.send(tokio_tungstenite::tungstenite::Message::Binary(crate::protocol::build_subscriber_message(crate::protocol::SUB_REGISTER, 2320972, &[]).into())).await.unwrap();
+        eventually("registered", || { let s = state.clone(); Box::pin(async move { s.inner.read().await.subscribers.contains_key(&2320972) }) }).await;
+
+        // Blocked: closed at once, the other app stays.
+        state.app_block.set("TetraTerminal", true).unwrap();
+        assert!(closed_by_server(&mut before).await, "the blocked app's connection was closed");
+        eventually("only the other app left", || { let c = clients(); Box::pin(async move { c.await == 1 }) }).await;
+        // Kept for the card with the radio it had registered; a drop is not counted as an attempt.
+        let a = &state.app_block.attempts()[0];
+        assert_eq!((a.outcome, a.agent.as_str(), a.issis.clone(), a.login.clone()), ("dropped", "TetraTerminal/1.4.2", vec![2320972], None));
+        assert_eq!(state.app_block.refused("TetraTerminal").count, 0);
+        assert_eq!(state.inner.read().await.client_agents.values().cloned().collect::<Vec<_>>(), vec!["TetraDispatch/1.0.0"]);
+
+        // Any version comes back to an ordinary answer...
+        let (status, body) = http_get(addr, "/brew", "TetraTerminal/2.0 (Android 14)").await;
+        assert!(status.starts_with("HTTP/1.1 200"), "{status}");
+        assert_eq!(body, "/brew");
+        // ...and its upgrade is accepted, but it is never attached.
+        let mut trapped = ws(addr, "/brew", "TetraTerminal/2.0 (Android 14)").await.expect("the honeypot accepts the upgrade");
+        trapped.send(tokio_tungstenite::tungstenite::Message::Binary(vec![0u8; 16].into())).await.unwrap();
+        eventually("held in the honeypot", || { let s = state.clone(); Box::pin(async move { s.app_block.trapped().len() == 1 }) }).await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(clients().await, 1, "a honeypot connection is never a client");
+        let t = &state.app_block.trapped()[0];
+        assert_eq!((t.name.as_str(), t.agent.as_str()), ("TetraTerminal", "TetraTerminal/2.0 (Android 14)"));
+        // The discovery GET in front of it is not counted, the upgrade is.
+        assert_eq!(state.app_block.refused("TetraTerminal").count, 1);
+
+        // Unblocked: the honeypot lets it go, and it comes back in properly.
+        state.app_block.set("TetraTerminal", false).unwrap();
+        assert!(closed_by_server(&mut trapped).await, "the honeypot connection was closed");
+        eventually("honeypot empty", || { let s = state.clone(); Box::pin(async move { s.app_block.trapped().is_empty() }) }).await;
+        let _back = ws(addr, "/brew", "TetraTerminal/2.0").await.unwrap();
+        eventually("attached again", || { let c = clients(); Box::pin(async move { c.await == 2 }) }).await;
+    }
+
+    #[tokio::test]
+    async fn without_the_honeypot_a_blocked_app_gets_403() {
+        let state = super::AppState::for_test();
+        let addr = listen(state.clone()).await;
+        state.app_block.set("TetraTerminal/1.0", true).unwrap();
+        state.app_block.set_honeypot(false);
+
+        let (status, _) = http_get(addr, "/brew", "tetraterminal/3.1").await;
+        assert!(status.starts_with("HTTP/1.1 403"), "{status}");
+        match ws(addr, "/brew", "TetraTerminal/3.1").await {
+            Err(tokio_tungstenite::tungstenite::Error::Http(r)) => assert_eq!(r.status(), 403),
+            other => panic!("expected 403, got {:?}", other.map(|_| ())),
+        }
+        assert_eq!(state.app_block.refused("TetraTerminal").count, 2);
+        assert!(state.app_block.trapped().is_empty());
+        assert!(state.inner.read().await.clients.is_empty());
+        // Another app is not affected.
+        let (status, _) = http_get(addr, "/brew", "TetraTerminalPro/1.0").await;
+        assert!(status.starts_with("HTTP/1.1 200"), "{status}");
+    }
+
+    /// Status line, the WWW-Authenticate value and body of a GET with this
+    /// User-Agent and, when given, this Authorization.
+    async fn http_get_auth(addr: std::net::SocketAddr, path: &str, agent: &str, authorization: Option<&str>) -> (String, String, String) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut http = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let auth = authorization.map(|a| format!("Authorization: {a}\r\n")).unwrap_or_default();
+        http.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\nUser-Agent: {agent}\r\nX-Brew-Mode: Terminal\r\n{auth}Connection: close\r\n\r\n").as_bytes()).await.unwrap();
+        let mut response = Vec::new();
+        http.read_to_end(&mut response).await.unwrap();
+        let text = String::from_utf8_lossy(&response).to_string();
+        let status = text.lines().next().unwrap_or_default().to_string();
+        let challenge = text.lines().find_map(|l| l.strip_prefix("www-authenticate: ").or_else(|| l.strip_prefix("WWW-Authenticate: "))).unwrap_or_default().to_string();
+        let body = text.split("\r\n\r\n").nth(1).unwrap_or_default().to_string();
+        (status, challenge, body)
+    }
+
+    /// Discovery as a Brew client with a login does it: asked, then answered.
+    async fn discover_with_login(addr: std::net::SocketAddr, agent: &str, user: &str, password: &str) -> (String, String) {
+        let (status, challenge, _) = http_get_auth(addr, "/brew", agent, None).await;
+        assert!(status.starts_with("HTTP/1.1 401"), "asked for a login first: {status}");
+        let challenge = crate::sip::auth::parse_params(&challenge);
+        let authz = crate::sip::auth::build_authorization(&challenge, user, password, "GET", "/brew", "0a4f113b", 1);
+        let (status, _, body) = http_get_auth(addr, "/brew", agent, Some(&authz)).await;
+        (status, body)
+    }
+
+    #[tokio::test]
+    async fn with_a_login_required_the_honeypot_takes_any_login_and_keeps_it() {
+        use futures_util::SinkExt;
+        let state = super::AppState::for_test();
+        state.brew_auth.store(true, std::sync::atomic::Ordering::SeqCst);
+        state.logins.brew.write().unwrap().insert("2320972".into(), "right".into());
+        let addr = listen(state.clone()).await;
+        state.app_block.set("TetraTerminal", true).unwrap();
+
+        // An allowed app is asked for its login as before.
+        let (status, _) = http_get(addr, "/brew", "TetraDispatch/1.0.0").await;
+        assert!(status.starts_with("HTTP/1.1 401"), "{status}");
+        // The blocked one is asked too, and a wrong password gets it a session path all the same.
+        let (status, path) = discover_with_login(addr, "TetraTerminal/1.4.2", "2320972", "wrong").await;
+        assert!(status.starts_with("HTTP/1.1 200"), "{status}");
+        assert!(path.starts_with("/brew/session/") && path.len() > 20, "{path}");
+        let mut trapped = ws(addr, &path, "TetraTerminal/1.4.2").await.expect("accepted into the honeypot");
+        eventually("held in the honeypot", || { let s = state.clone(); Box::pin(async move { s.app_block.trapped().len() == 1 }) }).await;
+        assert!(state.inner.read().await.clients.is_empty());
+        // What it registers is noted, and goes nowhere.
+        trapped.send(tokio_tungstenite::tungstenite::Message::Binary(crate::protocol::build_subscriber_message(crate::protocol::SUB_REGISTER, 2320972, &[]).into())).await.unwrap();
+        trapped.send(tokio_tungstenite::tungstenite::Message::Binary(crate::protocol::build_subscriber_message(crate::protocol::SUB_AFFILIATE, 2320972, &[2321]).into())).await.unwrap();
+        eventually("its ISSI noted", || { let s = state.clone(); Box::pin(async move { s.app_block.trapped().first().is_some_and(|t| t.issis == vec![2320972]) }) }).await;
+        assert!(state.inner.read().await.subscribers.is_empty(), "never registered for real");
+        let a = &state.app_block.attempts()[0];
+        assert_eq!((a.outcome, a.issis.clone()), ("honeypot", vec![2320972]));
+        assert_eq!(a.login, Some(crate::app_block::Login { name: "2320972".into(), state: "wrong password" }));
+        // The same made-up path is no way in for anyone else.
+        match ws(addr, &path, "TetraDispatch/1.0.0").await {
+            Err(tokio_tungstenite::tungstenite::Error::Http(r)) => assert_eq!(r.status(), 401),
+            other => panic!("expected 401, got {:?}", other.map(|_| ())),
+        }
+
+        // Switching the honeypot off lets the held connection go; it then gets
+        // 403 once it has given its login, which is kept too.
+        state.app_block.set_honeypot(false);
+        eventually("honeypot empty", || { let s = state.clone(); Box::pin(async move { s.app_block.trapped().is_empty() }) }).await;
+        let (status, _) = discover_with_login(addr, "TetraTerminal/1.4.2", "2320972", "right").await;
+        assert!(status.starts_with("HTTP/1.1 403"), "{status}");
+        let (status, _) = discover_with_login(addr, "TetraTerminal/1.4.2", "7777777", "any").await;
+        assert!(status.starts_with("HTTP/1.1 403"), "{status}");
+        let a = state.app_block.attempts();
+        assert_eq!((a[0].outcome, a[0].login.clone()), ("refused", Some(crate::app_block::Login { name: "7777777".into(), state: "unknown login" })));
+        assert_eq!((a[1].outcome, a[1].login.clone()), ("refused", Some(crate::app_block::Login { name: "2320972".into(), state: "ok" })));
+        assert_eq!(state.app_block.refused("TetraTerminal").count, 3);
     }
 }

@@ -95,13 +95,11 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/config/sip/routes", axum::routing::post(upsert_sip_route))
         .route("/api/config/sip/routes/{name}", axum::routing::delete(delete_sip_route))
         .route("/api/config/bts-locations/{username}", axum::routing::post(upsert_bts_location).delete(delete_bts_location))
-        .route("/api/config/blacklist", get(blacklist_get))
-        .route("/api/config/blacklist/{issi}", axum::routing::post(blacklist_add).delete(blacklist_remove))
-        .route("/api/config/ms-disable", get(ms_disable_get))
-        .route("/api/config/ms-disable/{issi}", axum::routing::post(ms_disable_add).delete(ms_disable_remove))
         .route("/api/config/allowlist", get(allowlist_get))
         .route("/api/config/allowlist/enabled", axum::routing::put(allowlist_set_enabled))
         .route("/api/config/allowlist/{issi}", axum::routing::post(allowlist_add).delete(allowlist_remove))
+        .route("/api/config/blocked-apps", get(crate::app_block::api_get).post(crate::app_block::api_set))
+        .route("/api/config/blocked-apps/honeypot", axum::routing::post(crate::app_block::api_honeypot))
         .route("/api/sms-center/{id}", axum::routing::delete(sms_center_delete))
         .route("/api/pools/save", axum::routing::post(crate::routing_api::pools_put))
         .route("/api/networks", get(crate::routing_api::networks_get))
@@ -188,6 +186,12 @@ fn app(state: Arc<AppState>) -> Router {
         // DGNA & Radio actions (and the old Restart / Shut down for Fleet
         // Control): the handlers check the right per command.
         .route("/api/control/{id}", axum::routing::post(control_command))
+        // Stun / unstun (ms-disable) and the block list: seen on the Radios page and in the
+        // Directory, changed with "DGNA & Radio actions: send".
+        .route("/api/config/ms-disable", get(ms_disable_get))
+        .route("/api/config/ms-disable/{issi}", axum::routing::post(ms_disable_add).delete(ms_disable_remove))
+        .route("/api/config/blacklist", get(blacklist_get))
+        .route("/api/config/blacklist/{issi}", axum::routing::post(blacklist_add).delete(blacklist_remove))
         .route("/api/dgna", axum::routing::post(crate::routing_api::dgna))
         .route("/api/dgna/assignments", get(crate::dgna_registry::assignments))
         .route("/api/dgna/forget", axum::routing::post(crate::dgna_registry::forget))
@@ -330,6 +334,10 @@ fn need(path: &str) -> Need {
     if ANY.contains(&path) {
         return Need::Any;
     }
+    // Stun / unstun a radio or block it at the server: a radio action like kick or DGNA.
+    if path.starts_with("/api/config/ms-disable/") || path.starts_with("/api/config/blacklist/") {
+        return Need::Pages(&["radioctl_manage"]);
+    }
     // A station command: radio actions or Restart / Shut down (see `control_command`).
     if path.starts_with("/api/control/") {
         return Need::Pages(&["radioctl_manage", "fleet_manage"]);
@@ -344,6 +352,8 @@ fn need(path: &str) -> Need {
         "/telemetry-sds" => &["tsds"],
         "/api/radios" => &["overview", "radios", "routing", "issis", "roaming", "radioctl"],
         "/api/control" => &["radioctl", "fleet"],
+        // The lists of stunned and blocked radios are shown on the Radios page and in the Directory.
+        "/api/config/ms-disable" | "/api/config/blacklist" => &["radios", "issis", "radioctl"],
         // Same right as "Clear emergency" towards a station (`emergency_clear`).
         "/api/emergencies/clear" | "/api/emergencies/dismiss" => &["radioctl_manage"],
         "/api/dgna" | "/api/dgna/forget" => &["radioctl_manage"],
@@ -380,7 +390,7 @@ fn allowed(a: &crate::dash_users::Access, needed: Need) -> bool {
 /// The read routes the new dashboard polls, for `whoami` (`allowed`).
 const POLLED: &[&str] = &[
     "/api/status", "/api/connections", "/api/telemetry", "/api/radios", "/api/rssi", "/api/ms-cells", "/api/registrations",
-    "/api/positions", "/api/bts-locations", "/api/group-access", "/api/accounts", "/api/sip", "/api/sip/config", "/api/sms-center", "/api/status-messages",
+    "/api/positions", "/api/bts-locations", "/api/group-access", "/api/accounts", "/api/sip", "/api/sip/config", "/api/sms-center", "/api/status-messages", "/api/config/ms-disable", "/api/config/blacklist",
     "/api/control", "/api/networks", "/api/fleet", "/api/dgna/assignments",
 ];
 
@@ -3334,6 +3344,13 @@ mod tests {
         assert_eq!(need("/api/dgna/forget"), Need::Pages(&["radioctl_manage"]), "forgetting a DGNA entry needs the send right");
         assert_eq!(need("/api/dgna/assignments"), Need::Pages(&["radioctl"]));
         assert_eq!(need("/api/control/bs1"), Need::Pages(&["radioctl_manage", "fleet_manage"]));
+        // Stun and the block list are radio actions on the Radios page; the allow list stays with the admins.
+        for list in ["/api/config/ms-disable", "/api/config/blacklist"] {
+            assert_eq!(need(list), Need::Pages(&["radios", "issis", "radioctl"]), "{list}");
+            assert_eq!(need(&format!("{list}/2320001")), Need::Pages(&["radioctl_manage"]), "{list}");
+        }
+        assert_eq!(need("/api/config/allowlist"), Need::Admin);
+        assert_eq!(need("/api/config/allowlist/2320001"), Need::Admin);
         assert!(match need("/api/radios") { Need::Pages(p) => p.contains(&"radioctl"), _ => false }, "the DGNA list of radios");
         let user = |pages: &[&str]| crate::dash_users::Access { user: Some("bob".into()), admin: false, pages: pages.iter().map(|p| p.to_string()).collect(), auth: true };
         let kick = ControlCommand::KickMs { issi: 4013 };

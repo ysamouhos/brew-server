@@ -2450,9 +2450,13 @@ mod e2e {
 
     #[tokio::test]
     async fn own_group_calls_are_not_broadcast_to_a_station_of_another_network() {
+        let (_tp, tp_addr) = serve(base_config()).await;
         let mut cfg = base_config();
         cfg.multi_network.mcc = 901;
         cfg.multi_network.mnc = 9999;
+        cfg.multi_network.networks.push(NetworkConfig {
+            name: "TP".into(), mcc: 901, mnc: 1638, remote_host: tp_addr.to_string(), bridge_issi: 9_000_001, reconnect_interval_seconds: 5, ..Default::default()
+        });
         let (main, main_addr) = serve(cfg).await;
         run(main.clone()).await;
         let mut classic = station(main_addr, &[2_320_010], &[]).await;
@@ -2482,6 +2486,139 @@ mod e2e {
         let id = Uuid::new_v4();
         app.send(Message::Binary(protocol::build_group_tx(&id, 2_320_001, 9, 0).into())).await.unwrap();
         assert_eq!(next_group_tx(&mut via, 2000).await.map(|g| g.0), Some(id));
+    }
+
+    /// Next `SERVICE_CALL_NETWORK` or `GROUP_TX` a station gets within `ms`:
+    /// the note's JSON, or the call id of the `GROUP_TX`.
+    async fn next_note_or_group_tx(ws: &mut Ws, ms: u64) -> Option<Result<serde_json::Value, Uuid>> {
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(ms);
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let Ok(Some(Ok(msg))) = tokio::time::timeout(left, ws.next()).await else { return None };
+            if let Message::Binary(b) = msg {
+                if is_group_tx(&b) { return Some(Err(call_id(&b).unwrap())); }
+                if b.len() > 2 && b[0] == protocol::CLASS_SERVICE && b[1] == protocol::SERVICE_CALL_NETWORK {
+                    return serde_json::from_str(String::from_utf8_lossy(&b[2..]).trim_end_matches('\0')).ok().map(Ok);
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_station_with_an_unlinked_mni_gets_this_networks_group_calls_as_its_radios_have_the_group() {
+        // Field 2026-12-12: a station on 901/1234 at a server on 901/9999 with no
+        // link for 1234. Its own calls on TG 9 reached everybody (the server takes
+        // an unlinked MNI as its own network), the server's calls on TG 9 were
+        // dropped by the station: without a note it took them as 901/9999's group 9,
+        // and its radios, at home on 901/1234, are in 901/1234's group 9.
+        let (_tp, tp_addr) = serve(base_config()).await;
+        let mut cfg = base_config();
+        cfg.multi_network.mcc = 901;
+        cfg.multi_network.mnc = 9999;
+        cfg.multi_network.networks.push(NetworkConfig {
+            name: "TP".into(), mcc: 901, mnc: 1638, remote_host: tp_addr.to_string(), bridge_issi: 9_000_001, reconnect_interval_seconds: 5, ..Default::default()
+        });
+        let (main, main_addr) = serve(cfg).await;
+        run(main.clone()).await;
+        let mut own = station(main_addr, &[2_320_020], &[]).await;
+        own.send(Message::Binary(protocol::build_service(protocol::SERVICE_BTS_INFO, r#"{"mcc":901,"mnc":9999,"cells":[{"carrier":1528,"carrier_ext":268,"location_area":2}],"capabilities":["mni"]}"#).into())).await.unwrap();
+        // The station names its radios with its network, as FlowStation does.
+        let mut guest = station(main_addr, &[], &[]).await;
+        guest.send(Message::Binary(protocol::build_service(protocol::SERVICE_BTS_INFO, r#"{"mcc":901,"mnc":1234,"cells":[{"carrier":1557,"carrier_ext":268,"location_area":922}],"capabilities":["mni"]}"#).into())).await.unwrap();
+        guest.send(svc(protocol::SERVICE_MS_NETWORK, serde_json::json!({"issi": 9_092_202, "mcc": 901, "mnc": 1234}))).await.unwrap();
+        guest.send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_REGISTER, 9_092_202, &[]).into())).await.unwrap();
+        let mut app = station(main_addr, &[2_320_001], &[]).await;
+        wait_until("stations announced", async || main.inner.read().await.carriers.announcements().count() == 2).await;
+        wait_until("radios registered", async || main.inner.read().await.subscribers.len() == 3).await;
+        let note_for = |id: Uuid, gssi: u32| serde_json::json!({"uuid": id.to_string(), "group": {"gssi": gssi, "mcc": 901, "mnc": 1234}});
+        let in_group = async |issi: u32, gssi: u32| main.inner.read().await.subscribers.get(&issi).is_some_and(|s| s.groups.contains(&gssi));
+        let call = async |app: &mut Ws, gssi: u32| {
+            let id = Uuid::new_v4();
+            app.send(Message::Binary(protocol::build_group_tx(&id, 2_320_001, gssi, 0).into())).await.unwrap();
+            id
+        };
+        let end = async |app: &mut Ws, id: Uuid| {
+            app.send(Message::Binary(protocol::build_call_cause(protocol::CALL_GROUP_IDLE, &id, 0).into())).await.unwrap();
+            wait_until("call over", async || !main.inner.read().await.calls.contains_key(&id)).await;
+        };
+
+        // Nobody routes TG 9: the fallback takes the station in like any other of
+        // this network, with the group named as the station's own.
+        let id = call(&mut app, 9).await;
+        assert_eq!(next_note_or_group_tx(&mut guest, 2000).await, Some(Ok(note_for(id, 9))), "the note comes first");
+        assert_eq!(next_note_or_group_tx(&mut guest, 2000).await, Some(Err(id)));
+        // A station on this server's MNI gets the call as before, without a note.
+        assert_eq!(next_note_or_group_tx(&mut own, 2000).await, Some(Err(id)));
+        end(&mut app, id).await;
+
+        // The field case: its radio, at home there, is in TG 9.
+        guest.send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_AFFILIATE, 9_092_202, &[9]).into())).await.unwrap();
+        wait_until("affiliated", async || in_group(9_092_202, 9).await).await;
+        let id = call(&mut app, 9).await;
+        assert_eq!(next_note_or_group_tx(&mut guest, 2000).await, Some(Ok(note_for(id, 9))));
+        assert_eq!(next_note_or_group_tx(&mut guest, 2000).await, Some(Err(id)));
+        end(&mut app, id).await;
+
+        // Late entry: the radio joins TG 91 while a call to it runs.
+        own.send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_AFFILIATE, 2_320_020, &[91]).into())).await.unwrap();
+        wait_until("91 routed", async || in_group(2_320_020, 91).await).await;
+        let late = call(&mut app, 91).await;
+        assert_eq!(next_note_or_group_tx(&mut own, 2000).await, Some(Err(late)));
+        guest.send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_AFFILIATE, 9_092_202, &[91]).into())).await.unwrap();
+        assert_eq!(next_note_or_group_tx(&mut guest, 2000).await, Some(Ok(note_for(late, 91))));
+        assert_eq!(next_note_or_group_tx(&mut guest, 2000).await, Some(Err(late)));
+        end(&mut app, late).await;
+
+        // Migration: a radio of this server's network migrated onto that cell and
+        // attached its home group 92 (the station has it on a (V)GSSI). Such a
+        // call went without a note before and still does.
+        guest.send(svc(protocol::SERVICE_MS_NETWORK, serde_json::json!({"issi": 2_320_972, "mcc": 901, "mnc": 9999}))).await.unwrap();
+        guest.send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_REGISTER, 2_320_972, &[]).into())).await.unwrap();
+        guest.send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_AFFILIATE, 2_320_972, &[92]).into())).await.unwrap();
+        wait_until("visitor in 92", async || in_group(2_320_972, 92).await).await;
+        let id = call(&mut app, 92).await;
+        assert_eq!(next_note_or_group_tx(&mut guest, 2000).await, Some(Err(id)), "this server's group 92, no note");
+        end(&mut app, id).await;
+        // The same radio in the cell's own group 93 (it attached it without a
+        // network, the station names it): that is the station's group.
+        guest.send(svc(protocol::SERVICE_GROUP_NETWORK, serde_json::json!({"issi": 2_320_972, "groups": [{"gssi": 93, "mcc": 901, "mnc": 1234}]}))).await.unwrap();
+        guest.send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_AFFILIATE, 2_320_972, &[93]).into())).await.unwrap();
+        wait_until("visitor in 93", async || in_group(2_320_972, 93).await).await;
+        let id = call(&mut app, 93).await;
+        assert_eq!(next_note_or_group_tx(&mut guest, 2000).await, Some(Ok(note_for(id, 93))));
+        assert_eq!(next_note_or_group_tx(&mut guest, 2000).await, Some(Err(id)));
+        end(&mut app, id).await;
+        // A radio at home there that attached this server's group 94 with its
+        // network: this server's group, no note.
+        guest.send(svc(protocol::SERVICE_GROUP_NETWORK, serde_json::json!({"issi": 9_092_202, "groups": [{"gssi": 94, "mcc": 901, "mnc": 9999}]}))).await.unwrap();
+        guest.send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_AFFILIATE, 9_092_202, &[94]).into())).await.unwrap();
+        wait_until("home radio in 9999's 94", async || in_group(9_092_202, 94).await).await;
+        let id = call(&mut app, 94).await;
+        assert_eq!(next_note_or_group_tx(&mut guest, 2000).await, Some(Err(id)), "attached as 901/9999's group, no note");
+        end(&mut app, id).await;
+        // Both ways of having TG 9 on one station: the call goes as it always did
+        // (to the (V)GSSI), a station plays a call on one address.
+        guest.send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_AFFILIATE, 2_320_972, &[9]).into())).await.unwrap();
+        wait_until("visitor in 9", async || in_group(2_320_972, 9).await).await;
+        let id = call(&mut app, 9).await;
+        assert_eq!(next_note_or_group_tx(&mut guest, 2000).await, Some(Err(id)), "a migrated radio has it as this server's group");
+        end(&mut app, id).await;
+        // The migrated radio leaves the station: TG 9 is the station's group again.
+        guest.send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_DEREGISTER, 2_320_972, &[]).into())).await.unwrap();
+        wait_until("visitor gone", async || !main.inner.read().await.subscribers.contains_key(&2_320_972)).await;
+        let id = call(&mut app, 9).await;
+        assert_eq!(next_note_or_group_tx(&mut guest, 2000).await, Some(Ok(note_for(id, 9))));
+        assert_eq!(next_note_or_group_tx(&mut guest, 2000).await, Some(Err(id)));
+        end(&mut app, id).await;
+
+        // The other way stays as it was: the station's call on its group 9 is this
+        // network's group 9.
+        own.send(Message::Binary(protocol::build_subscriber_message(protocol::SUB_AFFILIATE, 2_320_020, &[9]).into())).await.unwrap();
+        wait_until("own radio in 9", async || in_group(2_320_020, 9).await).await;
+        let back = Uuid::new_v4();
+        guest.send(svc(protocol::SERVICE_CALL_NETWORK, note_for(back, 9))).await.unwrap();
+        guest.send(Message::Binary(protocol::build_group_tx(&back, 9_092_202, 9, 0).into())).await.unwrap();
+        assert_eq!(next_note_or_group_tx(&mut own, 2000).await, Some(Err(back)), "no note for a station on this server's MNI");
     }
 
     #[tokio::test]

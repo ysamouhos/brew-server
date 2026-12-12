@@ -51,6 +51,10 @@ pub struct Config {
     /// The ISSIs admitted to this network; everything else is barred. See
     /// `AllowlistConfig`.
     pub allowlist: AllowlistConfig,
+    /// `[blocked_apps]`: apps refused on the Brew port by their `User-Agent`.
+    /// Edited live on the Server settings page (no restart). See `app_block`.
+    #[serde(skip_serializing_if = "BlockedAppsConfig::is_unset")]
+    pub blocked_apps: BlockedAppsConfig,
     /// Active/standby pair: two brew-servers on one LAN sharing a virtual IP.
     /// See `ha`.
     pub ha: HaConfig,
@@ -937,6 +941,33 @@ pub struct AllowlistConfig {
     pub kick_delay_ms: u64,
 }
 
+/// `[blocked_apps]`: apps that may not use this server, by the name in their
+/// `User-Agent` (the part before the "/"): "TetraTerminal" blocks
+/// "TetraTerminal/1.4.2" and every other version of it, case ignored. Checked
+/// on the Brew port (discovery and WebSocket upgrade); a connection open when
+/// an app is added is closed at once. With `honeypot` (the default) a blocked
+/// app is let in to a honeypot where nothing reaches the network; without it
+/// it gets `403`. See `app_block`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BlockedAppsConfig {
+    pub user_agents: Vec<String>,
+    pub honeypot: bool,
+}
+
+impl Default for BlockedAppsConfig {
+    fn default() -> Self {
+        Self { user_agents: Vec::new(), honeypot: true }
+    }
+}
+
+impl BlockedAppsConfig {
+    /// Nothing set: left out of a saved config file.
+    pub fn is_unset(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// One Basestation's fixed location, for the dashboard MS map. Keyed by Brew
 /// username (see `Config::bts_locations`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1554,6 +1585,7 @@ impl Default for Config {
             blacklist: BlacklistConfig::default(),
             ms_disable: MsDisableConfig::default(),
             allowlist: AllowlistConfig::default(),
+            blocked_apps: BlockedAppsConfig::default(),
             ha: HaConfig::default(),
             roaming: RoamingConfig::default(),
             handover: HandoverConfig::default(),
