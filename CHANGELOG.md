@@ -2,6 +2,16 @@
 
 All notable changes to brew-server, newest first.
 
+Version 2.0.0 (milestone release) changes:
+
+- **Version 2.0.0.** This release rolls up the 1.22.x series: status
+  messages (status to a group from the dashboard, acknowledgement on by
+  default, statuses stay on this server), late entry for apps on a
+  talkgroup change, talkgroups in the map popups, Fleet Control, High
+  Availability active/standby, Parrot and dashboard users. There is no
+  change to the wire format or the configuration file: a 1.22.x
+  `brew-server.toml` and the history file work unchanged.
+
 Version 1.22.44 (statuses stay on this server) changes:
 
 - **Statuses stay on this server.** A status never goes to another network
