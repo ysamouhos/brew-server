@@ -4,8 +4,42 @@ All notable changes to brew-server, newest first.
 
 Unreleased changes:
 
-- **Stun and unstun a radio.** Server settings has a "Stunned radios" card
-  (`/api/config/ms-disable`, admins; kept in the file `[ms_disable] path`,
+- **Stun and block are on the Radios page.** One "Actions" button per radio on
+  the Radios page and in the Directory opens Stun / Unstun and Block / Unblock
+  in one dialog. A radio carries a chip with its state: stun sent, stunned,
+  stun refused (with the radio's reason, EN 300 392-7 Table A.53), enable
+  pending, blocked.
+- **Two fold-out cards below the radios: "Stunned radios" and "Blocked
+  radios".** They list every stunned or blocked ISSI, registered or not, and
+  take an ISSI or a call sign (the block list an ISSI group too). The ISSI
+  block list left Server settings; the ISSI allow list stays there.
+- Stun and block need the right "DGNA & Radio actions: send" (admins have it),
+  like kick and DGNA. Reading the two lists comes with the Radios, Directory
+  or DGNA & Radio actions page.
+- **Block apps.** *Server settings -> Blocked apps* (admins only) keeps an
+  app off the server by the name in its User-Agent, the part before the "/":
+  `TetraTerminal` blocks every version of it. A connected one is dropped at
+  once. The card lists the apps connected right now with a Block button,
+  attempts per blocked app and Unblock. Applies at once, no restart
+  (`[blocked_apps]`).
+- **Honeypot.** With the switch on (default), a blocked app that comes back
+  is let in as usual, but its connection leads nowhere and it sees no error.
+  Off, it gets "403 Forbidden".
+- **Who tried.** Every attempt is listed with the Brew login it used
+  (password correct, wrong password or unknown login) and the ISSIs it
+  registered, with their names. The honeypot asks for the login as usual and
+  lets the app in whatever it answers.
+- **Group calls reach a station that keeps its own MCC/MNC.** A FlowStation
+  with Multi Network on and an MNI this server has no link for (for example
+  901/1234 on a server with 901/9999) was heard by everybody, but it dropped
+  every group call that came from the server, so its radios heard nobody
+  else in the group. Individual calls were not affected. The server now
+  tells such a station that the call is on its own group, and treats it like
+  any other station of this network. A radio of this server's network that
+  migrated onto that station gets its calls as before. The station needs no
+  update and no setting.
+- **Stun and unstun a radio.** The Radios page has a "Stunned radios" card
+  (`/api/config/ms-disable`; kept in the file `[ms_disable] path`,
   default `ms-disable.json`). Stations with
   the new extension `ms-disable` send the radio D-DISABLE (temporary only) or
   D-ENABLE and report its answer. A radio that was off gets the command when

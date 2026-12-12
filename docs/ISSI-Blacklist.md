@@ -1,7 +1,11 @@
 # ISSI Blacklist
 
 Bar an ISSI from communicating through this brew-server. Manage it under
-**System -> Server settings -> ISSI block list** on the dashboard (admin only; classic dashboard: Settings -> ISSI Blacklist) or in `brew-server.toml`:
+**Monitor -> Radios -> Blocked radios** on the dashboard (classic dashboard: Settings -> ISSI Blacklist, admins) or in `brew-server.toml`. On the Radios
+page and in the Directory every radio has an **Actions** button with Block / Unblock (and Stun /
+Unstun); the card *Blocked radios* lists every blocked ISSI, registered or not, and takes an ISSI,
+a call sign or an ISSI group. Changing the list needs the right "DGNA & Radio actions: send"
+(admins have it):
 
 ```toml
 [blacklist]
