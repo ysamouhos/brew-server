@@ -46,6 +46,8 @@ pub struct Config {
     pub bts_locations: HashMap<String, BtsLocationConfig>,
     /// ISSIs barred from communicating through this server. See `BlacklistConfig`.
     pub blacklist: BlacklistConfig,
+    /// Radios stunned from the dashboard. See `MsDisableConfig`.
+    pub ms_disable: MsDisableConfig,
     /// The ISSIs admitted to this network; everything else is barred. See
     /// `AllowlistConfig`.
     pub allowlist: AllowlistConfig,
@@ -875,6 +877,19 @@ impl HaConfig {
     }
 }
 
+/// `[ms_disable]`: where the stun list is kept (see `ms_disable`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MsDisableConfig {
+    pub path: PathBuf,
+}
+
+impl Default for MsDisableConfig {
+    fn default() -> Self {
+        Self { path: PathBuf::from("ms-disable.json") }
+    }
+}
+
 /// ISSIs barred from communicating through this server. A listed ISSI may still
 /// register (so dispatch can reach it) but cannot transmit to a group, make or
 /// receive private calls, or send or receive SDS -- except that a dispatch
@@ -1537,6 +1552,7 @@ impl Default for Config {
             sms_center: SmsCenterConfig::default(),
             bts_locations: HashMap::new(),
             blacklist: BlacklistConfig::default(),
+            ms_disable: MsDisableConfig::default(),
             allowlist: AllowlistConfig::default(),
             ha: HaConfig::default(),
             roaming: RoamingConfig::default(),

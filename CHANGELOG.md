@@ -2,6 +2,18 @@
 
 All notable changes to brew-server, newest first.
 
+Unreleased changes:
+
+- **Stun and unstun a radio.** Server settings has a "Stunned radios" card
+  (`/api/config/ms-disable`, admins; kept in the file `[ms_disable] path`,
+  default `ms-disable.json`). Stations with
+  the new extension `ms-disable` send the radio D-DISABLE (temporary only) or
+  D-ENABLE and report its answer. A radio that was off gets the command when
+  it registers, and an unstun stays pending until a radio confirms it. The
+  list is not shared with linked servers. With High Availability the Active
+  node copies it to the Standby; upgrade the Standby first. Not yet tested on
+  air.
+
 Version 2.0.0 (milestone release) changes:
 
 - **Version 2.0.0.** This release rolls up the 1.22.x series: status

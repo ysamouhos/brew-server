@@ -626,7 +626,7 @@ fn canonical(cfg: &crate::config::Config, keep_ha: bool) -> serde_json::Value {
         if !keep_ha {
             map.remove("ha");
         }
-        for section in ["storage", "sms_center"] {
+        for section in ["storage", "sms_center", "ms_disable"] {
             if let Some(s) = map.get_mut(section).and_then(|s| s.as_object_mut()) {
                 s.remove("path");
             }

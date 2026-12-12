@@ -13,6 +13,8 @@
 //!   and forth between the nodes never duplicates.
 //! - SMS Center: the Active node sends the whole queue whenever it changes;
 //!   the Standby replaces its own.
+//! - Stun list (`ms_disable`): sent whole whenever it changes, like the SMS
+//!   Center queue.
 //! - `CaughtUp` marks the end of the initial transfer. Until it arrives the
 //!   Standby reports `synced = false` in its heartbeat, and the Active node
 //!   does not hand over to it for preemption (see `Election::tick`).
@@ -51,6 +53,9 @@ enum Msg {
     Sms { json: Vec<u8> },
     CaughtUp,
     Ping,
+    /// Active -> Standby: the stun list. Last, so the older messages keep
+    /// their encoding.
+    Stun { json: Vec<u8> },
 }
 
 /// Replication state shown on the dashboard and carried in heartbeats.
@@ -91,8 +96,9 @@ impl ReplStatus {
 }
 
 /// Whether this node has anything to replicate.
-pub fn needed(state: &AppState) -> bool {
-    state.store.is_some() || state.sms_center.enabled()
+pub fn needed(_state: &AppState) -> bool {
+    // Always: the stun list exists on every server.
+    true
 }
 
 /// Whether this node may claim to be in sync in its heartbeat.
@@ -248,6 +254,7 @@ async fn serve(state: &AppState, key: &hmac::Key, mut stream: TcpStream) -> Resu
     let mut offset = history_from.map(|o| match &state.store { Some(st) if !st.is_boundary(o) => 0, _ => o });
     let mut generation = state.store.as_ref().map_or(0, |s| s.generation());
     let mut sms_rev = 0u64;
+    let mut stun_rev = 0u64;
     let mut caught_up = false;
     let mut last_send = tokio::time::Instant::now();
     loop {
@@ -280,6 +287,12 @@ async fn serve(state: &AppState, key: &hmac::Key, mut stream: TcpStream) -> Resu
                 sms_rev = rev;
                 sent = true;
             }
+        }
+        let rev = state.ms_disable.revision();
+        if rev != stun_rev {
+            send(&mut stream, &Msg::Stun { json: state.ms_disable.export() }).await?;
+            stun_rev = rev;
+            sent = true;
         }
         if !caught_up {
             send(&mut stream, &Msg::CaughtUp).await?;
@@ -361,6 +374,11 @@ async fn pull(state: &AppState, key: &hmac::Key, peer: SocketAddr) -> Result<()>
                 }
                 Err(e) => warn!(error = %e, "cannot import the replicated SMS Center queue"),
             },
+            Msg::Stun { json } => {
+                if let Err(e) = state.ms_disable.import(&json) {
+                    warn!(error = %e, "cannot import the replicated stun list");
+                }
+            }
             Msg::CaughtUp => {
                 info!("HA replication: caught up with the Active node");
                 state.ha.repl.synced.store(true, Ordering::Relaxed);

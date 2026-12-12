@@ -268,6 +268,12 @@ enabled = true
 # on the dashboard's /map) to APRS-IS. Off by default -- set callsign/passcode
 # (this server's own APRS-IS login, not a per-radio credential) before
 # enabling. See https://github.com/ysamouhos/brew-server/wiki/APRS.
+# Stun list: the radios stunned on the dashboard (Server settings -> Stunned
+# radios), for stations with the `ms-disable` extension. With [ha] the Active
+# node copies it to the Standby.
+[ms_disable]
+path = "ms-disable.json"
+
 # SMS Center: store-and-forward for individual SDS. An SDS addressed to an
 # ISSI that is not registered on any connected Basestation/peer is saved to a
 # JSON file and delivered as soon as that ISSI registers again. Queue visible

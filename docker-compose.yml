@@ -22,7 +22,8 @@ services:
       # absolute /etc/ssl/brew/... paths like the others.
       - ./tls:/etc/ssl/brew:ro
       # Persists brew-history.bin (completed calls/SDS log, [storage] enabled),
-      # sms-center.json (SMS Center queue, [sms_center] enabled)
+      # sms-center.json (SMS Center queue, [sms_center] enabled), ms-disable.json
+      # (stunned radios, [ms_disable])
       # and any SIP registration/dialog state across container restarts.
       - brew-server-data:/var/lib/brew-server
     environment:

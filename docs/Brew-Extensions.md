@@ -1506,3 +1506,21 @@ Basestation:
   `net_brew/worker.rs` (negotiation, cell directory, group access), `mm/mm_bs.rs` and
   `cmce/subentities/cc_bs/procedures/` (group access on the air), `net_dashboard/roaming.rs` (Roaming page), `mle/mle_bs.rs` (U-PREPARE,
   D-NEW-CELL, D-PREPARE-FAIL), the Brew entity and CMCE for restores.
+
+## 13. Stun and unstun (`ms-disable`)
+
+Offered in `X-Brew-Extensions` to Basestations; a station that takes it names
+`ms-disable` in the `capabilities` of `SERVICE_BTS_INFO`.
+
+`SERVICE_MS_DISABLE` (0x2F), JSON with a trailing NUL:
+
+| Direction | Body | Meaning |
+|---|---|---|
+| server → station | `{"issi":2320001,"disable":true}` | disable temporarily (`false`: enable) |
+| station → server | `{"issi":2320001,"disabled":true,"result":0}` | the radio's U-DISABLE STATUS |
+
+`result` is the Enable/Disable result of TS 100 392-7 table A.53 (0 =
+successful). The server sends the command to every capable station when it is
+given, the whole list after `SERVICE_BTS_INFO`, and it again when a listed
+radio registers. A station marks the radio in every cell and sends D-DISABLE /
+D-ENABLE only where the radio is registered.

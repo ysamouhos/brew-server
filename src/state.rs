@@ -387,6 +387,8 @@ pub struct AppState {
     /// edited live from the dashboard, which also writes the config file
     /// without restarting (`config` itself is a startup snapshot).
     pub blocked: std::sync::RwLock<HashSet<u32>>,
+    /// The stun list and what the radios last answered. See `ms_disable`.
+    pub ms_disable: crate::ms_disable::Stuns,
     /// The talkgroup pools as switched right now: starts as
     /// `[[talkgroup_pools]]`, edited live from the dashboard (see `pools`).
     pub pools: std::sync::RwLock<Vec<crate::config::TalkgroupPoolConfig>>,
@@ -697,6 +699,7 @@ impl AppState {
         let (aprs_tx, aprs_rx) = mpsc::unbounded_channel();
         let sms_center = crate::sms_center::SmsCenter::open(config.sms_center.clone());
         let dash_users = crate::dash_users::DashUsers::open(&config.dashboard);
+        let ms_disable = crate::ms_disable::Stuns::open(config.ms_disable.path.clone());
         let blocked: HashSet<u32> = config.blacklist.issis.iter().copied().collect();
         let mut pools = config.talkgroup_pools.clone();
         crate::pools::mark_paused(&mut pools, jiff::Timestamp::now());
@@ -744,6 +747,7 @@ impl AppState {
                 ha,
                 store,
                 blocked: std::sync::RwLock::new(blocked),
+                ms_disable,
                 pools: std::sync::RwLock::new(pools),
                 networks: std::sync::RwLock::new(networks),
                 netlinks: crate::netlink::NetLinks::default(),

@@ -164,8 +164,10 @@ out-of-date copy of the history and SMS queue.
 ## Replication
 
 The Standby keeps a copy of the Active node's **call/SDS history**
-(`[storage]`) and **SMS Center queue** (`[sms_center]`), so a failover loses
-neither.
+(`[storage]`), **SMS Center queue** (`[sms_center]`) and **stun list**
+(`[ms_disable]`), so a failover loses none of them. Stun radios on the Active
+node; the Standby refuses it. When upgrading to a version with the stun list,
+upgrade the Standby first.
 
 - The Standby connects to the Active node's real IP on TCP `heartbeat_port`
   (the same port number as the UDP heartbeat; allow both in a firewall).
@@ -175,6 +177,8 @@ neither.
   `<state_path>.repl.json`, e.g. `ha-state.repl.json`) and then followed
   live. Records that already exist on the Standby are skipped, so history
   that went back and forth between the nodes is never duplicated.
+- The stun list is sent in full whenever it changes and replaces the
+  Standby's.
 - The SMS Center queue is sent in full whenever it changes and replaces the
   Standby's.
 - A node returning after a failure takes the VIP back by weight only once

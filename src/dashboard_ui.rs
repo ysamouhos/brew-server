@@ -3017,7 +3017,7 @@ function loadPageData(p,first){
   if(p==='sms')set('smsc','/api/sms-center');
   if(p==='stm')set('stm','/api/status-messages');
   if(p==='ha'){set('ha','/api/ha');if(first&&D.who.admin)set('haCfg','/api/config/ha');}
-  if(p==='settings'&&first&&D.who.admin){set('dusers','/api/dashboard-users');set('blk','/api/config/blacklist');set('allow','/api/config/allowlist');set('btsLocs','/api/bts-locations?config_only=1');set('mapSet','/api/map');set('parrot','/api/parrot');set('emgSet','/api/emergencies/settings');}
+  if(p==='settings'&&first&&D.who.admin){set('dusers','/api/dashboard-users');set('blk','/api/config/blacklist');set('stun','/api/config/ms-disable');set('allow','/api/config/allowlist');set('btsLocs','/api/bts-locations?config_only=1');set('mapSet','/api/map');set('parrot','/api/parrot');set('emgSet','/api/emergencies/settings');}
   if(t.length)Promise.all(t).then(()=>{if(UI.page===p)render(first);});
 }
 const adminOnly=what=>`<div class="card"><div class="empty">${what} is for admins. <button class="btn" onclick="openLogin(false)">Log in</button></div></div>`;
@@ -3396,11 +3396,14 @@ async function haSave(){
 // Server settings: ISSI block list and allow list (live), static station positions.
 R.settings=()=>{
   if(!D.who.admin)return adminOnly('Server settings');
-  const b=D.blk,a=D.allow,l=D.btsLocs;if(!b||!a||!l)return loading;
-  UI.cf=Object.assign(UI.cf||{},{'blk':{list:b.map(String),kind:'issi',color:'--warn',groups:true,ph:'ISSI, call sign or ISSI group to block…',add:t=>issiMany('blacklist','POST',t),del:i=>issiMany('blacklist','DELETE',[i])}});UI.cf=Object.assign(UI.cf||{},{'alw':{list:a.issis.map(String),kind:'issi',color:'--accent',groups:true,ph:'ISSI, call sign or ISSI group to admit…',add:t=>issiMany('allowlist','POST',t),del:i=>issiMany('allowlist','DELETE',[i])}});
+  const b=D.blk,a=D.allow,l=D.btsLocs,st=D.stun;if(!b||!a||!l||!st)return loading;
+  UI.cf=Object.assign(UI.cf||{},{'stun':{list:st.filter(x=>x.disable).map(x=>String(x.issi)),kind:'issi',color:'--warn',groups:false,ph:'ISSI or call sign to stun…',add:t=>stunSet('POST',t),del:i=>stunSet('DELETE',[i])}});UI.cf=Object.assign(UI.cf||{},{'blk':{list:b.map(String),kind:'issi',color:'--warn',groups:true,ph:'ISSI, call sign or ISSI group to block…',add:t=>issiMany('blacklist','POST',t),del:i=>issiMany('blacklist','DELETE',[i])}});UI.cf=Object.assign(UI.cf||{},{'alw':{list:a.issis.map(String),kind:'issi',color:'--accent',groups:true,ph:'ISSI, call sign or ISSI group to admit…',add:t=>issiMany('allowlist','POST',t),del:i=>issiMany('allowlist','DELETE',[i])}});
   const alState=a.enabled?(a.issis.length?`<span class="chip a">Enforced</span> ${a.issis.length} ISSI${a.issis.length===1?'':'s'} admitted, every other radio is barred.`:'<span class="chip d">Enforced, empty</span> Every radio is barred until one is admitted.'):'<span class="chip i">Not enforced</span> The list is kept, every radio may communicate.';
   return `<div class="card"><div class="ch"><h2>ISSI block list</h2><span class="cnt">${b.length}</span>${helpBtn('blk')}</div>${helpNote('blk','A blocked ISSI cannot transmit to groups, make or receive individual calls, or send or receive SDS through this server. Ambience listening (SS-AL) and LIP position reports still work, and it can still register. Applies at once, no restart (<code>[blacklist]</code>).')}
     <div style="padding:14px 18px 4px">${cfBox('blk')}${b.length?'':'<div class="mut" style="font-size:12.5px;margin-top:8px">No ISSI is blocked</div>'}</div>${msgDiv('blk-msg','padding:12px 18px')}</div>
+   <div class="card"><div class="ch"><h2>Stunned radios</h2><span class="cnt">${st.filter(x=>x.disable).length}</span>${helpBtn('stun')}</div>${helpNote('stun','A stunned radio is temporarily disabled over the air (D-DISABLE) until you remove it here. It needs a station with the <code>ms-disable</code> extension and a radio programmed to accept enable/disable. A radio that is off gets the command when it next registers. There is no permanent disable.')}
+    <div style="padding:14px 18px 4px">${cfBox('stun')}</div>
+    ${st.length?`<div class="tw"><table><thead><tr><th>ISSI</th><th>Wanted</th><th>Radio answered</th></tr></thead><tbody>${st.map(x=>`<tr><td class="m">${x.issi}</td><td>${x.disable?'Stunned':'Enable pending'}</td><td>${x.report?`${x.report.disabled?'disabled':'enabled'}${x.report.result?` (failed, code ${x.report.result})`:''} · ${esc(x.report.station)}`:'<span class="mut">no answer yet</span>'}</td></tr>`).join('')}</tbody></table></div>`:''}${msgDiv('stun-msg','padding:12px 18px')}</div>
    <div class="card"><div class="ch"><h2>ISSI allow list</h2><span class="cnt">${a.issis.length}</span>${helpBtn('alw')}<span class="sp"></span><label style="display:flex;gap:10px;align-items:center;font-size:13px;font-weight:600">Enforce<button class="tog" role="switch" aria-checked="${!!a.enabled}" aria-label="Enforce the allow list" onclick="allowEnforce(this.getAttribute('aria-checked')!=='true')"></button></label></div>${helpNote('alw','The closed-network counterpart of the block list: while enforced, only the listed ISSIs may transmit to groups, make or receive individual calls, or send or receive SDS through this server, whichever station they are on. Any other radio is barred like a blocked one (SS-AL, LIP and emergency calls still pass, and it can still register). The block list applies on top. Applies at once, no restart.')}
     <div class="svc">${alState}</div>
     <div style="padding:14px 18px 4px">${cfBox('alw')}${a.issis.length?'':'<div class="mut" style="font-size:12.5px;margin-top:8px">No ISSI is on the allow list</div>'}</div>${msgDiv('al-msg','padding:12px 18px')}</div>
@@ -3547,6 +3550,10 @@ async function issiMany(which,method,list){const msg=which==='blacklist'?'blk-ms
   for(const i of list){try{await api(`/api/config/${which}/${+i}`,{method});n++;}catch(e){err=e.message;break;}}
   setMsg(msg,err?'err':'ok',err?(n?`${n} applied, then: ${err}`:err):method==='DELETE'?`${list[0]} removed.`:n===1?`${list[0]} added, applied at once.`:`${n} ISSIs added, applied at once.`);
   [D.blk,D.allow]=await Promise.all([getJ('/api/config/blacklist'),getJ('/api/config/allowlist')]);render(true);const el=$('gx-in-'+(which==='blacklist'?'blk':'alw'));if(el&&method==='POST')el.focus();}
+async function stunSet(method,list){
+  if(method==='POST'&&!confirm(`Stun ${list.join(', ')}? The radio stops working until it is unstunned.`))return;
+  try{for(const i of list)await api(`/api/config/ms-disable/${+i}`,{method});setMsg('stun-msg','ok',method==='DELETE'?'Enable sent; listed until the radio confirms.':'Stun sent.');}catch(e){setMsg('stun-msg','err',e.message);}
+  D.stun=await getJ('/api/config/ms-disable');render(true);}
 async function allowEnforce(v){
   if(v&&D.allow&&!D.allow.issis.length&&!confirm('The allow list is empty: enforcing it bars every radio until one is admitted. Enforce anyway?'))return;
   try{await api('/api/config/allowlist/enabled',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({enabled:v})});setMsg('al-msg','ok','Applied at once.');}catch(e){setMsg('al-msg','err',e.message);}

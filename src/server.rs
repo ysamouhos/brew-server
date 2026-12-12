@@ -662,7 +662,7 @@ mod tests {
 
         // FlowStation upgrades without any X-Brew header: a Basestation.
         let (_bs, resp) = upgrade(None).await.unwrap();
-        assert_eq!(resp.headers()["X-Brew-Extensions"], "bts-info, handover-v1, ms-cell, ms-moved, ms-reselection, call-restore, call-handoff, cell-directory, group-access, issi-check, group-sds, sds-time, emergency-end, status-msg");
+        assert_eq!(resp.headers()["X-Brew-Extensions"], "bts-info, handover-v1, ms-cell, ms-moved, ms-reselection, call-restore, call-handoff, cell-directory, group-access, issi-check, group-sds, sds-time, emergency-end, status-msg, ms-disable");
         let (_peer, resp) = upgrade(Some("Peer")).await.unwrap();
         assert!(!resp.headers().contains_key("X-Brew-Extensions"));
         // A Terminal (an app) gets `group-access` and `emergency-clear`; a

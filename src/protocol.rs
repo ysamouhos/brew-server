@@ -232,6 +232,10 @@ pub const SERVICE_STATUS_MSG: u8 = 0x2D;
 pub const SERVICE_STATUS_LIST: u8 = 0x2E;
 
 /// Name of that extension in `X-Brew-Extensions`.
+/// Stun / unstun of a radio (`ms-disable`, see `ms_disable`): to a station
+/// `{"issi":N,"disable":bool}`, back `{"issi":N,"disabled":bool,"result":N}`.
+pub const SERVICE_MS_DISABLE: u8 = 0x2F;
+
 pub const EXT_STATUS_MSG: &str = "status-msg";
 
 /// Builds a `CLASS_SERVICE` message: class, type, NUL-terminated JSON.

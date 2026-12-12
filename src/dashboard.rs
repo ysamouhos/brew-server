@@ -97,6 +97,8 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/config/bts-locations/{username}", axum::routing::post(upsert_bts_location).delete(delete_bts_location))
         .route("/api/config/blacklist", get(blacklist_get))
         .route("/api/config/blacklist/{issi}", axum::routing::post(blacklist_add).delete(blacklist_remove))
+        .route("/api/config/ms-disable", get(ms_disable_get))
+        .route("/api/config/ms-disable/{issi}", axum::routing::post(ms_disable_add).delete(ms_disable_remove))
         .route("/api/config/allowlist", get(allowlist_get))
         .route("/api/config/allowlist/enabled", axum::routing::put(allowlist_set_enabled))
         .route("/api/config/allowlist/{issi}", axum::routing::post(allowlist_add).delete(allowlist_remove))
@@ -1839,6 +1841,28 @@ async fn set_blacklisted(state: &Arc<AppState>, issi: u32, blocked: bool) -> Res
         Ok(()) => Json(serde_json::json!({ "saved": true, "note": "applied immediately; saved to the config file without a restart" })).into_response(),
         Err(crate::blacklist::ApplyError::Invalid) => (StatusCode::BAD_REQUEST, "ISSI must be 1-16777215").into_response(),
         Err(crate::blacklist::ApplyError::Save(e)) => (StatusCode::INTERNAL_SERVER_ERROR, format!("applied, but saving the config file failed: {e}")).into_response(),
+    }
+}
+
+/// The stun list with what the radios answered.
+pub async fn ms_disable_get(State(state): State<Arc<AppState>>) -> Json<Vec<crate::ms_disable::Entry>> {
+    Json(crate::ms_disable::list(&state))
+}
+
+pub async fn ms_disable_add(State(state): State<Arc<AppState>>, Path(issi): Path<u32>) -> Response {
+    set_stunned(&state, issi, true).await
+}
+
+pub async fn ms_disable_remove(State(state): State<Arc<AppState>>, Path(issi): Path<u32>) -> Response {
+    set_stunned(&state, issi, false).await
+}
+
+async fn set_stunned(state: &Arc<AppState>, issi: u32, disable: bool) -> Response {
+    match crate::ms_disable::apply(state, issi, disable).await {
+        Ok(()) => Json(serde_json::json!({ "saved": true })).into_response(),
+        Err(crate::ms_disable::ApplyError::Invalid) => (StatusCode::BAD_REQUEST, "ISSI must be 1-16777215").into_response(),
+        Err(crate::ms_disable::ApplyError::Standby) => (StatusCode::CONFLICT, "this node is the HA standby: stun radios on the active node").into_response(),
+        Err(crate::ms_disable::ApplyError::Save(e)) => (StatusCode::INTERNAL_SERVER_ERROR, format!("applied, but saving the stun list failed: {e}")).into_response(),
     }
 }
 

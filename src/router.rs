@@ -174,6 +174,9 @@ pub async fn handle_packet(state: Arc<AppState>, source: ClientId, raw: Vec<u8>)
                 Err(e) => warn!(%source, error = %e, json = %svc.json_data, "malformed RSSI service message"),
             }
         }
+        BrewMessage::Service(svc) if svc.service_type == protocol::SERVICE_MS_DISABLE => {
+            crate::ms_disable::handle_report(&state, source, &svc.json_data).await;
+        }
         BrewMessage::Service(svc) if svc.service_type == protocol::SERVICE_BLACKLIST_CMD => {
             crate::blacklist::handle_command(&state, source, &svc.json_data).await;
         }
@@ -1457,6 +1460,9 @@ async fn handle_subscriber(state: &Arc<AppState>, source: ClientId, msg: Subscri
     }
     if registered {
         subscriber_registered(state, msg.issi);
+    }
+    if matches!(msg.msg_type, SUB_REGISTER | SUB_REREGISTER) {
+        crate::ms_disable::on_registered(state, source, msg.issi).await;
     }
     // Bridged groups: the radio joins or leaves them in the other networks.
     crate::netlink::sync_members(state).await;

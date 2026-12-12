@@ -39,8 +39,9 @@ pub const X_BREW_EXTENSIONS: &str = "X-Brew-Extensions";
 /// it also delivered to its own members; docs/Brew-Extensions.md) and
 /// `sds-time` (`SERVICE_SDS_TIME`, see `router::handle_sds_time`) and
 /// `emergency-end` (`SERVICE_EMERGENCY_END`, see `emergency::handle_end`) and
-/// `status-msg` (`SERVICE_STATUS_MSG`, see `status_msg`).
-pub const EXTENSIONS: &str = "bts-info, handover-v1, ms-cell, ms-moved, ms-reselection, call-restore, call-handoff, cell-directory, group-access, issi-check, group-sds, sds-time, emergency-end, status-msg";
+/// `status-msg` (`SERVICE_STATUS_MSG`, see `status_msg`) and
+/// `ms-disable` (`SERVICE_MS_DISABLE`, see `ms_disable`).
+pub const EXTENSIONS: &str = "bts-info, handover-v1, ms-cell, ms-moved, ms-reselection, call-restore, call-handoff, cell-directory, group-access, issi-check, group-sds, sds-time, emergency-end, status-msg, ms-disable";
 
 /// Capability in `SERVICE_BTS_INFO` (and extension in `X-Brew-Extensions`) for
 /// `SERVICE_CELL_DIRECTORY`.
@@ -593,6 +594,7 @@ pub async fn handle_bts_info(state: &Arc<AppState>, source: ClientId, json: &str
     drop(inner);
     // And the networks it may take radios from (extension `mni`).
     crate::visitors::announce(state, Some(source)).await;
+    crate::ms_disable::sync_station(state, source).await;
 }
 
 pub fn directory_entries(inner: &crate::state::Inner) -> Vec<DirectoryEntry> {
@@ -888,7 +890,7 @@ mod tests {
     #[test]
     fn extensions_keep_bts_info_and_add_the_new_ones() {
         let offered: Vec<&str> = EXTENSIONS.split(',').map(str::trim).collect();
-        assert_eq!(offered, ["bts-info", crate::handover::CAPABILITY, "ms-cell", crate::handover::CAPABILITY_MS_MOVED, "ms-reselection", crate::call_restore::CAPABILITY, crate::call_restore::CAPABILITY_HANDOFF, CAPABILITY_CELL_DIRECTORY, crate::group_access::CAPABILITY, crate::netlink::EXT_ISSI_CHECK, "group-sds", crate::protocol::EXT_SDS_TIME, crate::protocol::EXT_EMERGENCY_END, crate::protocol::EXT_STATUS_MSG]);
+        assert_eq!(offered, ["bts-info", crate::handover::CAPABILITY, "ms-cell", crate::handover::CAPABILITY_MS_MOVED, "ms-reselection", crate::call_restore::CAPABILITY, crate::call_restore::CAPABILITY_HANDOFF, CAPABILITY_CELL_DIRECTORY, crate::group_access::CAPABILITY, crate::netlink::EXT_ISSI_CHECK, "group-sds", crate::protocol::EXT_SDS_TIME, crate::protocol::EXT_EMERGENCY_END, crate::protocol::EXT_STATUS_MSG, crate::ms_disable::CAPABILITY]);
     }
 
     #[test]
