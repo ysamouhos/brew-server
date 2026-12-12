@@ -351,6 +351,19 @@ issis = []
 kick_unknown = false
 kick_delay_ms = 2000
 
+# Apps kept off this server, by the name in their User-Agent: the part before the
+# "/". "TetraTerminal" blocks "TetraTerminal/1.4.2" and every other version of it
+# (case ignored). A connected one is dropped at once. honeypot = true (default): when
+# it comes back it is let in as usual, but the connection leads nowhere and it sees no
+# error (with [auth] on it is asked for its login as usual and let in whatever it
+# answers); false: it gets 403. Each attempt is listed with its login and ISSIs
+# (memory only). Only Brew connections; telemetry and control channels are
+# not affected. Editable live under Settings (no restart, admins only). See
+# docs/Blocked-Apps.md.
+[blocked_apps]
+user_agents = []
+honeypot = true
+
 # Static FALLBACK Basestation locations for the /map dashboard page. A Basestation that
 # reports its own latitude/longitude over telemetry (and positions relayed by peer
 # servers) take precedence; this only covers Basestations that report none.

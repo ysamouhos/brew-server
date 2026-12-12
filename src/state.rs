@@ -439,6 +439,8 @@ pub struct AppState {
     pub allowlist: std::sync::RwLock<Allowlist>,
     /// `[auth] enabled` as it is now (switched live on the Accounts page).
     pub brew_auth: std::sync::atomic::AtomicBool,
+    /// `[blocked_apps]` as it is right now, and the honeypot (see `app_block`).
+    pub app_block: crate::app_block::AppBlock,
 }
 
 /// Username -> password of one listener, shared with the dashboard.
@@ -626,6 +628,7 @@ impl AppState {
     pub fn config_snapshot(&self) -> Config {
         let mut cfg = self.config.clone();
         cfg.blacklist.issis = self.blocked_list();
+        cfg.blocked_apps = self.app_block.config();
         if let Ok(p) = self.pools.read() { cfg.talkgroup_pools = p.clone(); }
         if let Ok(n) = self.networks.read() { cfg.multi_network = n.clone(); }
         if let Ok(u) = self.logins.brew.read() { cfg.auth.users = u.clone(); }
@@ -730,6 +733,7 @@ impl AppState {
         let dgna = crate::dgna_registry::DgnaRegistry::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()));
         let fleet_monitor = crate::fleet_monitor::FleetMonitor::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()), crate::fleet::now_ms());
         let ha = crate::ha::HaHandle::new(&config.ha, config_hash, crate::ha::config_sections(&config, false));
+        let app_block = crate::app_block::AppBlock::from_config(&config.blocked_apps);
         (
             Self {
                 config,
@@ -771,6 +775,7 @@ impl AppState {
                 refused_groups: std::sync::RwLock::new(std::collections::BTreeMap::new()),
                 allowlist: std::sync::RwLock::new(allowlist),
                 brew_auth: std::sync::atomic::AtomicBool::new(brew_auth),
+                app_block,
             },
             aprs_rx,
         )

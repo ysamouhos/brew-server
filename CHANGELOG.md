@@ -4,6 +4,28 @@ All notable changes to brew-server, newest first.
 
 Unreleased changes:
 
+- **Block apps.** *Server settings -> Blocked apps* (admins only) keeps an
+  app off the server by the name in its User-Agent, the part before the "/":
+  `TetraTerminal` blocks every version of it. A connected one is dropped at
+  once. The card lists the apps connected right now with a Block button,
+  attempts per blocked app and Unblock. Applies at once, no restart
+  (`[blocked_apps]`).
+- **Honeypot.** With the switch on (default), a blocked app that comes back
+  is let in as usual, but its connection leads nowhere and it sees no error.
+  Off, it gets "403 Forbidden".
+- **Who tried.** Every attempt is listed with the Brew login it used
+  (password correct, wrong password or unknown login) and the ISSIs it
+  registered, with their names. The honeypot asks for the login as usual and
+  lets the app in whatever it answers.
+- **Group calls reach a station that keeps its own MCC/MNC.** A FlowStation
+  with Multi Network on and an MNI this server has no link for (for example
+  901/1234 on a server with 901/9999) was heard by everybody, but it dropped
+  every group call that came from the server, so its radios heard nobody
+  else in the group. Individual calls were not affected. The server now
+  tells such a station that the call is on its own group, and treats it like
+  any other station of this network. A radio of this server's network that
+  migrated onto that station gets its calls as before. The station needs no
+  update and no setting.
 - **Stun and unstun a radio.** Server settings has a "Stunned radios" card
   (`/api/config/ms-disable`, admins; kept in the file `[ms_disable] path`,
   default `ms-disable.json`). Stations with

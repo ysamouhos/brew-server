@@ -118,14 +118,39 @@ across networks.
   server's network (it registered there by ITSI attach, then migrated here)
   leaves the other network: the server deregisters it there.
 - A station whose announced cells (`SERVICE_BTS_INFO`) all broadcast another
-  network's MNI and that has the `mni` capability (a cell of TetraPack served
-  through this server) is a station of that network: this server's own group
-  calls are not broadcast to it (`route_without_affiliations` or the
-  no-affiliation fallback). It gets a group of this network only where a radio
-  of this network that migrated onto it is affiliated. So a group call from a
-  station or terminal without the extension stays in this network. Stations
-  without `mni` or without cells announced, and servers without their own MNI
-  set, are routed as before.
+  MNI than this server's, at least one of them a linked network's, and that
+  has the `mni` capability (a cell of TetraPack served through this server)
+  is a station of that network: this server's own group calls are not
+  broadcast to it (`route_without_affiliations` or the no-affiliation
+  fallback). It gets a group of this network only where a radio of this
+  network that migrated onto it is affiliated. So a group call from a station
+  or terminal without the extension stays in this network. Stations without
+  `mni` or without cells announced, and servers without their own MNI set,
+  are routed as before.
+- A station with its own MNI that this server has no link for (an operator
+  who keeps his own MCC/MNC on this server) is a station of this network, in
+  both directions: its radios and groups are this server's, and this
+  server's group calls reach it like any other station. The station itself
+  takes a `GROUP_TX` without a network as a group of the MNI this server
+  named as its own: it plays that on the (V)GSSI of radios that attached the
+  group as this server's (a radio of this network that migrated there), and
+  drops it otherwise. Its radios at home there attached the group without a
+  network, so for them it is the station's group of that number (TS 100
+  392-2 clause 16.8.7, GIAT 0). The server therefore sends
+  `SERVICE_CALL_NETWORK` with the group and the station's own MNI before a
+  `GROUP_TX` on a group of this network when that is how the station's
+  radios have the group, going by what the station said of each radio
+  (`SERVICE_MS_NETWORK`) and group (`SERVICE_GROUP_NETWORK`). Up to 2.0.0
+  such a station was heard by everybody but its own radios heard
+  no group call from the server. Limits: all cells of the station must
+  broadcast the same MNI, and a station plays a call on one address, so
+  while a migrated radio and a radio at home there are in the same group
+  number, the call goes to the migrated one (as before). A Bost
+  FlowStation newer than v0.8.0 takes the
+  server's network as its own when the server has no link for its MNI: a
+  migrated radio of the server's network gets the cell's GSSI as (V)GSSI,
+  so both kinds are in one group and both get the call, with or without
+  this message.
 - The dashboard lists the visitors per network ("Visitors" on the Multi
   Network page).
 - A radio of this server's network migrated onto a cell of a linked network

@@ -1,4 +1,5 @@
 mod allowlist;
+mod app_block;
 mod aprs;
 mod blacklist;
 mod ms_disable;

@@ -102,6 +102,8 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/config/allowlist", get(allowlist_get))
         .route("/api/config/allowlist/enabled", axum::routing::put(allowlist_set_enabled))
         .route("/api/config/allowlist/{issi}", axum::routing::post(allowlist_add).delete(allowlist_remove))
+        .route("/api/config/blocked-apps", get(crate::app_block::api_get).post(crate::app_block::api_set))
+        .route("/api/config/blocked-apps/honeypot", axum::routing::post(crate::app_block::api_honeypot))
         .route("/api/sms-center/{id}", axum::routing::delete(sms_center_delete))
         .route("/api/pools/save", axum::routing::post(crate::routing_api::pools_put))
         .route("/api/networks", get(crate::routing_api::networks_get))
