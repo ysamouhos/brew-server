@@ -10,9 +10,13 @@ Unreleased changes:
   the new extension `ms-disable` send the radio D-DISABLE (temporary only) or
   D-ENABLE and report its answer. A radio that was off gets the command when
   it registers, and an unstun stays pending until a radio confirms it. The
-  list is not shared with linked servers. With High Availability the Active
-  node copies it to the Standby; upgrade the Standby first. Not yet tested on
-  air.
+  list is not shared with linked servers. Needs a bost-flowstation build with
+  `ms-disable` and radios that accept enable/disable without authentication.
+  Not yet tested on air. See the wiki, *Stun and unstun*.
+- **Stun list on High Availability.** The Active node copies the list to the
+  Standby, which refuses changes of its own. **Upgrade the Standby first:** an
+  older one cannot read the new replication message. Replication now runs on
+  every HA pair, also with history and the SMS Center off.
 
 Version 2.0.0 (milestone release) changes:
 
