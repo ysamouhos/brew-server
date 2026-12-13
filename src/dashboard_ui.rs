@@ -205,7 +205,7 @@ a.tile{color:inherit;cursor:pointer}
 .ch h2{margin:0;font-size:15px;font-weight:650}
 .ch .cnt{font:600 11.5px var(--mono);color:var(--text3)}
 .ch a{font-size:12.5px;font-weight:600}
-.help{width:22px;height:22px;border-radius:50%;border:1px solid var(--border);display:grid;place-items:center;color:var(--text3);font:700 11px var(--sans);cursor:pointer;background:none;padding:0}
+.help{width:22px;height:22px;border-radius:50%;border:1px solid var(--border);display:grid;place-items:center;color:var(--text3);font:700 11px var(--sans);cursor:pointer;background:none;padding:0}.help.stuni{display:inline-grid;vertical-align:middle;width:18px;height:18px;margin-left:5px;font-size:10px;font-style:italic}
 .help[aria-expanded=true]{color:var(--accent2);border-color:var(--accent2)}
 .note{padding:12px 18px;font-size:12.5px;color:var(--text2);background:color-mix(in srgb,var(--accent2) 6%,transparent);border-top:1px solid var(--sep);display:flex;gap:10px}
 .note[hidden]{display:none}
@@ -216,7 +216,7 @@ a.tile{color:inherit;cursor:pointer}
 .tgh{cursor:pointer;user-select:none}.tgh .chev{display:inline-block;width:14px;color:var(--text3);transition:transform .15s}.tgh[aria-expanded=true] .chev{transform:rotate(90deg)}
 .card.shut .ch.tgh{border-bottom:0}
 .tgadd{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:12px 18px;border-bottom:1px solid var(--sep)}
-.foldrow{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr));gap:18px;align-items:start}.foldrow:empty{display:none}.ract{display:grid;gap:14px}.ract>div{display:grid;grid-template-columns:110px 1fr;gap:14px;align-items:center;font-size:13.5px;line-height:1.45;color:var(--text2)}.ract .btn{justify-content:center}
+.foldrow{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}.foldrow>*{flex:1 1 430px;min-width:0;max-width:100%;margin:0}.fold .shh{font-size:12px}@media(max-width:560px){.fold .shh{display:none}}.foldrow:empty{display:none}.sfold>.ch:first-child{cursor:pointer}.sfold>.ch:first-child::before{content:'\25B8';order:-1;color:var(--text3);font-size:12px;transition:transform .15s}.sfold:not(.shut)>.ch:first-child::before{transform:rotate(90deg)}.sfold.shut>.ch:first-child~*{display:none!important}.sfold.shut>.ch:first-child{border-bottom:0}.ract{display:grid;gap:14px}.ract>div{display:grid;grid-template-columns:110px 1fr;gap:14px;align-items:center;font-size:13.5px;line-height:1.45;color:var(--text2)}.ract .btn{justify-content:center}
 .fold>summary{cursor:pointer;list-style:none}.fold>summary::-webkit-details-marker{display:none}.fold:not([open])>summary{border-bottom:0}.fold>summary .chev{transition:transform .15s;color:var(--text3)}.fold[open]>summary .chev{transform:rotate(90deg)}
 .tw th.act,.tw td.act{position:sticky;right:0;z-index:2;background:var(--bg2);text-align:right;white-space:nowrap;box-shadow:-1px 0 0 var(--border)}.tw th.act{background:linear-gradient(color-mix(in srgb,var(--text) 2.5%,transparent),color-mix(in srgb,var(--text) 2.5%,transparent)),var(--bg2)}
 .tgsaved{border-top:1px solid var(--sep)}.tgsaved>summary{padding:12px 18px;cursor:pointer;font-weight:650;font-size:14px;list-style-position:inside}
@@ -765,7 +765,7 @@ async function refreshSlow(){
       // Admin-only route: asking it without a login answers 401 and opens the login window,
       // so an open (read-only) dashboard would get it every 5 s. Ask only once whoami says admin.
       if(v.admin)return getJ('/api/networks').then(n=>D.nets=n).catch(()=>{});})];
-  if(UI.page==='radios')tasks.push(opt('/api/registrations',v=>D.regs=v),opt('/api/status-messages',v=>D.stm=v),opt('/api/config/ms-disable',v=>D.stun=v),opt('/api/config/blacklist',v=>D.blk=v));
+  if(UI.page==='radios')tasks.push(opt('/api/registrations',v=>D.regs=v),opt('/api/status-messages',v=>D.stm=v),opt('/api/config/ms-disable',v=>D.stun=v),opt('/api/config/blacklist',v=>D.blk=v),opt('/api/config/allowlist',v=>D.allow=v));
   if(UI.page==='issis')tasks.push(opt('/api/config/ms-disable',v=>D.stun=v),opt('/api/config/blacklist',v=>D.blk=v));
   if(UI.page==='accounts')tasks.push(opt('/api/accounts',v=>D.acc=v));
   if(UI.page==='radioctl')tasks.push(opt('/api/dgna/assignments',v=>D.dgnaA=v));
@@ -949,8 +949,35 @@ function render(force){
     // Inner scrollers (change log, wide tables) keep their position across a re-render.
     const c=$('content'),pos=[...c.querySelectorAll('.tw')].map(e=>[e.scrollTop,e.scrollLeft]);
     c.innerHTML=html;lastSig=html;
-    c.querySelectorAll('.tw').forEach((e,i)=>{const q=pos[i];if(q&&(q[0]||q[1])){e.scrollTop=q[0];e.scrollLeft=q[1];}});}
+    c.querySelectorAll('.tw').forEach((e,i)=>{const q=pos[i];if(q&&(q[0]||q[1])){e.scrollTop=q[0];e.scrollLeft=q[1];}});
+    if(p==='settings')foldSettings(c);}
 }
+// Server settings: every card folds to its title bar. Closed by default; what was opened stays
+// open (per browser). A click on a control inside the title bar does not fold the card. The
+// handlers sit on the document: some cards rebuild their own content between page renders.
+const setOpen=()=>{try{return JSON.parse(localStorage.getItem('brew-settings-open')||'{}')||{};}catch(e){return {};}};
+const setKey=card=>{const h=card.querySelector(':scope>.ch:first-child h2');return h?h.textContent.trim():'';};
+function foldSettings(c){
+  const open=setOpen();
+  c.querySelectorAll(':scope>.card').forEach(card=>{
+    const ch=card.querySelector(':scope>.ch:first-child'),key=setKey(card);if(!ch||!key)return;
+    card.classList.add('sfold');card.classList.toggle('shut',!open[key]);
+    ch.tabIndex=0;ch.setAttribute('role','button');ch.setAttribute('aria-expanded',String(!!open[key]));
+  });
+}
+function foldFlip(card,want){
+  const key=setKey(card),shut=want===undefined?!card.classList.contains('shut'):!want;
+  card.classList.toggle('shut',shut);const ch=card.querySelector(':scope>.ch:first-child');if(ch)ch.setAttribute('aria-expanded',String(!shut));
+  const o=setOpen();if(shut)delete o[key];else o[key]=1;try{localStorage.setItem('brew-settings-open',JSON.stringify(o));}catch(e){}
+}
+document.addEventListener('click',e=>{
+  const ch=e.target.closest('.sfold>.ch:first-child');if(!ch)return;const card=ch.parentElement;
+  // The help button of a closed card opens it, so the help can be seen.
+  if(e.target.closest('.help')){if(card.classList.contains('shut'))foldFlip(card,true);return;}
+  if(e.target.closest('button,a,input,select,label,textarea'))return;
+  foldFlip(card);
+},true);
+document.addEventListener('keydown',e=>{const ch=e.target.closest&&e.target.closest('.sfold>.ch:first-child');if(ch&&e.target===ch&&(e.key==='Enter'||e.key===' ')){e.preventDefault();foldFlip(ch.parentElement);}});
 const R={};
 // Other networks a call or SDS crossed (Multi Network): where it went, where it came from.
 function netChips(x){
@@ -1105,14 +1132,15 @@ R.radios=()=>{
   const stun=D.stun||[],sm=mayRadio()&&!!(D.stun||D.blk);
   if(sm)UI.cf=Object.assign(UI.cf||{},{'stun':{list:[],kind:'issi',color:'--warn',groups:false,ph:'ISSI or call sign to stun…',add:t=>stunSet('POST',t),del:i=>stunSet('DELETE',[i])},
     'blk':{list:[],kind:'issi',color:'--danger',groups:true,ph:'ISSI, call sign or ISSI group to block…',add:t=>blkSet('POST',t),del:i=>blkSet('DELETE',[i])}});
+  if(D.who.admin&&D.allow)UI.cf=Object.assign(UI.cf||{},{'alw':{list:[],kind:'issi',color:'--accent',groups:true,ph:'ISSI, call sign or ISSI group to admit…',add:t=>{UI.alwOpen=true;return issiMany('allowlist','POST',t);},del:i=>issiMany('allowlist','DELETE',[i])}});
   return `<div class="bar">${searchBox('radios','ISSI, group or station…')}</div>
   <div class="card"><div class="ch"><h2>Registered radios</h2><span class="cnt">${radios.length}</span>${helpBtn('radios')}</div>${helpNote('radios',CELL_ID_HELP+' <i>Station</i> is the Brew login the radio is registered through. <i>Cell</i> is shown when the station reports cells (<code>bts-info</code>, <code>ms-cell</code>); a station without these extensions is shown without a cell. <i>RSSI</i> is the uplink signal strength the station last measured from the radio, in dBFS at its SDR (not calibrated to dBm), with its age: a radio is only measured when it transmits. It comes from the station the radio is registered on now, over Brew (FlowStation <code>[brew] feature_rssi_export</code>) or its telemetry link; plain Brew (TetraPack) has no RSSI. Numbers logged in as Terminal (apps, consoles, bridges) are listed in their own card below.')}<div class="tw"><table><thead><tr><th>ISSI</th><th>Station</th><th>Cell (global ID)</th><th>RSSI</th><th>Status</th><th>Groups</th><th>Via</th><th>Station address</th>${sm?'<th class="act"><span class="sr">Actions</span></th>':''}</tr></thead><tbody>
-  ${radios.map(m=>`<tr><td>${issiCell(m.issi,true).replace('</b>','</b>'+stunChip(m.issi)+blkChip(m.issi))}</td><td><b class="m">${esc(m.basestation_name||'—')}</b>${infoOf(m.basestation_name)?`<span class="sub">${esc(infoOf(m.basestation_name))}</span>`:''}</td><td>${cellCell(m.cell&&m.cell.name,m.mode)}</td><td>${rssiCell(m.rssi)}</td><td>${stCell(m.issi)}</td><td>${(m.groups||[]).map(g=>tgChip(g)).join(' ')||'<span class="mut">—</span>'}</td><td>${esc(m.mode)}</td><td class="m mut">${esc(m.basestation_addr||'')}</td>${sm?`<td class="act">${radioMenu(m.issi)}</td>`:''}</tr>`).join('')||'<tr><td colspan="9" class="mut">No radios registered</td></tr>'}
+  ${radios.map(m=>`<tr><td>${issiCell(m.issi,true).replace('</b>','</b>'+stunChip(m.issi)+blkChip(m.issi)+alwChip(m.issi))}</td><td><b class="m">${esc(m.basestation_name||'—')}</b>${infoOf(m.basestation_name)?`<span class="sub">${esc(infoOf(m.basestation_name))}</span>`:''}</td><td>${cellCell(m.cell&&m.cell.name,m.mode)}</td><td>${rssiCell(m.rssi)}</td><td>${stCell(m.issi)}</td><td>${(m.groups||[]).map(g=>tgChip(g)).join(' ')||'<span class="mut">—</span>'}</td><td>${esc(m.mode)}</td><td class="m mut">${esc(m.basestation_addr||'')}</td>${sm?`<td class="act">${radioMenu(m.issi)}</td>`:''}</tr>`).join('')||'<tr><td colspan="9" class="mut">No radios registered</td></tr>'}
   </tbody></table></div></div>
   <div class="card"><div class="ch"><h2>Terminals &amp; bridges</h2><span class="cnt">${terms.length}</span>${helpBtn('rterms')}</div>${helpNote('rterms','Numbers registered in Terminal mode: apps and consoles (<i>Terminal</i>) and bridges to other systems (<i>Bridge</i>), plus the radios of a Basestation login whose type is set to Terminal or Bridge. The type is set on the Accounts, Stations &amp; Cells or Directory page (Auto: as it logs in). They have no cells.')}<div class="tw"><table><thead><tr><th>Number</th><th>Type</th><th>Login</th><th>Groups</th><th>Address</th></tr></thead><tbody>
-  ${terms.map(m=>`<tr><td>${issiCell(m.issi,true).replace('</b>','</b>'+blkChip(m.issi))}</td><td>${tKindChip(m.basestation_name,m.issi)}</td><td><b class="m">${esc(m.basestation_name||'—')}</b>${infoOf(m.basestation_name)?`<span class="sub">${esc(infoOf(m.basestation_name))}</span>`:''}</td><td>${(m.groups||[]).map(g=>tgChip(g)).join(' ')||'<span class="mut">—</span>'}</td><td class="m mut">${esc(m.basestation_addr||'')}</td></tr>`).join('')||'<tr><td colspan="5" class="mut">No terminals or bridges registered</td></tr>'}
+  ${terms.map(m=>`<tr><td>${issiCell(m.issi,true).replace('</b>','</b>'+blkChip(m.issi)+alwChip(m.issi))}</td><td>${tKindChip(m.basestation_name,m.issi)}</td><td><b class="m">${esc(m.basestation_name||'—')}</b>${infoOf(m.basestation_name)?`<span class="sub">${esc(infoOf(m.basestation_name))}</span>`:''}</td><td>${(m.groups||[]).map(g=>tgChip(g)).join(' ')||'<span class="mut">—</span>'}</td><td class="m mut">${esc(m.basestation_addr||'')}</td></tr>`).join('')||'<tr><td colspan="5" class="mut">No terminals or bridges registered</td></tr>'}
   </tbody></table></div></div>
-  <div class="foldrow">${D.stun?stunCard(stun,sm):''}${D.blk?blkCard(D.blk,sm):''}</div>
+  <div class="foldrow">${D.stun?stunCard(stun,sm):''}${D.blk?blkCard(D.blk,sm):''}${D.allow?alwCard(D.allow,!!D.who.admin):''}</div>
   <div class="card"><div class="ch"><h2>Registration log</h2><span class="cnt">${regs.length}</span><span class="sp"></span><span class="mut" style="font-size:12px">${D.status&&D.status.keep_days?`kept up to ${D.status.keep_days} days`:'kept across restarts'}${regs.length>1000?' · newest 1000 shown, search for older':''}</span>${D.who.admin?`<button class="btn danger" onclick="clearRegLog()">${ic('trash')}Clear</button>`:''}</div>${msgDiv('reg-msg','padding:0 18px')}<div class="tw sdsl"><table><thead><tr><th>Time</th><th>ISSI</th><th>Event</th><th>Station</th><th>Cell (global ID)</th></tr></thead><tbody>
   ${regs.slice(0,1000).map(r=>`<tr><td class="m">${tmd(r.at_ms)}</td><td>${issiCell(r.issi)}</td><td>${r.kind==='register'?'<span class="chip a">register</span>':r.kind==='timeout'?'<span class="chip w">timeout</span>':`<span class="chip i">${esc(r.kind)}</span>`}</td><td>${esc(r.bts||'')}</td><td>${r.cell?'<span class="chip">'+esc(r.cell)+'</span>':'<span class="mut">—</span>'}</td></tr>`).join('')||'<tr><td colspan="5" class="mut">No registrations yet</td></tr>'}
   </tbody></table></div></div>`;
@@ -3032,7 +3060,7 @@ function loadPageData(p,first){
   if(p==='sms')set('smsc','/api/sms-center');
   if(p==='stm')set('stm','/api/status-messages');
   if(p==='ha'){set('ha','/api/ha');if(first&&D.who.admin)set('haCfg','/api/config/ha');}
-  if(p==='settings'&&first&&D.who.admin){set('dusers','/api/dashboard-users');set('allow','/api/config/allowlist');set('apps','/api/config/blocked-apps');set('btsLocs','/api/bts-locations?config_only=1');set('mapSet','/api/map');set('parrot','/api/parrot');set('emgSet','/api/emergencies/settings');}
+  if(p==='settings'&&first&&D.who.admin){set('dusers','/api/dashboard-users');set('apps','/api/config/blocked-apps');set('btsLocs','/api/bts-locations?config_only=1');set('mapSet','/api/map');set('parrot','/api/parrot');set('emgSet','/api/emergencies/settings');}
   if(t.length)Promise.all(t).then(()=>{if(UI.page===p)render(first);});
 }
 const adminOnly=what=>`<div class="card"><div class="empty">${what} is for admins. <button class="btn" onclick="openLogin(false)">Log in</button></div></div>`;
@@ -3411,13 +3439,8 @@ async function haSave(){
 // Server settings: ISSI block list and allow list (live), static station positions.
 R.settings=()=>{
   if(!D.who.admin)return adminOnly('Server settings');
-  const a=D.allow,l=D.btsLocs;if(!a||!l)return loading;
-  UI.cf=Object.assign(UI.cf||{},{'alw':{list:a.issis.map(String),kind:'issi',color:'--accent',groups:true,ph:'ISSI, call sign or ISSI group to admit…',add:t=>issiMany('allowlist','POST',t),del:i=>issiMany('allowlist','DELETE',[i])}});
-  const alState=a.enabled?(a.issis.length?`<span class="chip a">Enforced</span> ${a.issis.length} ISSI${a.issis.length===1?'':'s'} admitted, every other radio is barred.`:'<span class="chip d">Enforced, empty</span> Every radio is barred until one is admitted.'):'<span class="chip i">Not enforced</span> The list is kept, every radio may communicate.';
-  return `<div class="card"><div class="ch"><h2>ISSI allow list</h2><span class="cnt">${a.issis.length}</span>${helpBtn('alw')}<span class="sp"></span><label style="display:flex;gap:10px;align-items:center;font-size:13px;font-weight:600">Enforce<button class="tog" role="switch" aria-checked="${!!a.enabled}" aria-label="Enforce the allow list" onclick="allowEnforce(this.getAttribute('aria-checked')!=='true')"></button></label></div>${helpNote('alw','The closed-network counterpart of the block list: while enforced, only the listed ISSIs may transmit to groups, make or receive individual calls, or send or receive SDS through this server, whichever station they are on. Any other radio is barred like a blocked one (SS-AL, LIP and emergency calls still pass, and it can still register). The block list (Radios page, <i>Blocked radios</i>) applies on top. Applies at once, no restart.')}
-    <div class="svc">${alState}</div>
-    <div style="padding:14px 18px 4px">${cfBox('alw')}${a.issis.length?'':'<div class="mut" style="font-size:12.5px;margin-top:8px">No ISSI is on the allow list</div>'}</div>${msgDiv('al-msg','padding:12px 18px')}</div>
-   <div class="card" id="apps-card">${appsCardBody()}</div>
+  const l=D.btsLocs;if(!l)return loading;
+  return `<div class="card" id="apps-card">${appsCardBody()}</div>
    <div class="card"><div class="ch"><h2>Station positions (static)</h2><span class="cnt">${l.length}</span>${helpBtn('btsl')}<span class="sp"></span><a data-go="accounts" href="#accounts">Accounts ›</a></div>${helpNote('btsl','Configured names and positions of stations by Brew login (<code>[bts_locations]</code>), shown on the map. A position a station reports over telemetry, or one relayed by another server, comes first. Usually set together with the login on the <a data-go="accounts" href="#accounts">Accounts</a> page. Saving restarts the server.')}
     <div class="tw"><table><thead><tr><th>Login</th><th>Name</th><th>Position</th><th></th></tr></thead><tbody>
     ${l.map(x=>`<tr><td class="m"><b>${esc(x.username)}</b></td><td>${esc(x.name)}</td><td class="m" style="font-size:12px">${(+x.lat).toFixed(4)}, ${(+x.lon).toFixed(4)}</td><td style="text-align:right"><button class="btn danger" onclick="btsLocDel('${esc(x.username)}')">Delete</button></td></tr>`).join('')||'<tr><td colspan="4" class="mut">No static station positions</td></tr>'}
@@ -3622,15 +3645,19 @@ async function issiMany(which,method,list){const msg=which==='blacklist'?'blk-ms
 // Result of U-DISABLE STATUS, EN 300 392-7 table A.53.
 const STUN_RES=['','address mismatch','TEI mismatch','TEI and address mismatch','authentication is required','encryption is required','encryption and authentication are required','authentication not supported'];
 const stunOf=i=>(D.stun||[]).find(x=>x.issi===i);
-const stunSt=x=>{const r=x.report;return !x.disable?['i','enable pending']:r&&r.result?['d','stun refused']:r&&r.disabled?['w','stunned']:['i','stun sent'];};
-const STUN_TIP={'stunned':'Temporarily disabled over the air; the radio confirmed it','stun sent':'Stun sent; no answer from the radio yet','stun refused':'The radio refused the stun','enable pending':'Unstun sent; the radio has not confirmed it yet'};
-const stunChip=i=>{const x=stunOf(i);if(!x)return '';const [c,t]=stunSt(x);return ` <span class="chip ${c}" title="${STUN_TIP[t]}">${t}</span>`;};
+// A radio that refuses the stun stays enabled (EN 300 392-7 clause 5.4.6), but the stations with
+// ms-disable still bar its calls, SDS and status until it is unstunned: "stunned at station".
+const stunSt=x=>{const r=x.report;return !x.disable?['i','enable pending']:r&&r.disabled?['w','stunned']:r&&r.result?['d','stunned at station']:['i','stun sent'];};
+const STUN_TIP={'stunned':'Temporarily disabled over the air; the radio confirmed it','stun sent':'Stun sent; no answer from the radio yet','stunned at station':'The radio refused the stun (see the reason in the list) and stays enabled itself; the stations still bar its calls, SDS and status until it is unstunned. Address mismatch: the home network programmed in the radio differs from the MCC / MNC of the cell.','enable pending':'Unstun sent; the radio has not confirmed it yet'};
+// "stunned at station" gets an info bubble that also works on phones (no hover there).
+const stunInfo=t=>t==='stunned at station'?`<button class="help stuni" aria-label="What does stunned at station mean?" title="What does this mean?" onclick="event.stopPropagation();tellSheet('Stunned at station',STUN_TIP['stunned at station'])">i</button>`:'';
+const stunChip=i=>{const x=stunOf(i);if(!x)return '';const [c,t]=stunSt(x);return ` <span style="white-space:nowrap"><span class="chip ${c}" title="${STUN_TIP[t]}">${t}</span>${stunInfo(t)}</span>`;};
 const stunBtn=i=>{const x=stunOf(i);return x&&x.disable?`<button class="btn" title="Enable this radio again (D-ENABLE)" onclick="stunSet('DELETE',[${i}])">Unstun</button>`:`<button class="btn" title="Temporarily disable this radio over the air (D-DISABLE)" onclick="stunSet('POST',[${i}])">Stun</button>`;};
-const stunAns=x=>{const r=x.report;if(!r)return 'no answer from the radio yet';const by=`${r.station?esc(r.station)+' · ':''}${ago(r.at_ms)} ago`;return r.result?`${esc(STUN_RES[r.result]||'code '+r.result)} · ${by}`:`radio answered ${r.disabled?'disabled':'enabled'} · ${by}`;};
+const stunAns=x=>{const r=x.report;if(!r)return 'no answer from the radio yet';const by=`${r.station?esc(r.station)+' · ':''}${ago(r.at_ms)} ago`;return r.result?`radio refused: ${esc(STUN_RES[r.result]||'code '+r.result)}${x.disable&&!r.disabled?', still barred at the stations':''} · ${by}`:`radio answered ${r.disabled?'disabled':'enabled'} · ${by}`;};
 // The server's block list ([blacklist]) on the Radios page, next to the stun list.
 const blkHas=i=>(D.blk||[]).includes(+i);
 const blkChip=i=>blkHas(i)?' <span class="chip d" title="Blocked at this server: no group calls, individual calls or SDS">blocked</span>':'';
-function radioLists(p){for(const [u,k] of [['/api/config/ms-disable','stun'],['/api/config/blacklist','blk']])if(mayGet(u))getJ(u).then(v=>{D[k]=v;if(UI.page===p)render();}).catch(()=>{});}
+function radioLists(p){for(const [u,k] of [['/api/config/ms-disable','stun'],['/api/config/blacklist','blk'],['/api/config/allowlist','allow']])if(mayGet(u))getJ(u).then(v=>{D[k]=v;if(UI.page===p)render();}).catch(()=>{});}
 // One button per radio: Stun / Unstun and Block / Unblock in the dashboard's dialog.
 const radioMenu=(i,small)=>`<button class="btn" aria-label="Stun or block ${i}" title="Stun or block this radio" onclick="radioActs(${i})">${small?'&#8943;':'Actions'}</button>`;
 function radioActs(i){
@@ -3643,9 +3670,25 @@ function radioActs(i){
   </div></div><div class="acts"><button class="btn pri" onclick="closeSheet()">Close</button></div>`;
   $('scrim').classList.add('on');
 }
+// The allow list (closed network) on the Radios page: read with the page, changed by admins.
+const alwChip=i=>D.allow&&D.allow.enabled&&!blkHas(i)&&!D.allow.issis.includes(+i)?' <span class="chip d" title="Not on the enforced allow list: no group calls, individual calls or SDS">not allowed</span>':'';
+function alwCard(a,ed){
+  const ms=new Map(((D.conn&&D.conn.mobile_stations)||[]).map(m=>[m.issi,m])),n=a.issis.length;
+  const state=a.enabled?(n?`<span class="chip a">Enforced</span> ${n} ISSI${n===1?'':'s'} admitted, every other radio is barred.`:'<span class="chip d">Enforced, empty</span> Every radio is barred until one is admitted.'):'<span class="chip i">Not enforced</span> The list is kept, every radio may communicate.';
+  return `<details class="card fold" ${UI.alwOpen?'open':''} ontoggle="UI.alwOpen=this.open"><summary class="ch"><span class="chev" aria-hidden="true">&#9656;</span><h2>Allowed radios</h2><span class="cnt">${n}</span>${a.enabled?'<span class="chip a">enforced</span>':''}<button class="help" aria-expanded="${!!UI.help.alw}" aria-controls="h-alw" onclick="event.preventDefault();UI.help.alw=!UI.help.alw;if(UI.help.alw)UI.alwOpen=true;render(true)" title="What is this?">?<span class="sr">Explain</span></button><span class="sp"></span><span class="mut shh">Show / hide</span></summary>${helpNote('alw','The closed-network counterpart of the block list: while enforced, only the listed ISSIs may transmit to groups, make or receive individual calls, or send or receive SDS through this server, whichever station they are on. Any other radio is barred like a blocked one (SS-AL, LIP and emergency calls still pass, and it can still register). The block list (<i>Blocked radios</i>) applies on top. Applies at once, no restart (<code>[allowlist]</code>). Changing the list or the switch is for admins.')}
+   <div class="svc" style="align-items:center"><span style="flex:1 1 220px;font-size:13px">${state}</span>${ed?`<label style="display:flex;gap:10px;align-items:center;font-size:13px;font-weight:600">Enforce<button class="tog" role="switch" aria-checked="${!!a.enabled}" aria-label="Enforce the allow list" onclick="allowEnforce(this.getAttribute('aria-checked')!=='true')"></button></label>`:''}</div>
+   ${ed?`<div style="padding:14px 18px 4px">${cfBox('alw')}</div>`:''}
+   <div class="tw"><table><thead><tr><th>ISSI</th><th>Now</th>${ed?'<th class="act"><span class="sr">Remove</span></th>':''}</tr></thead><tbody>
+   ${a.issis.slice().sort((x,y)=>x-y).map(i=>{const m=ms.get(i);return `<tr><td>${issiCell(i,true)}</td><td>${m?`<span class="st"><i></i>${esc(m.cell?m.cell.name:(m.basestation_name||'registered'))}</span>`:'<span class="st i"><i></i>not registered</span>'}</td>${ed?`<td class="act"><button class="btn" onclick="alwRemove(${i})">Remove</button></td>`:''}</tr>`;}).join('')||`<tr><td colspan="${ed?3:2}" class="mut">No ISSI is on the allow list</td></tr>`}
+   </tbody></table></div>${msgDiv('al-msg','padding:12px 18px')}</details>`;
+}
+async function alwRemove(i){
+  const en=D.allow&&D.allow.enabled;
+  if(!await askSheet('Remove from the allow list',`Remove ${issiTxt(+i)} from the allow list?${en?' The list is enforced: the radio is barred at once.':''}`,'Remove',en))return;
+  UI.alwOpen=true;await issiMany('allowlist','DELETE',[i]);}
 function blkCard(b,sm){
   const ms=new Map(((D.conn&&D.conn.mobile_stations)||[]).map(m=>[m.issi,m]));
-  return `<details class="card fold" ${UI.blkOpen?'open':''} ontoggle="UI.blkOpen=this.open"><summary class="ch"><span class="chev" aria-hidden="true">&#9656;</span><h2>Blocked radios</h2><span class="cnt">${b.length}</span><button class="help" aria-expanded="${!!UI.help.blk}" aria-controls="h-blk" onclick="event.preventDefault();UI.help.blk=!UI.help.blk;if(UI.help.blk)UI.blkOpen=true;render(true)" title="What is this?">?<span class="sr">Explain</span></button><span class="sp"></span><span class="mut" style="font-size:12px">Show / hide</span></summary>${helpNote('blk','A blocked ISSI cannot transmit to groups, make or receive individual calls, or send or receive SDS through this server. Ambience listening (SS-AL) and LIP position reports still work, and it can still register. The radio is not told and keeps working at its station; to disable the radio itself, stun it. Applies at once, no restart (<code>[blacklist]</code>). The list holds radios that are not registered too.')}
+  return `<details class="card fold" ${UI.blkOpen?'open':''} ontoggle="UI.blkOpen=this.open"><summary class="ch"><span class="chev" aria-hidden="true">&#9656;</span><h2>Blocked radios</h2><span class="cnt">${b.length}</span><button class="help" aria-expanded="${!!UI.help.blk}" aria-controls="h-blk" onclick="event.preventDefault();UI.help.blk=!UI.help.blk;if(UI.help.blk)UI.blkOpen=true;render(true)" title="What is this?">?<span class="sr">Explain</span></button><span class="sp"></span><span class="mut shh">Show / hide</span></summary>${helpNote('blk','A blocked ISSI cannot transmit to groups, make or receive individual calls, or send or receive SDS through this server. Ambience listening (SS-AL) and LIP position reports still work, and it can still register. The radio is not told and keeps working at its station; to disable the radio itself, stun it. Applies at once, no restart (<code>[blacklist]</code>). The list holds radios that are not registered too.')}
    ${sm?`<div style="padding:14px 18px 4px">${cfBox('blk')}</div>`:''}
    <div class="tw"><table><thead><tr><th>ISSI</th><th>Now</th>${sm?'<th class="act"><span class="sr">Unblock</span></th>':''}</tr></thead><tbody>
    ${b.slice().sort((x,y)=>x-y).map(i=>{const m=ms.get(i);return `<tr><td>${issiCell(i,true)}</td><td>${m?`<span class="st"><i></i>${esc(m.cell?m.cell.name:(m.basestation_name||'registered'))}</span>`:'<span class="st i"><i></i>not registered</span>'}</td>${sm?`<td class="act"><button class="btn" onclick="blkSet('DELETE',[${i}])">Unblock</button></td>`:''}</tr>`;}).join('')||`<tr><td colspan="${sm?3:2}" class="mut">No radio is blocked</td></tr>`}
@@ -3660,10 +3703,10 @@ async function blkSet(method,list){
   UI.blkOpen=true;setMsg('blk-msg',err?'err':'ok',err?(n?`${n} applied, then: ${err}`:err):method==='DELETE'?'Unblocked, applied at once.':n===1?'Blocked, applied at once.':`${n} radios blocked, applied at once.`);
   try{D.blk=await getJ('/api/config/blacklist');}catch(e){}render(true);}
 function stunCard(st,sm){
-  return `<details class="card fold" ${UI.stunOpen?'open':''} ontoggle="UI.stunOpen=this.open"><summary class="ch"><span class="chev" aria-hidden="true">&#9656;</span><h2>Stunned radios</h2><span class="cnt">${st.filter(x=>x.disable).length}</span><button class="help" aria-expanded="${!!UI.help.stun}" aria-controls="h-stun" onclick="event.preventDefault();UI.help.stun=!UI.help.stun;if(UI.help.stun)UI.stunOpen=true;render(true)" title="What is this?">?<span class="sr">Explain</span></button><span class="sp"></span><span class="mut" style="font-size:12px">Show / hide</span></summary>${helpNote('stun','A stunned radio is temporarily disabled over the air (D-DISABLE, EN 300 392-7 clause 5.4): it makes and gets no calls, SDS or status until it is unstunned here (D-ENABLE). It needs a station with the <code>ms-disable</code> extension and a radio programmed to accept enable/disable. A radio that is off gets the command when it next registers, and an unstun stays listed as <i>enable pending</i> until a radio confirms it. The command is sent without authentication; a radio that asks for it refuses. There is no permanent disable. Stun and Unstun need the right <i>DGNA &amp; Radio actions: send</i>.')}
+  return `<details class="card fold" ${UI.stunOpen?'open':''} ontoggle="UI.stunOpen=this.open"><summary class="ch"><span class="chev" aria-hidden="true">&#9656;</span><h2>Stunned radios</h2><span class="cnt">${st.filter(x=>x.disable).length}</span><button class="help" aria-expanded="${!!UI.help.stun}" aria-controls="h-stun" onclick="event.preventDefault();UI.help.stun=!UI.help.stun;if(UI.help.stun)UI.stunOpen=true;render(true)" title="What is this?">?<span class="sr">Explain</span></button><span class="sp"></span><span class="mut shh">Show / hide</span></summary>${helpNote('stun','A stunned radio is temporarily disabled over the air (D-DISABLE, EN 300 392-7 clause 5.4): it makes and gets no calls, SDS or status until it is unstunned here (D-ENABLE). It needs a station with the <code>ms-disable</code> extension and a radio programmed to accept enable/disable. A radio that is off gets the command when it next registers, and an unstun stays listed as <i>enable pending</i> until a radio confirms it. The command is sent without authentication; a radio that asks for it refuses. A radio that refuses shows <i>stunned at station</i>: it stays enabled itself, but the stations keep barring its calls, SDS and status until it is unstunned. <i>Address mismatch</i> means the home network (MCC / MNC) programmed in the radio differs from the MCC / MNC of the cell. There is no permanent disable. Stun and Unstun need the right <i>DGNA &amp; Radio actions: send</i>.')}
    ${sm?`<div style="padding:14px 18px 4px">${cfBox('stun')}</div>`:''}
    <div class="tw"><table><thead><tr><th>ISSI</th><th>State</th>${sm?'<th class="act"><span class="sr">Unstun</span></th>':''}</tr></thead><tbody>
-   ${st.map(x=>{const [c,t]=stunSt(x);return `<tr><td>${issiCell(x.issi,true)}</td><td><span class="chip ${c}">${t}</span><span class="sub">${stunAns(x)}</span></td>${sm?`<td class="act">${x.disable?`<button class="btn" onclick="stunSet('DELETE',[${x.issi}])">Unstun</button>`:''}</td>`:''}</tr>`;}).join('')||`<tr><td colspan="${sm?3:2}" class="mut">No radio is stunned</td></tr>`}
+   ${st.map(x=>{const [c,t]=stunSt(x);return `<tr><td>${issiCell(x.issi,true)}</td><td><span style="white-space:nowrap"><span class="chip ${c}" title="${STUN_TIP[t]}">${t}</span>${stunInfo(t)}</span><span class="sub">${stunAns(x)}</span></td>${sm?`<td class="act">${x.disable?`<button class="btn" onclick="stunSet('DELETE',[${x.issi}])">Unstun</button>`:''}</td>`:''}</tr>`;}).join('')||`<tr><td colspan="${sm?3:2}" class="mut">No radio is stunned</td></tr>`}
    </tbody></table></div>${msgDiv('stun-msg','padding:12px 18px')}</details>`;
 }
 async function stunSet(method,list){
@@ -3673,7 +3716,10 @@ async function stunSet(method,list){
   try{for(const i of list)await api(`/api/config/ms-disable/${+i}`,{method});UI.stunOpen=true;setMsg('stun-msg','ok',method==='DELETE'?'Enable sent; listed until the radio confirms.':'Stun sent.');}catch(e){setMsg('stun-msg','err',e.message);}
   try{D.stun=await getJ('/api/config/ms-disable');}catch(e){}render(true);}
 async function allowEnforce(v){
-  if(v&&D.allow&&!D.allow.issis.length&&!confirm('The allow list is empty: enforcing it bars every radio until one is admitted. Enforce anyway?'))return;
+  const n=D.allow?D.allow.issis.length:0;
+  if(v&&!await askSheet('Enforce the allow list',n?`Enforce the allow list? Only the ${n} listed ISSI${n===1?'':'s'} may communicate through this server, every other radio is barred at once.`:'The allow list is empty: enforcing it bars every radio until one is admitted. Enforce anyway?','Enforce',true))return;
+  if(!v&&!await askSheet('Stop enforcing the allow list','Stop enforcing the allow list? Every radio may communicate again; the list is kept.','Stop enforcing'))return;
+  UI.alwOpen=true;
   try{await api('/api/config/allowlist/enabled',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({enabled:v})});setMsg('al-msg','ok','Applied at once.');}catch(e){setMsg('al-msg','err',e.message);}
   D.allow=await getJ('/api/config/allowlist');render(true);}
 async function btsLocDel(u){if(!confirm(`Delete the static position of ${u}? The server restarts to apply it.`))return;
@@ -3691,6 +3737,18 @@ setInterval(()=>{if(UI.page==='overview'||UI.page==='calls')render();},1000);
 mod tests {
     use super::PAGE_HTML;
 
+    /// Every card of the Server settings folds to its title bar, closed by default, and keeps
+    /// what was opened in the browser.
+    #[test]
+    fn the_server_settings_cards_fold() {
+        let page = PAGE_HTML;
+        assert!(page.contains("if(p==='settings')foldSettings(c);"), "applied after each render of the page");
+        assert!(page.contains("card.classList.toggle('shut',!open[key]);") && page.contains("localStorage.setItem('brew-settings-open'"), "closed unless opened before");
+        assert!(page.contains(".sfold.shut>.ch:first-child~*{display:none!important}"), "a closed card shows only its title bar");
+        assert!(page.contains("if(e.target.closest('button,a,input,select,label,textarea'))return;"), "a control in the title bar does not fold the card");
+        assert!(page.contains("if(e.target.closest('.help')){if(card.classList.contains('shut'))foldFlip(card,true);return;}"), "the help of a closed card opens it");
+    }
+
     /// Stun and block are worked from the Radios page (and the Directory), not from the Server
     /// settings: one actions button per radio, a chip with the state, and two fold-out cards
     /// that also list radios that are not registered.
@@ -3699,7 +3757,7 @@ mod tests {
         let page = PAGE_HTML;
         assert!(page.contains("opt('/api/config/ms-disable',v=>D.stun=v),opt('/api/config/blacklist',v=>D.blk=v)"), "polled with the Radios page and the Directory");
         assert!(
-            page.contains(r#"<div class="foldrow">${D.stun?stunCard(stun,sm):''}${D.blk?blkCard(D.blk,sm):''}</div>"#),
+            page.contains(r#"<div class="foldrow">${D.stun?stunCard(stun,sm):''}${D.blk?blkCard(D.blk,sm):''}${D.allow?alwCard(D.allow,!!D.who.admin):''}</div>"#),
             "the lists of stunned and blocked radios are on the Radios page"
         );
         assert!(page.contains(r#"<td class="act">${radioMenu(m.issi)}</td>"#), "one actions button per registered radio");
@@ -3708,14 +3766,23 @@ mod tests {
         assert_eq!(page.matches("<h2>Stunned radios</h2>").count(), 1, "one card, on the Radios page");
         assert_eq!(page.matches("<h2>Blocked radios</h2>").count(), 1, "one card, on the Radios page");
         assert!(!page.contains("<h2>ISSI block list</h2>") && !page.contains("set('stun',") && !page.contains("set('blk',"), "gone from the Server settings");
-        assert!(page.contains("<h2>ISSI allow list</h2>"), "the allow list stays on the Server settings");
+        assert_eq!(page.matches("<h2>Allowed radios</h2>").count(), 1, "the allow list is the third card on the Radios page");
+        assert!(!page.contains("<h2>ISSI allow list</h2>") && !page.contains("set('allow','/api/config/allowlist')"), "gone from the Server settings");
+        assert!(page.contains("${D.blk?blkCard(D.blk,sm):''}${D.allow?alwCard(D.allow,!!D.who.admin):''}</div>"), "next to the stunned and the blocked radios");
+        assert!(page.contains(r#"<details class="card fold" ${UI.alwOpen?'open':''} ontoggle="UI.alwOpen=this.open">"#), "the list folds");
+        assert!(page.contains("opt('/api/config/allowlist',v=>D.allow=v)") && page.contains("['/api/config/allowlist','allow']"), "loaded and polled with the Radios page");
+        assert!(page.contains("${ed?`<label") && page.contains("onclick=\"alwRemove(${i})\">Remove</button>"), "the switch and the list change for admins only");
+        assert!(page.contains("askSheet('Enforce the allow list'") && page.contains("+blkChip(m.issi)+alwChip(m.issi))"), "enforcing asks first; a barred radio says so");
         for open in ["UI.stunOpen", "UI.blkOpen"] {
             assert!(page.contains(&format!(r#"<details class="card fold" ${{{open}?'open':''}} ontoggle="{open}=this.open">"#)), "{open}: the list folds");
         }
-        for t in ["'stunned'", "'stun sent'", "'stun refused'", "'enable pending'"] {
+        for t in ["'stunned'", "'stun sent'", "'stunned at station'", "'enable pending'"] {
             assert!(page.contains(t), "state {t}");
         }
         assert!(page.contains("'authentication is required'"), "the radio's reason is named (EN 300 392-7 Table A.53)");
+        assert!(page.contains("r&&r.result?['d','stunned at station']"), "a refused stun is shown as stunned at station");
+        assert!(page.contains("still barred at the stations"), "the answer says the stations still bar the radio");
+        assert!(page.contains("tellSheet('Stunned at station',STUN_TIP['stunned at station'])"), "an info bubble explains it, also on phones");
         assert!(page.contains("blkSet('${bl?'DELETE':'POST'}',[${i}])") && page.contains("stunSet('${st?'DELETE':'POST'}',[${i}])"), "Stun and Block share the dialog of a radio");
         assert!(page.contains("${K==='issi'?stunChip(+k)+blkChip(+k):''}") && page.contains("${sm?radioMenu(k,true):''}") && page.contains("...hid,...held]"), "the Directory shows the state and offers the same dialog");
     }

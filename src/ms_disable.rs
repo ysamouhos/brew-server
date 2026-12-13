@@ -219,8 +219,14 @@ pub async fn handle_report(state: &Arc<AppState>, source: ClientId, json: &str) 
         inner.clients.get(&source).and_then(|c| c.username.clone()).unwrap_or_default()
     };
     info!(%source, issi = answer.issi, disabled = answer.disabled, result = answer.result, "radio answered stun command");
-    let confirmed_enabled = !answer.disabled && answer.result == 0;
-    let done = confirmed_enabled && state.ms_disable.get().enabling.contains(&answer.issi);
+    // U-DISABLE STATUS carries the radio's resulting state as well as the result of the request
+    // (EN 300 392-7 clause A.6.3; the MS stays in its previous state on a rejection, clause 5.4.6).
+    // A radio that reports itself enabled is enabled, whatever the result says: some radios
+    // answer an enable with "address mismatch" and are enabled all the same.
+    let done = !answer.disabled && state.ms_disable.get().enabling.contains(&answer.issi);
+    if done && answer.result != 0 {
+        info!(%source, issi = answer.issi, result = answer.result, "radio reports itself enabled although it rejected the enable command");
+    }
     if done {
         state.ms_disable.reports().remove(&answer.issi);
         if let Err(e) = state.ms_disable.edit(|c| c.enabling.retain(|i| *i != answer.issi)) {
@@ -280,6 +286,27 @@ mod tests {
         // A report from a station the radio is not on changes nothing.
         handle_report(&state, id, r#"{"issi":4013,"disabled":false,"result":0}"#).await;
         assert_eq!(list(&state).len(), 1);
+        std::fs::remove_file(path).ok();
+    }
+
+    /// Isaac's report 2026-12-13: the radio was enabled again but answered D-ENABLE with
+    /// "address mismatch"; it stayed "enable pending". Its resulting status counts.
+    #[tokio::test]
+    async fn a_radio_that_reports_itself_enabled_leaves_the_list_whatever_the_result() {
+        let (state, path) = state();
+        let (id, _rx) = station(&state).await;
+        state.inner.write().await.subscribers.insert(4013, crate::state::Subscriber { client_id: id, groups: Default::default(), mode: ClientMode::Basestation, route: Default::default() });
+        assert!(apply(&state, 4013, true).await.is_ok());
+        handle_report(&state, id, r#"{"issi":4013,"disabled":true,"result":0}"#).await;
+        assert!(apply(&state, 4013, false).await.is_ok());
+        // Still disabled after a rejected enable: stays pending, with the reason.
+        handle_report(&state, id, r#"{"issi":4013,"disabled":true,"result":1}"#).await;
+        assert_eq!(state.ms_disable.get().enabling, vec![4013]);
+        assert_eq!(state.ms_disable.reports().get(&4013).map(|r| r.result), Some(1));
+        // Enabled, although the radio answered "address mismatch": done.
+        handle_report(&state, id, r#"{"issi":4013,"disabled":false,"result":1}"#).await;
+        assert!(state.ms_disable.get().enabling.is_empty(), "no longer enable pending");
+        assert!(list(&state).is_empty());
         std::fs::remove_file(path).ok();
     }
 

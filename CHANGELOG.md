@@ -2,6 +2,34 @@
 
 All notable changes to brew-server, newest first.
 
+Version 2.0.4 (the ISSI allow list is on the Radios page) changes:
+
+- **Allowed radios are on the Radios page.** The ISSI allow list moved from
+  Server settings to a third fold-out card "Allowed radios" next to "Stunned
+  radios" and "Blocked radios". It shows whether the list is enforced, lists
+  every admitted ISSI, registered or not, and takes an ISSI, a call sign or an
+  ISSI group. Enforcing and removing ask first. While the list is enforced, a
+  registered radio that is not on it carries a "not allowed" chip. Everybody
+  who sees the Radios page sees the list; changing it and the Enforce switch
+  stay with the admins. The three cards fill the row, and on phones the
+  "Show / hide" label is left out.
+- **Stun refused by the radio: "stunned at station".** A radio that refuses
+  the stun stays enabled itself, but the stations still bar its calls, SDS and
+  status until it is unstunned. It now shows "stunned at station" with an
+  info bubble (also on phones) instead of "stun refused", and the list says
+  why the radio refused. "Address mismatch" means the home network (MCC / MNC)
+  programmed in the radio differs from the cell's.
+- **Server settings: every card folds to its title bar.** The cards are closed
+  by default; a click on the title opens or closes one. What was opened stays
+  open in this browser, also after a reload. The switches and links in a title
+  bar keep working without folding the card, and the help button opens a
+  closed card.
+- **Unstun: a radio that is enabled again leaves the list.** A radio that
+  answered the unstun with an error (seen: "address mismatch") but reports
+  itself enabled stayed "enable pending" for good. Its reported state now
+  counts (EN 300 392-7 clause A.6.3), whatever the result says. A stunned
+  radio shows "stunned" when it reports itself disabled, even with an error.
+
 Unreleased changes:
 
 - **Stun and block are on the Radios page.** One "Actions" button per radio on
@@ -12,7 +40,7 @@ Unreleased changes:
 - **Two fold-out cards below the radios: "Stunned radios" and "Blocked
   radios".** They list every stunned or blocked ISSI, registered or not, and
   take an ISSI or a call sign (the block list an ISSI group too). The ISSI
-  block list left Server settings; the ISSI allow list stays there.
+  block list left Server settings.
 - Stun and block need the right "DGNA & Radio actions: send" (admins have it),
   like kick and DGNA. Reading the two lists comes with the Radios, Directory
   or DGNA & Radio actions page.
