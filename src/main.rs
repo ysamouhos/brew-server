@@ -40,6 +40,8 @@ mod protocol;
 mod roaming_log;
 mod routing_api;
 mod router;
+mod self_update;
+mod server_notice;
 mod server;
 mod sip;
 mod sms_center;
@@ -113,6 +115,7 @@ async fn services(
     tokio::spawn(map_track::run(state.clone()));
     tokio::spawn(parrot::run(state.clone()));
     tokio::spawn(dgna_registry::run(state.clone()));
+    tokio::spawn(server_notice::run(state.clone()));
     tokio::spawn(pools::run_schedule(state.clone()));
     // Fleet Control update runs go on in the background (no browser needed).
     tokio::spawn(fleet::run_updates(state.clone()));

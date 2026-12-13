@@ -123,6 +123,9 @@ pub const SERVICE_MS_CELL: u8 = 0x18;
 /// prepared here (`{"issi":N}`): the radio has left. Only sent to a
 /// Basestation that announced the `ms-moved` capability (see `handover`).
 pub const SERVICE_MS_MOVED: u8 = 0x19;
+/// Server -> Basestation that announced `server-notice`: this server is being
+/// updated or restarted (see `server_notice`).
+pub const SERVICE_SERVER_NOTICE: u8 = 0x30;
 
 /// `CLASS_SERVICE` type a Basestation sends when a radio left it, naming the
 /// category of cell reselection (`{"issi":N,"type":"announced_type_3"}`, see

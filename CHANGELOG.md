@@ -2,6 +2,47 @@
 
 All notable changes to brew-server, newest first.
 
+Version 2.0.5 (software update) changes:
+
+- **Update with one command: `sudo ./update.sh`.** The script finds the
+  install (Docker Compose or systemd), backs up the config, the files you
+  changed in the folder and the server's data, pulls the new version, builds
+  it while the old server keeps running, restarts and checks that the server
+  comes up. If it does not, the old version, config and data are restored.
+  Your changed files (for example `sample/brew-server.toml` or
+  `docker-compose.yml`) are kept as they are, so an update no longer stops at
+  a merge conflict. `--check` shows whether an update is available,
+  `--rollback` goes back to the newest backup.
+- **Update and restart from the dashboard.** After `sudo ./update.sh
+  --install-button` on the host (once, needs systemd): *Server settings ->
+  Software update* shows the running and the newest version and what is new,
+  with "Update now", "Check now", "Restart server" and the log of the last
+  run. The host looks for a new version every 6 hours (off, 1, 6, 12 or 24 h).
+- **Banner in the menu** when an update is available, and a **red power
+  button** at the top right that restarts the server after a question.
+- **Update sources.** The server updates from where its folder was cloned.
+  For testing and development, own repositories and branches are allowed on
+  the host (`--add-source NAME URL [BRANCH]`) and then chosen with `--source
+  NAME` or on the dashboard; a URL cannot be typed there. The chosen source
+  stays in use, `--source default` goes back.
+- `sudo ./update.sh` run by hand offers to set up the update button the first
+  time (Enter = yes; a "no" is remembered), and the Docker install command in
+  the README sets it up too. For a private repository `--install-button`
+  finds and remembers the stored git login the helper needs; a read token in
+  the source URL works as well.
+- **Stations are told about an update or restart** (new Brew extension
+  `server-notice`, `SERVICE_SERVER_NOTICE` 0x30): when the build starts, two
+  seconds before the server stops, and the result with both versions when it
+  is back. A Basestation that supports it can report "server update running"
+  instead of an outage (FlowStation: one Telegram message that is edited at
+  the end with begin, end and downtime, and a tile in its dashboard menu).
+  Only for updates and restarts done with `update.sh` or the dashboard
+  button; other stations and servers see no difference.
+- New right "Server update & restart" for dashboard users (not given by
+  default, never for Viewer). Admins have it; interval and source are for
+  admins only.
+- Docs: "How to update" in the README, `docs/Software-Update.md`.
+
 Version 2.0.4 (the ISSI allow list is on the Radios page) changes:
 
 - **Allowed radios are on the Radios page.** The ISSI allow list moved from

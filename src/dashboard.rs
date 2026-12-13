@@ -97,6 +97,7 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/config/bts-locations/{username}", axum::routing::post(upsert_bts_location).delete(delete_bts_location))
         .route("/api/config/blocked-apps", get(crate::app_block::api_get).post(crate::app_block::api_set))
         .route("/api/config/blocked-apps/honeypot", axum::routing::post(crate::app_block::api_honeypot))
+        .route("/api/update/settings", axum::routing::post(crate::self_update::api_settings))
         .route("/api/sms-center/{id}", axum::routing::delete(sms_center_delete))
         .route("/api/pools/save", axum::routing::post(crate::routing_api::pools_put))
         .route("/api/networks", get(crate::routing_api::networks_get))
@@ -201,6 +202,8 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/fleet/ping", axum::routing::post(crate::fleet::api_ping))
         .route("/api/fleet/check", axum::routing::post(crate::fleet::api_check))
         .route("/api/fleet/update", axum::routing::post(crate::fleet::api_update))
+        // Update / restart of this server: the right "server_update" (`need`); its settings are an admin route.
+        .route("/api/update", get(crate::self_update::api_get).post(crate::self_update::api_post))
         .route("/api/fleet/update/cancel", axum::routing::post(crate::fleet::api_cancel))
         .route("/api/fleet/settings", axum::routing::post(crate::fleet::api_settings))
         .route("/api/fleet/log/clear", axum::routing::post(crate::fleet::api_clear_log))
@@ -362,6 +365,8 @@ fn need(path: &str) -> Need {
         "/api/status-messages" | "/api/status-messages/export.csv" => &["sms", "radios", "map", "overview"],
         "/api/status-messages/send" | "/api/status-messages/reset" => &["radioctl_manage"],
         "/api/dgna/assignments" => &["radioctl"],
+        // Update and restart of this server; its settings stay with the admins.
+        "/api/update" => &["server_update"],
         "/api/rssi" | "/api/ms-cells" => &["overview", "stations", "radios", "roaming", "map"],
         "/api/registrations" | "/registrations" => &["radios"],
         "/api/positions" | "/api/bts-locations" | "/api/map" | "/api/map/track" | "/map" => &["map", "stations", "overview"],
@@ -3247,6 +3252,22 @@ mod tests {
         assert!(http(addr, send("POST", "/api/dashboard-users", &adm, r#"{"name":"bob","password":"bobpw1","admin":false,"pages":["calls"]}"#)).await.starts_with("HTTP/1.1 200"));
         assert!(http(addr, get("/api/status", &bob)).await.starts_with("HTTP/1.1 200") && !http(addr, get("/api/status", &bob2)).await.starts_with("HTTP/1.1 200"));
 
+        // Update and restart of the server: not with Calls only; with the right bob may ask
+        // (409: no helper on this host), but the settings stay with the admin.
+        assert!(http(addr, get("/api/update", &bob)).await.starts_with("HTTP/1.1 403"));
+        assert!(http(addr, send("POST", "/api/update", &bob, r#"{"action":"restart"}"#)).await.starts_with("HTTP/1.1 403"));
+        assert!(http(addr, send("POST", "/api/dashboard-users", &adm, r#"{"name":"bob","password":"","admin":false,"pages":["calls","server_update"]}"#)).await.starts_with("HTTP/1.1 200"));
+        let u = http(addr, get("/api/update", &bob)).await;
+        assert!(u.starts_with("HTTP/1.1 200") && u.contains(r#""helper":false"#), "{u}");
+        let r = http(addr, send("POST", "/api/update", &bob, r#"{"action":"restart"}"#)).await;
+        assert!(r.starts_with("HTTP/1.1 409") && r.contains("--install-button"), "{r}");
+        assert!(http(addr, send("POST", "/api/update", &bob, r#"{"action":"reboot"}"#)).await.starts_with("HTTP/1.1 400"));
+        assert!(http(addr, send("POST", "/api/update/settings", &bob, r#"{"check_hours":1,"source":""}"#)).await.starts_with("HTTP/1.1 403"));
+        assert!(http(addr, send("POST", "/api/update", anon, r#"{"action":"restart"}"#)).await.starts_with("HTTP/1.1 403"), "never without a login");
+        assert!(http(addr, send("POST", "/api/dashboard-users/viewer", &adm, r#"{"pages":["map","server_update"]}"#)).await.starts_with("HTTP/1.1 200"));
+        assert!(http(addr, send("POST", "/api/update", anon, r#"{"action":"restart"}"#)).await.starts_with("HTTP/1.1 403"), "Viewer cannot get the right");
+        assert!(http(addr, send("POST", "/api/dashboard-users", &adm, r#"{"name":"bob","password":"","admin":false,"pages":["calls"]}"#)).await.starts_with("HTTP/1.1 200"));
+
         // At least one admin stays.
         assert!(http(addr, send("DELETE", "/api/dashboard-users/admin", &adm, "")).await.starts_with("HTTP/1.1 400"));
         assert!(http(addr, send("POST", "/api/dashboard-users", &adm, r#"{"name":"admin","password":"","admin":false,"pages":[]}"#)).await.starts_with("HTTP/1.1 400"));
@@ -3353,6 +3374,15 @@ mod tests {
         assert_eq!(need("/api/config/allowlist"), Need::Pages(&["radios", "issis", "radioctl"]));
         assert_eq!(need("/api/config/allowlist/2320001"), Need::Admin);
         assert_eq!(need("/api/config/allowlist/enabled"), Need::Admin);
+        // Update and restart of the server: admins and the right for it; the settings admins only.
+        assert_eq!(need("/api/update"), Need::Pages(&["server_update"]));
+        assert_eq!(need("/api/update/settings"), Need::Admin);
+        let upd = crate::dash_users::Access { user: Some("bob".into()), admin: false, pages: ["server_update".to_string()].into(), auth: true };
+        assert!(allowed(&upd, need("/api/update")) && upd.manages_server() && !allowed(&upd, need("/api/update/settings")));
+        let viewer = crate::dash_users::Access { user: None, admin: false, pages: ["server_update".to_string()].into(), auth: true };
+        assert!(!viewer.manages_server(), "never without a login");
+        let plain = crate::dash_users::Access { user: Some("eve".into()), admin: false, pages: crate::dash_users::default_pages(), auth: true };
+        assert!(!allowed(&plain, need("/api/update")) && !plain.manages_server(), "not given by default");
         assert!(match need("/api/radios") { Need::Pages(p) => p.contains(&"radioctl"), _ => false }, "the DGNA list of radios");
         let user = |pages: &[&str]| crate::dash_users::Access { user: Some("bob".into()), admin: false, pages: pages.iter().map(|p| p.to_string()).collect(), auth: true };
         let kick = ControlCommand::KickMs { issi: 4013 };

@@ -31,15 +31,18 @@ use std::{
 /// "Fleet Control management" (includes visibility; logged-in users only).
 /// `radioctl` sees the DGNA & Radio actions page, `radioctl_manage` may send
 /// from it (DGNA, kick, emergency, live SDS, ambience listening; includes
-/// seeing it; logged-in users only).
+/// seeing it; logged-in users only). `server_update` is "Server update &
+/// restart": updating and restarting this server from the dashboard
+/// (logged-in users only).
 pub const PAGES: &[&str] = &[
     "overview", "calls", "sds", "radios", "issis", "map", "stations", "routing", "roaming", "telemetry",
     "accounts", "sip", "sipcfg", "sms", "tsds", "ha", "fleet", "fleet_manage", "radioctl", "radioctl_manage",
+    "server_update",
 ];
 
-/// Pages that are never given without asking: Accounts, Fleet Control and
-/// DGNA & Radio actions.
-const NOT_DEFAULT: &[&str] = &["accounts", "fleet", "fleet_manage", "radioctl", "radioctl_manage"];
+/// Pages that are never given without asking: Accounts, Fleet Control,
+/// DGNA & Radio actions and Server update & restart.
+const NOT_DEFAULT: &[&str] = &["accounts", "fleet", "fleet_manage", "radioctl", "radioctl_manage", "server_update"];
 
 /// What Viewer and users taken over from the config see: every page that
 /// used to be open to anyone who is not an admin.
@@ -142,6 +145,11 @@ impl Access {
     /// "Fleet Control management": admins, and users with that right (never Viewer).
     pub fn manages_fleet(&self) -> bool {
         self.admin || (self.user.is_some() && self.pages.contains("fleet_manage"))
+    }
+
+    /// "Server update & restart": admins, and users with that right (never Viewer).
+    pub fn manages_server(&self) -> bool {
+        self.admin || (self.user.is_some() && self.pages.contains("server_update"))
     }
 }
 
@@ -333,6 +341,7 @@ impl DashUsers {
         // Viewer (not logged in) may see the Fleet Manager and DGNA & Radio actions but never act there.
         next.viewer.remove("fleet_manage");
         next.viewer.remove("radioctl_manage");
+        next.viewer.remove("server_update");
         self.save(&mut next)?;
         *d = next;
         tracing::warn!(pages = ?d.viewer, "dashboard viewer pages changed");
