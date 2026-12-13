@@ -6,3 +6,4 @@ tls
 *.pem
 *.crt
 *.key
+brew-update

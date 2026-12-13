@@ -418,6 +418,14 @@ iframe.embed.fixed{min-height:0;height:calc(100dvh - 120px)}
 .menu.anon .who,.menu.anon .acc-only{display:none}
 .menu.anon .thm{border-top:0;margin-top:0}
 .iconbtn{width:34px;height:34px;padding:0;justify-content:center;border-radius:50%;flex:none}
+.pwrbtn{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 45%,transparent)}.pwrbtn:hover{background:color-mix(in srgb,var(--danger) 12%,transparent)}
+.updban{display:flex;gap:10px;align-items:center;margin:8px 10px;padding:9px 11px;border-radius:10px;cursor:pointer;text-decoration:none;font:600 12.5px var(--sans);color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);border:1px solid color-mix(in srgb,var(--accent) 30%,transparent)}
+.updban:hover{background:color-mix(in srgb,var(--accent) 18%,transparent)}.updban .i{width:18px;height:18px;flex:none}.updban small{display:block;font:500 11.5px var(--sans);color:var(--text2);margin-top:1px}
+.updban.run{color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,transparent);border-color:color-mix(in srgb,var(--warn) 30%,transparent)}.updban.bad{color:var(--danger);background:color-mix(in srgb,var(--danger) 10%,transparent);border-color:color-mix(in srgb,var(--danger) 30%,transparent)}
+.updban.mob{display:none;margin:0}.content>#content{display:flex;flex-direction:column;gap:inherit;min-width:0}.updban[hidden]{display:none!important}
+@media (max-width:760px){.updban.mob{display:flex}}
+.updlog{margin:0;padding:10px 12px;max-height:260px;overflow:auto;font:11.5px/1.5 var(--mono,ui-monospace,monospace);white-space:pre-wrap;word-break:break-word;background:var(--bg3);border:1px solid var(--border);border-radius:8px;color:var(--text2)}
+.updgrid{width:100%;display:grid;gap:10px 18px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}.updgrid .l{display:block;margin-bottom:3px}.updgrid .v{font:600 14px var(--sans)}.updgrid .v .sub{display:block;font-weight:400;margin-top:2px}
 .kv.tight{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 18px}
 td .sub{display:block;font-size:12px;color:var(--text3);font-weight:400;margin-top:2px;white-space:normal}
 .rssi{white-space:nowrap}.rssi .rt{display:inline-block;width:44px;height:5px;background:var(--border);border-radius:3px;overflow:hidden;vertical-align:middle;margin-right:6px}.rssi .rf{display:block;height:100%;background:var(--accent);border-radius:3px}.rssi.old{opacity:.55}
@@ -490,6 +498,7 @@ body{touch-action:manipulation}
     </div>
   </div>
   <nav id="nav"></nav>
+  <a class="updban" id="updban" hidden role="status" href="#settings" onclick="event.preventDefault();updOpen()"></a>
   <div class="sbfoot">
     <span class="classic"><a href="/classic">Classic dashboard</a><br></span>
     brew-server by ysamouhos<br>
@@ -505,17 +514,19 @@ body{touch-action:manipulation}
     <span class="sp"></span>
     <span class="pill" id="rochip" hidden title="You can look at everything; changes need an admin login">Read only</span>
     <button class="btn iconbtn" id="themebtn" hidden aria-haspopup="menu" aria-expanded="false" title="Appearance" onclick="toggleMenu(event,true)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><span class="sr">Appearance</span></button>
+    <button class="btn iconbtn pwrbtn" id="pwrbtn" hidden title="Restart the server" onclick="updAct('restart')"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M6.3 7.3a8 8 0 1 0 11.4 0"/></svg><span class="sr">Restart the server</span></button>
     <button class="btn loginbtn" id="loginbtn" hidden onclick="openLogin(false)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3M14 17l5-5-5-5M19 12H8"/></svg><span>Log in</span></button>
     <button class="acctbtn" id="acctbtn" hidden aria-haspopup="menu" aria-expanded="false" onclick="toggleMenu(event)"><span class="av" id="acct-av"></span><span id="acct-name"></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
   </div>
   <div class="menu" id="menu" role="menu"><div class="who"><b id="menu-name"></b><span id="menu-role"></span></div>
     <button role="menuitem" class="acc-only" onclick="go('accounts');closeMenu()" id="menu-acc"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg>Accounts</button>
     <button role="menuitem" class="mob acc-only" onclick="location.href='/classic'"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg>Classic dashboard</button>
+    <button role="menuitem" class="acc-only" onclick="closeMenu();updOpen()" id="menu-upd" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Software update</button>
     <button role="menuitem" class="acc-only" onclick="closeMenu();changePw()" id="menu-pw"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Change password</button>
     <button role="menuitem" class="acc-only" onclick="doLogout()"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11"/></svg>Log out</button>
     <div class="thm"><div class="k">Appearance</div><div class="seg" role="radiogroup" aria-label="Appearance" id="thm"></div></div>
   </div>
-  <div class="content" id="content"></div>
+  <div class="content"><a class="updban mob" id="updban-m" hidden role="status" href="#settings" onclick="event.preventDefault();updOpen()"></a><div id="content"></div></div>
 </main>
 
 <div class="tabbar" role="tablist" aria-label="Pages">
@@ -765,6 +776,7 @@ async function refreshSlow(){
       // Admin-only route: asking it without a login answers 401 and opens the login window,
       // so an open (read-only) dashboard would get it every 5 s. Ask only once whoami says admin.
       if(v.admin)return getJ('/api/networks').then(n=>D.nets=n).catch(()=>{});})];
+  if(mayServer())tasks.push(getJ('/api/update').then(v=>{D.upd=v;updDraw();}).catch(()=>{}));
   if(UI.page==='radios')tasks.push(opt('/api/registrations',v=>D.regs=v),opt('/api/status-messages',v=>D.stm=v),opt('/api/config/ms-disable',v=>D.stun=v),opt('/api/config/blacklist',v=>D.blk=v),opt('/api/config/allowlist',v=>D.allow=v));
   if(UI.page==='issis')tasks.push(opt('/api/config/ms-disable',v=>D.stun=v),opt('/api/config/blacklist',v=>D.blk=v));
   if(UI.page==='accounts')tasks.push(opt('/api/accounts',v=>D.acc=v));
@@ -839,6 +851,7 @@ function chrome(){
   $('loginbtn').hidden=!(w.can_login&&!w.username);$('acctbtn').hidden=!w.username;$('themebtn').hidden=!!w.username;$('rochip').hidden=w.admin||!!w.need_login;
   if(w.username){$('acct-av').textContent=w.username[0];$('acct-name').textContent=w.username;$('menu-name').textContent=w.username;
     $('menu-role').textContent=w.admin?'Admin':'User (read only)';$('menu-acc').hidden=!w.admin;}
+  updChrome();
   // Badges of pages hidden for this user are not in the nav.
   const badge=(id,v)=>{const e=$(id);if(e)e.textContent=v;};
   if(st)badge('b-calls',st.active_calls.filter(x=>!legIds().has(x.uuid)).length||'');
@@ -3440,7 +3453,8 @@ async function haSave(){
 R.settings=()=>{
   if(!D.who.admin)return adminOnly('Server settings');
   const l=D.btsLocs;if(!l)return loading;
-  return `<div class="card" id="apps-card">${appsCardBody()}</div>
+  return `<div class="card" id="upd-card">${updCardBody(true)}</div>
+   <div class="card" id="apps-card">${appsCardBody()}</div>
    <div class="card"><div class="ch"><h2>Station positions (static)</h2><span class="cnt">${l.length}</span>${helpBtn('btsl')}<span class="sp"></span><a data-go="accounts" href="#accounts">Accounts ›</a></div>${helpNote('btsl','Configured names and positions of stations by Brew login (<code>[bts_locations]</code>), shown on the map. A position a station reports over telemetry, or one relayed by another server, comes first. Usually set together with the login on the <a data-go="accounts" href="#accounts">Accounts</a> page. Saving restarts the server.')}
     <div class="tw"><table><thead><tr><th>Login</th><th>Name</th><th>Position</th><th></th></tr></thead><tbody>
     ${l.map(x=>`<tr><td class="m"><b>${esc(x.username)}</b></td><td>${esc(x.name)}</td><td class="m" style="font-size:12px">${(+x.lat).toFixed(4)}, ${(+x.lon).toFixed(4)}</td><td style="text-align:right"><button class="btn danger" onclick="btsLocDel('${esc(x.username)}')">Delete</button></td></tr>`).join('')||'<tr><td colspan="4" class="mut">No static station positions</td></tr>'}
@@ -3510,6 +3524,104 @@ async function appsHoneypot(on){
   try{await postJ('/api/config/blocked-apps/honeypot',{enabled:on});setMsg('apps-msg','ok',on?'Blocked apps go to the honeypot.':'Blocked apps get 403 Forbidden.');}
   catch(e){setMsg('apps-msg','err',e.message);}
   await appsRefresh();
+}
+// Software update and restart of this server (GET/POST /api/update). The work is done by a
+// helper on the host (update.sh --install-button); the server only passes the request on.
+const mayServer=()=>D.who.admin||(!!D.who.username&&(D.who.pages||[]).includes('server_update'));
+const updBusy=()=>{const u=D.upd;return !!u&&(!!u.pending||(u.status&&u.status.state==='running'));};
+const UPD_ACT={check:'Looking for a new version…',update:'Updating… the server restarts when the build is done',restart:'Restarting the server…'};
+const UPD_ICON='<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>';
+// Banner in the menu (on phones above the page), the power button and the menu entry.
+function updChrome(){
+  const ok=mayServer(),u=D.upd,st=u&&u.status;
+  const p=$('pwrbtn');if(p)p.hidden=!(ok&&u&&u.helper);
+  const mi=$('menu-upd');if(mi)mi.hidden=!ok;
+  let cls='',html='';
+  if(ok&&u&&u.helper){
+    const act=u.pending||(st.state==='running'?st.action:'');
+    if(act==='update'){cls='run';html=`${UPD_ICON}<span>Updating…<small>the server restarts shortly</small></span>`;}
+    else if(act==='restart'){cls='run';html=`${UPD_ICON}<span>Restarting…</span>`;}
+    else if(st.state==='failed'&&st.action==='update'){cls='bad';html=`${UPD_ICON}<span>Update failed<small>${esc(st.message||'see the log')}</small></span>`;}
+    else if(st.available){html=`${UPD_ICON}<span>Update available<small>${esc(st.current_version||u.version)} → ${esc(st.new_version||'new')}</small></span>`;}
+  }
+  for(const id of ['updban','updban-m']){const b=$(id);if(!b)continue;b.hidden=!html;b.className='updban'+(id==='updban-m'?' mob':'')+(cls?' '+cls:'');if(b.innerHTML!==html)b.innerHTML=html;}
+}
+// Redraws what shows the update state; polls faster while something runs.
+function updDraw(){
+  updChrome();
+  // The card is rebuilt at every poll: the log stays open or shut as the user left it (UI.updLog), at its scroll position.
+  const lg0=$('upd-log'),top=lg0?lg0.scrollTop:0;
+  const c=$('upd-card');if(c&&UI.page==='settings'&&!c.contains(document.activeElement)){const shut=c.classList.contains('shut');c.innerHTML=updCardBody(true);if(c.classList.contains('sfold')){const ch=c.querySelector(':scope>.ch:first-child');if(ch){ch.tabIndex=0;ch.setAttribute('role','button');ch.setAttribute('aria-expanded',String(!shut));}}}
+  const s=$('upd-sheet');if(s)s.innerHTML=updCardBody(false);
+  const lg1=$('upd-log');if(lg1&&top)lg1.scrollTop=top;
+  clearTimeout(UI.updT);
+  if(updBusy()||$('upd-sheet'))UI.updT=setTimeout(updPoll,updBusy()?2000:5000);
+}
+async function updPoll(){if(!mayServer())return;try{D.upd=await getJ('/api/update');}catch(e){}updDraw();}
+// From the banner or the account menu: admins get the card in Server settings, others a window.
+function updOpen(){
+  if(D.who.admin){go('settings');setTimeout(()=>{const c=$('upd-card');if(c){c.scrollIntoView({behavior:'smooth',block:'start'});}},350);return;}
+  $('sheet').classList.remove('full');
+  $('sheet').innerHTML=`<div id="upd-sheet">${updCardBody(false)}</div><div class="acts"><button class="btn pri" onclick="closeSheet()">Close</button></div>`;
+  $('scrim').classList.add('on');updPoll();
+}
+function updCardBody(admin){
+  const u=D.upd,head=`<div class="ch"><h2>Software update</h2>${helpBtn('upd')}<span class="sp"></span>`;
+  const help=helpNote('upd','Updates and restarts this server from the dashboard. The work is done by a small helper on the host, set up once with <code>sudo ./update.sh --install-button</code>: it backs up the config and the data, pulls the new version, builds it while the old server keeps running, restarts and checks that the server comes up. If it does not, the old version, config and data are put back. Calls drop only at the restart (a few seconds). <b>Check interval</b>: how often the host looks for a new version. <b>Source</b>: the repository and branch updates come from; only sources allowed on the host can be chosen (<code>sudo ./update.sh --add-source NAME URL BRANCH</code>). Needs an admin or the right "Server update &amp; restart"; interval and source are for admins.');
+  if(!u)return `${head}</div>${help}<div class="empty">Loading…</div>`;
+  if(!u.helper)return `${head}<span class="chip i">not set up</span></div>${help}
+   <div class="svc"><div class="updgrid"><div><div class="l">Running</div><div class="v">${esc(u.version)}</div></div></div></div>
+   <div class="svc" style="font-size:13.5px;line-height:1.6">The update button is not set up on this host yet. Run this once on the host, in the brew-server folder:<pre class="updlog" style="margin-top:8px">sudo ./update.sh --install-button</pre>
+   <span class="mut">After that, updates and restarts work from here. Without it, update with <code>sudo ./update.sh</code> (README, "How to update").</span></div>`;
+  const st=u.status,act=u.pending||(st.state==='running'?st.action:''),busy=!!act;
+  const chip=busy?`<span class="chip w">${act==='check'?'checking':act==='restart'?'restarting':'updating'}</span>`:st.available?'<span class="chip a">update available</span>':st.state==='failed'?'<span class="chip d">last run failed</span>':'<span class="chip">up to date</span>';
+  const src=(st.sources||[]).find(x=>x.name===st.source)||(st.sources||[])[0];
+  const want=u.settings.source||st.source||'';
+  const stale=UI.updVer0&&UI.updVer0!==u.version;
+  if(!UI.updVer0)UI.updVer0=u.version;
+  const result=busy?`<div class="msg mut" style="padding:0">${esc(UPD_ACT[act]||'Working…')}${u.pending&&u.pending_ms>15000?' Waiting for the helper on the host; is it still installed?':''}</div>`
+    :st.message?`<div class="msg ${st.state==='failed'?'err':'ok'}" style="padding:0">${esc(st.message)}${st.finished_ms?` <span class="mut">(${tmd(st.finished_ms)})</span>`:''}</div>`:'';
+  return `${head}${chip}</div>${help}
+   <div class="svc"><div class="updgrid">
+    <div><div class="l">Running</div><div class="v">${esc(u.version)}${st.current_commit?`<span class="sub m">${esc(st.current_commit)}</span>`:''}</div></div>
+    <div><div class="l">${st.available?'Available':'Newest at the source'}</div><div class="v">${st.available?esc(st.new_version||'new'):esc(st.current_version||u.version)}${st.available&&st.new_commit?`<span class="sub m">${esc(st.new_commit)}</span>`:''}</div></div>
+    <div><div class="l">Last check</div><div class="v">${st.checked_ms?ago(st.checked_ms)+' ago':'never'}<span class="sub">${u.settings.check_hours?'every '+u.settings.check_hours+' h':'automatic check off'}</span></div></div>
+    <div><div class="l">Source</div><div class="v">${src?esc(src.name):'—'}${src?`<span class="sub" style="word-break:break-all">${esc(src.url)} · ${esc(src.branch)}</span>`:''}</div></div>
+   </div></div>
+   ${stale?`<div class="svc"><div class="msg ok" style="padding:0">The server now runs ${esc(u.version)}. <button class="btn" onclick="location.reload()">Reload the page</button></div></div>`:''}
+   ${st.available&&(st.commits||[]).length?`<div class="svc"><div style="width:100%"><div class="l" style="margin-bottom:6px">What is new</div><ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.6">${st.commits.slice(0,12).map(c=>`<li>${esc(c)}</li>`).join('')}${st.commits.length>12?`<li class="mut">… and ${st.commits.length-12} more (CHANGELOG.md)</li>`:''}</ul></div></div>`:''}
+   <div class="svc" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <button class="btn pri" ${busy||!st.available?'disabled':''} onclick="updAct('update')">Update now</button>
+    <button class="btn" ${busy?'disabled':''} onclick="updAct('check')">Check now</button>
+    <span class="sp"></span>
+    <button class="btn danger" ${busy?'disabled':''} onclick="updAct('restart')">Restart server</button>
+   </div>
+   ${result?`<div class="svc">${result}</div>`:''}
+   ${admin?`<div class="svc" style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));align-items:end">
+    <div><label class="l" for="upd-int">Check interval</label><select class="f" id="upd-int" style="width:100%" onchange="updSave()">${(u.intervals||[0,1,6,12,24]).map(h=>`<option value="${h}" ${h===u.settings.check_hours?'selected':''}>${h?'every '+h+' h':'off'}</option>`).join('')}</select></div>
+    <div><label class="l" for="upd-src">Source</label><select class="f" id="upd-src" style="width:100%" ${(st.sources||[]).length>1?'':'disabled'} onchange="updSave()">${(st.sources||[]).map(x=>`<option value="${esc(x.name)}" ${x.name===want?'selected':''}>${esc(x.name)} (${esc(x.branch)})</option>`).join('')}</select></div>
+   </div>${msgDiv('upd-msg','padding:0 18px 12px')}`:''}
+   ${u.log?`<div class="svc"><details ${(UI.updLog!==undefined?UI.updLog:busy||st.state==='failed')?'open':''} ontoggle="UI.updLog=this.open"><summary class="l" style="cursor:pointer">Log of the last run</summary><pre class="updlog" id="upd-log" style="margin-top:8px">${esc(u.log)}</pre></details></div>`:''}`;
+}
+const UPD_ASK={update:['Update the server','Update brew-server now? The new version is built while the server keeps running; then it restarts once and calls in progress drop. If the new version does not start, the old one is put back.','Update now',false],
+  restart:['Restart the server','Restart brew-server now? Stations and apps reconnect by themselves after a few seconds; calls in progress drop.','Restart',true]};
+async function updAct(action){
+  if(!mayServer())return;
+  const a=UPD_ASK[action];
+  if(a&&!await askSheet(a[0],a[1],a[2],a[3]))return;
+  UI.updLog=undefined;
+  try{D.upd=await postJ('/api/update',{action});}
+  catch(e){tellSheet(action==='restart'?'Restart':'Software update',e.message);}
+  updDraw();
+}
+async function updSave(){
+  const i=$('upd-int'),s=$('upd-src');if(!i)return;
+  const cur=D.upd&&D.upd.status&&D.upd.status.source||'';
+  if(s&&s.value&&s.value!==(D.upd.settings.source||cur)&&!await askSheet('Change the update source',`Follow the source "${s.value}" from now on? Nothing is installed yet: the host looks at it and shows what "Update now" would bring. It may be an older or a different version.`,'Change source')){updDraw();return;}
+  try{D.upd=await postJ('/api/update/settings',{check_hours:Number(i.value),source:s&&s.value?s.value:''});setMsg('upd-msg','ok','Saved.');}
+  catch(e){setMsg('upd-msg','err',e.message);}
+  document.activeElement&&document.activeElement.blur&&document.activeElement.blur();
+  updDraw();
 }
 // Server settings: the map's radio layer ([map], live, no restart).
 function mapSettingsCard(){
@@ -3581,7 +3693,7 @@ async function saveUpdatesRepo(){
   try{await postJ('/api/fleet/settings',{repo:v('ur-repo').trim(),branch:v('ur-branch').trim()});D.fleet=await getJ('/api/fleet');setMsg('ur-msg','ok','Saved');render(true);}catch(e){setMsg('ur-msg','err',e.message);}
 }
 // Dashboard users (Server settings, admins): who logs in, who is admin, which pages each one sees.
-const pageName=id=>id==='fleet_manage'?'Fleet Control management':id==='radioctl_manage'?'DGNA & Radio actions: send':PG[id]?PG[id][1]:id;
+const pageName=id=>id==='server_update'?'Server update & restart':id==='fleet_manage'?'Fleet Control management':id==='radioctl_manage'?'DGNA & Radio actions: send':PG[id]?PG[id][1]:id;
 const pageChips=(list,all)=>all?'<span class="chip a">Every page · edits</span>':(list.length?list.map(p=>`<span class="chip">${esc(pageName(p))}</span>`).join(' '):'<span class="mut">no page</span>');
 function usersCard(){
   const u=D.dusers;if(!u)return loading;
@@ -3600,7 +3712,7 @@ function editUser(i){
   const x=viewer?{name:'Viewer',admin:false,pages:u.viewer}:i>=0?u.users[i]:{name:'',admin:false,pages:u.viewer};
   const box=(id,label)=>`<label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" class="chk du-pg" value="${id}" ${x.admin||x.pages.includes(id)?'checked':''} ${x.admin?'disabled':''}> ${esc(label)}</label>`;
   // Fleet Control and DGNA & Radio actions: seeing the page, and acting there (includes seeing; not for Viewer).
-  const boxes=PAGES.filter(p=>!p[5]).map(p=>box(p[0],p[0]==='fleet'?'Fleet Control visibility':p[0]==='radioctl'?'DGNA & Radio actions: view':p[1])).join('')+box('tsds','Telemetry SDS (list on the SDS page)')+(viewer?'':box('fleet_manage','Fleet Control management')+box('radioctl_manage','DGNA & Radio actions: send'));
+  const boxes=PAGES.filter(p=>!p[5]).map(p=>box(p[0],p[0]==='fleet'?'Fleet Control visibility':p[0]==='radioctl'?'DGNA & Radio actions: view':p[1])).join('')+box('tsds','Telemetry SDS (list on the SDS page)')+(viewer?'':box('fleet_manage','Fleet Control management')+box('radioctl_manage','DGNA & Radio actions: send')+box('server_update','Server update & restart'));
   $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">${viewer?'Viewer (not logged in)':i>=0?'Edit user '+esc(x.name):'New user'}</h3></div><div class="sb">
    ${viewer?`<div class="mut" style="font-size:12.5px">What anyone sees without logging in${D.who.open?'':' once the dashboard is open (<code>[dashboard.ui] open = true</code>; it is closed now, so nobody sees anything without logging in)'}.</div>`:`
    <div><label class="l" for="du-name">User name</label><input class="f" id="du-name" value="${esc(x.name)}" ${i>=0?'disabled':''} placeholder="e.g. oe4sxm" autocomplete="off" spellcheck="false" autocapitalize="off"></div>
@@ -4282,6 +4394,24 @@ mod tests {
     }
     /// Blocked apps card: every attempt shows the login it sent and the
     /// ISSIs it registered, with the call sign next to the ISSI.
+    #[test]
+    fn software_update_card_banner_and_power_button() {
+        // The card is the first one on Server settings and folds like the others (it has an h2).
+        assert!(PAGE_HTML.contains("return `<div class=\"card\" id=\"upd-card\">${updCardBody(true)}</div>"));
+        assert!(PAGE_HTML.contains("<h2>Software update</h2>"));
+        // Banner in the menu and, on phones, above the page; power button next to the login.
+        assert!(PAGE_HTML.contains("id=\"updban\" hidden") && PAGE_HTML.contains("id=\"updban-m\" hidden"));
+        let power = PAGE_HTML.find("id=\"pwrbtn\" hidden").expect("power button");
+        assert!(power < PAGE_HTML.find("id=\"loginbtn\"").unwrap(), "left of the login button");
+        // Only for admins and the right; update and restart ask first.
+        assert!(PAGE_HTML.contains("ontoggle=\"UI.updLog=this.open\"") && PAGE_HTML.contains("UI.updLog!==undefined?UI.updLog:busy||st.state==='failed'"), "the log stays as the user left it");
+        assert!(PAGE_HTML.contains("const mayServer=()=>D.who.admin||(!!D.who.username&&(D.who.pages||[]).includes('server_update'));"));
+        assert!(PAGE_HTML.contains("if(a&&!await askSheet(a[0],a[1],a[2],a[3]))return;"));
+        assert!(PAGE_HTML.contains("box('server_update','Server update & restart')"));
+        // The source is chosen from the host's list, never typed.
+        assert!(PAGE_HTML.contains("<select class=\"f\" id=\"upd-src\"") && !PAGE_HTML.contains("<input class=\"f\" id=\"upd-src\""));
+    }
+
     #[test]
     fn blocked_apps_show_login_and_issi_with_names() {
         assert!(PAGE_HTML.contains("<div class=\"card\" id=\"apps-card\">${appsCardBody()}</div>"));

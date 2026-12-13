@@ -24,6 +24,9 @@ things. Managed on **Server settings -> Dashboard users** (bottom of the page).
   includes seeing the page): *Fleet Control management* and *DGNA & Radio
   actions: send* (DGNA, kick, clear emergency, live SDS, ambience listening).
   Neither page is ticked for users taken over from the config.
+- *Server update & restart* (logged-in users only): update and restart this
+  server from the dashboard, see [Software-Update.md](Software-Update.md).
+  Not ticked for anyone by default.
 - Pages a person may not see are left out of the menu.
 
 Saving and editing are for admins only. When someone who is not an admin

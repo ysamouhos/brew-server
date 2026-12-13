@@ -115,6 +115,7 @@ to a Basestation that named the capability in its last `SERVICE_BTS_INFO`
 | `0x2C` | `SERVICE_EMERGENCY_END` | Basestation → server (12k) | `emergency-end` | – |
 | `0x2D` | `SERVICE_STATUS_MSG` | both directions; also Terminal app ↔ server (12l) | `status-msg` | `status-msg` |
 | `0x2E` | `SERVICE_STATUS_LIST` | server → Terminal app (12l) | `status-msg` | – |
+| `0x30` | `SERVICE_SERVER_NOTICE` | server → Basestation (12m) | `server-notice` | `server-notice` |
 
 A minimal server can implement `bts-info` and `handover-v1` alone (announced
 reselection), and add the others one by one; each is independent except where
@@ -1410,6 +1411,41 @@ know which one is selected. Radios at a Basestation keep their own status,
 and so does an app that did not accept the extension. A status to a group
 from anybody else (a radio, an app, also under a dispatch address) is shown
 and changes nobody's status.
+
+## 12m. Planned update or restart of the server (`server-notice`)
+
+When the server is updated or restarted with `update.sh` (by hand or from the
+dashboard, see [Software-Update.md](Software-Update.md)), the Basestations
+lose their connection for a moment. With this extension the server tells them
+beforehand, so a station can report "server update running" instead of an
+outage (FlowStation: one Telegram message that is edited when the server is
+back, and a tile in the dashboard menu).
+
+**Only to a Basestation that named `server-notice` in the `capabilities` of
+its `SERVICE_BTS_INFO`**, the server sends:
+
+| | |
+|---|---|
+| Message type | `SERVICE_SERVER_NOTICE` = `0x30`, class `CLASS_SERVICE` (`0xF4`), NUL-terminated JSON |
+| JSON | `{"seq":1797179087030,"started_ms":1797178952580,"kind":"update","phase":"restarting","from":"2.0.4","to":"2.0.5"}` |
+| `started_ms` | Unix time in milliseconds at which the run started; the same in every message of one run |
+| `seq` | rises with every step of a run; a message that is not newer than the last one is ignored |
+| `kind` | `update` or `restart` |
+| `phase` | `building`: the new version is being built, the server still runs. `restarting`: the server stops now. `done`: it is back. `failed`: the run stopped before the restart, the server kept running. `rolled_back`: the new version did not start, the old one runs again |
+| `from`, `to` | version before and after (may be empty; `restart` names none) |
+
+A run starts with `building` (update) or `restarting` (restart). `restarting`
+is sent about two seconds before the server stops. After the restart the
+server has no connections, so a Basestation that announces itself
+(`SERVICE_BTS_INFO`) within 15 minutes of the last step is sent that step
+again; this is how `done` and `rolled_back` reach it. A station that sees its
+connection return before `done` arrives can take the return itself as the end
+of the interruption.
+
+The message is information only: nothing in routing, registration or calls
+depends on it, and a Basestation that does not know it loses nothing. Unknown
+fields are ignored. A server that is stopped in another way (`docker restart`,
+`systemctl restart`, a crash) sends nothing.
 
 ## 12c. Fleet Control (`fleet-control`)
 
