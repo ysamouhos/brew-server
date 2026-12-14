@@ -526,6 +526,14 @@ lon = 23.7640
 # guests_see_track = true
 # hide_offline_after_h = 0
 
+# Coverage layer of the map: where radios were heard and how strongly (their
+# position with the uplink level of their station), saved next to the history
+# log (<path>.coverage). Every station is recorded except the logins in
+# `mobile` (stations that move; also ticked at the login under Accounts).
+# docs/Coverage.md
+# [coverage]
+# mobile = []
+
 # Emergency: end_text = text message a radio gets when dispatch ends its
 # emergency ("off", "de" or "en"), sender_issi = the number it comes from.
 # ended_minutes: an emergency ended by dispatch leaves the list by itself

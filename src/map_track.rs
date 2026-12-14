@@ -386,7 +386,7 @@ pub async fn api_snapshot(axum::extract::State(state): axum::extract::State<Arc<
         RadioOut {
             issi, docked: docked(dock.as_deref(), fix.as_ref(), fix_station.as_deref(), settings.dock_after_min, now),
             dock, points: if hide { 0 } else { t.len(issi) }, emergency: emergencies.contains(&issi), status: status.get(&issi).cloned(), fix,
-            terminal, online: online.contains(&issi), vassi: vassi_of.get(&issi).copied(), rssi: rssi.get(&issi).copied(),
+            terminal, online: online.contains(&issi), vassi: vassi_of.get(&issi).copied(), rssi: rssi.get(&issi).cloned(),
             groups: groups.get(&issi).cloned().unwrap_or_default(),
         }
     }).collect();

@@ -117,6 +117,9 @@ to a Basestation that named the capability in its last `SERVICE_BTS_INFO`
 | `0x2E` | `SERVICE_STATUS_LIST` | server → Terminal app (12l) | `status-msg` | – |
 | `0x30` | `SERVICE_SERVER_NOTICE` | server → Basestation (12m) | `server-notice` | `server-notice` |
 
+`rssi-dbm` (12i) has no message type of its own: it adds fields to
+`SERVICE_RSSI` (`0x10`).
+
 A minimal server can implement `bts-info` and `handover-v1` alone (announced
 reselection), and add the others one by one; each is independent except where
 noted.
@@ -1252,6 +1255,31 @@ an app of this network can join groups of a linked network.
   Basestation that goes away.
 - A terminal that never sent `SERVICE_MS_NETWORK` gets none of these messages,
   and its `SERVICE_GROUP_NETWORK` / `SERVICE_CALL_NETWORK` are ignored.
+
+## 12i. Level in dBm (`rssi-dbm`)
+
+`SERVICE_RSSI` (`0x10`, Basestation → server) carries the uplink level a
+Basestation measured for a radio in dBFS at its receiver:
+`{"issi":2260570,"rssi_dbfs":-42.3}`. A Basestation that knows what its
+readings are in dBm (it has a measuring table for the cell's receive
+settings) may add that, **only to a server that offers `rssi-dbm`**:
+
+```json
+{"issi":2260570,"rssi_dbfs":-42.3,"rssi_dbm":-85.0,"dbm_cont":true,"dbm_ant":true,"dbm_type":true}
+```
+
+| Field | Meaning |
+|---|---|
+| `rssi_dbfs` | as before, always there |
+| `rssi_dbm` | the same level in dBm (mean power in the channel) at the reference point |
+| `dbm_cont` | only when true: the reading lies outside the range the table was measured over; the value is continued from the outermost points, an estimate |
+| `dbm_ant` | only when true: a correction for the path in front of the receiver is included (the reference point is not the receiver's input) |
+| `dbm_type` | only when true: the table is one of the device type and was not measured on this device |
+
+A Basestation leaves `rssi_dbm` out when no table applies (none measured, or
+the receive settings changed since). The server then treats the reading as
+dBFS only and must not keep showing an older dBm value for that radio. A
+server never derives dBm itself from `rssi_dbfs` of this message.
 
 ## 12j. Time of a late SDS (`sds-time`)
 

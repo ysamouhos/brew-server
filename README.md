@@ -215,6 +215,7 @@ dashboard's `/healthz` (port 9003) answers on both, with the node's role.
 
 - [Software update](docs/Software-Update.md) -- `update.sh`, the update and restart buttons of the dashboard, update sources
 - [Dashboard users](docs/Dashboard-Users.md) -- admins, users and Viewer, per-page rights, own passwords, the way back in when locked out
+- [Coverage map](docs/Coverage.md) -- where radios were heard and how strongly, per station and cell, in dBFS or dBm
 - [Blocked apps](docs/Blocked-Apps.md) -- keep an app off the server by its User-Agent, every version, with a honeypot
 - [Roaming](docs/Roaming.md) -- kick stale registrations on old Basestations
 - [Handover](docs/Handover.md) -- radios keep group and individual calls when they move between Basestations

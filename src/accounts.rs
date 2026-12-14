@@ -26,6 +26,8 @@ pub struct AccountView {
     pub lon: Option<f64>,
     /// Map marker (`"tbs"` = tower), when set.
     pub icon: Option<String>,
+    /// A station that moves: not recorded for the coverage map (`[coverage] mobile`).
+    pub mobile: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -66,6 +68,9 @@ pub struct AccountRequest {
     /// keeps what is set.
     #[serde(default)]
     pub icon: Option<String>,
+    /// Mobile station (`[coverage] mobile`). Left out keeps what is set.
+    #[serde(default)]
+    pub mobile: Option<bool>,
 }
 
 const MAX_INFO: usize = 60;
@@ -79,7 +84,7 @@ fn view(state: &AppState) -> AccountsView {
     let mut all: BTreeMap<&String, AccountView> = BTreeMap::new();
     for (map, which) in [(&b, 0), (&t, 1), (&c, 2)] {
         for name in map.keys() {
-            let a = all.entry(name).or_insert_with(|| AccountView { username: name.clone(), brew: false, telemetry: false, control: false, info: None, lat: None, lon: None, icon: None });
+            let a = all.entry(name).or_insert_with(|| AccountView { username: name.clone(), brew: false, telemetry: false, control: false, info: None, lat: None, lon: None, icon: None, mobile: false });
             match which { 0 => a.brew = true, 1 => a.telemetry = true, _ => a.control = true }
         }
     }
@@ -91,6 +96,9 @@ fn view(state: &AppState) -> AccountsView {
                 a.icon = l.icon.clone();
             }
         }
+    }
+    if let Ok(cov) = state.coverage_cfg.read() {
+        for a in all.values_mut() { a.mobile = cov.is_mobile(&a.username); }
     }
     let cfg = &state.config;
     AccountsView {
@@ -199,6 +207,10 @@ pub async fn upsert(State(state): State<Arc<AppState>>, Json(mut req): Json<Acco
     set(&l.brew, &req.username, req.brew, &req.password);
     set(&l.telemetry, &req.username, req.telemetry, &req.password);
     set(&l.control, &req.username, req.control, &req.password);
+    if let Some(on) = req.mobile {
+        let set = state.coverage_cfg.write().map_err(|_| "settings are locked".to_string()).and_then(|mut c| c.set_mobile(&req.username, on));
+        if let Err(e) = set { return (StatusCode::BAD_REQUEST, e).into_response(); }
+    }
     set_location(&state, &req.username, req.info.trim(), req.lat.zip(req.lon), req.icon.as_deref());
     tracing::warn!(user = %req.username, brew = req.brew, telemetry = req.telemetry, control = req.control, "login changed from the dashboard");
     match save(&state).await {
@@ -243,6 +255,7 @@ pub async fn remove(State(state): State<Arc<AppState>>, Path(name): Path<String>
         set(u, &name, false, "");
     }
     set_location(&state, &name, "", None, Some(""));
+    if let Ok(mut c) = state.coverage_cfg.write() { let _ = c.set_mobile(&name, false); }
     tracing::warn!(user = %name, "login removed from the dashboard");
     match save(&state).await {
         Ok(()) => Json(view(&state)).into_response(),
@@ -256,7 +269,7 @@ mod tests {
     use std::collections::HashMap;
 
     fn req(name: &str, pw: &str, b: bool, t: bool, c: bool) -> AccountRequest {
-        AccountRequest { username: name.into(), password: pw.into(), brew: b, telemetry: t, control: c, info: String::new(), lat: None, lon: None, icon: None }
+        AccountRequest { username: name.into(), password: pw.into(), brew: b, telemetry: t, control: c, info: String::new(), lat: None, lon: None, icon: None, mobile: None }
     }
 
     #[test]
@@ -299,7 +312,18 @@ mod tests {
         upsert(State(state.clone()), Json(req("1000005", "", true, true, false))).await;
         assert!(!state.logins.control.read().unwrap().contains_key("1000005"));
         assert_eq!(state.logins.brew.read().unwrap().get("1000005").map(String::as_str), Some("secret"));
-        assert_eq!(view(&state).accounts, vec![AccountView { username: "1000005".into(), brew: true, telemetry: true, control: false, info: None, lat: None, lon: None, icon: None }]);
+        assert_eq!(view(&state).accounts, vec![AccountView { username: "1000005".into(), brew: true, telemetry: true, control: false, info: None, lat: None, lon: None, icon: None, mobile: false }]);
+        // Mobile station: ticked at the login, kept when a request leaves it out, saved as `[coverage] mobile`.
+        let mut r = req("1000005", "", true, true, false);
+        r.mobile = Some(true);
+        upsert(State(state.clone()), Json(r)).await;
+        upsert(State(state.clone()), Json(req("1000005", "", true, true, false))).await;
+        assert!(view(&state).accounts[0].mobile);
+        assert_eq!(state.config_snapshot().coverage.mobile, ["1000005"]);
+        let mut r = req("1000005", "", true, true, false);
+        r.mobile = Some(false);
+        upsert(State(state.clone()), Json(r)).await;
+        assert!(!view(&state).accounts[0].mobile && state.config_snapshot().coverage.mobile.is_empty());
         // Info and position go to [bts_locations]; info alone keeps (0, 0).
         let mut r = req("1000005", "", true, true, false);
         r.info = "BS Hauptplatz OE4XYZ".into();

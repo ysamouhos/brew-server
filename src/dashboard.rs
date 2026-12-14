@@ -112,6 +112,7 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/issi-groups/set", axum::routing::post(crate::group_access::set_issi_group))
         .route("/api/talkgroups/set", axum::routing::post(crate::group_access::set_talkgroups))
         .route("/api/history/clear", axum::routing::post(history_clear))
+        .route("/api/coverage/clear", axum::routing::post(crate::coverage::api_clear))
         .route("/api/callsign-db/set", axum::routing::post(crate::callsign_db::set))
         .route("/api/callsign-db/update", axum::routing::post(crate::callsign_db::update_now))
         .route("/api/accounts/auth", axum::routing::put(crate::accounts::set_auth))
@@ -174,6 +175,7 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/connections", get(connections_snapshot))
         .route("/api/positions", get(positions_snapshot))
         .route("/api/map", get(crate::map_track::api_snapshot))
+        .route("/api/coverage", get(crate::coverage::api_get))
         .route("/api/map/track", get(crate::map_track::api_track))
         .route("/api/map/settings", axum::routing::post(crate::map_track::api_settings))
         .route("/api/map/clear", axum::routing::post(crate::map_track::api_clear))
@@ -369,7 +371,7 @@ fn need(path: &str) -> Need {
         "/api/update" => &["server_update"],
         "/api/rssi" | "/api/ms-cells" => &["overview", "stations", "radios", "roaming", "map"],
         "/api/registrations" | "/registrations" => &["radios"],
-        "/api/positions" | "/api/bts-locations" | "/api/map" | "/api/map/track" | "/map" => &["map", "stations", "overview"],
+        "/api/positions" | "/api/bts-locations" | "/api/map" | "/api/map/track" | "/api/coverage" | "/map" => &["map", "stations", "overview"],
         "/api/group-access" | "/api/issi-groups" => &["routing", "issis", "radios"],
         "/api/accounts" => &["accounts"],
         "/sip" | "/api/sip" => &["sip"],
@@ -698,7 +700,7 @@ function drawRadios(){{
     else{{markers[key]=L.marker(ll,{{icon,zIndexOffset:z}}).addTo(map).bindPopup(html,popOpt()).on('click',()=>showTrack(issi));}}}};
   d.radios.forEach(r=>{{
     const f=r.fix,st=r.dock&&btsMarkers[r.dock];
-    const html=`${{r.emergency?'<div class=emg-pop>&#128680; EMERGENCY</div>':''}}<b>ISSI ${{r.issi}}${{nm(r.issi)}}</b>${{r.terminal?' (Terminal)':''}}${{r.vassi?'<br>As visitor: VASSI '+r.vassi:''}}${{r.online?'':'<br><span style="color:#a55">Offline (not registered)</span>'}}${{st?'<br>On station: '+esc(st._name||r.dock):''}}${{r.status?'<br>Status: <b>'+esc(r.status.name||('0x'+r.status.value.toString(16).toUpperCase().padStart(4,'0')))+'</b> <span style="color:#555">('+ago(r.status.at_ms)+' ago)</span>':''}}${{r.rssi?`<br>RSSI ${{r.rssi.dbfs.toFixed(1)}} dBFS <span style="color:#555">(${{ago(r.rssi.at_ms)}} ago, uplink at the station)</span>`:''}}${{grpLbl(r)}}${{f?`${{(r.groups||[]).length?'':'<br>'}}Position ${{f.lat.toFixed(5)}}, ${{f.lon.toFixed(5)}} (${{ago(f.at_ms)}} ago)<br>${{new Date(f.at_ms).toLocaleString()}}<br><span style="color:#555">${{esc(f.source_text||'')}}</span>`:((r.groups||[]).length?'':'<br>')+'No position'}}${{r.points>1?`<br><span style="color:#555">${{r.points}} positions, click shows the track</span>`:''}}`;
+    const html=`${{r.emergency?'<div class=emg-pop>&#128680; EMERGENCY</div>':''}}<b>ISSI ${{r.issi}}${{nm(r.issi)}}</b>${{r.terminal?' (Terminal)':''}}${{r.vassi?'<br>As visitor: VASSI '+r.vassi:''}}${{r.online?'':'<br><span style="color:#a55">Offline (not registered)</span>'}}${{st?'<br>On station: '+esc(st._name||r.dock):''}}${{r.status?'<br>Status: <b>'+esc(r.status.name||('0x'+r.status.value.toString(16).toUpperCase().padStart(4,'0')))+'</b> <span style="color:#555">('+ago(r.status.at_ms)+' ago)</span>':''}}${{r.rssi?`<br>RSSI ${{r.rssi.dbm_text?esc(r.rssi.dbm_text)+' ('+r.rssi.dbfs.toFixed(1)+' dBFS)':r.rssi.dbfs.toFixed(1)+' dBFS'}} <span style="color:#555">(${{ago(r.rssi.at_ms)}} ago, uplink at the station)</span>`:''}}${{grpLbl(r)}}${{f?`${{(r.groups||[]).length?'':'<br>'}}Position ${{f.lat.toFixed(5)}}, ${{f.lon.toFixed(5)}} (${{ago(f.at_ms)}} ago)<br>${{new Date(f.at_ms).toLocaleString()}}<br><span style="color:#555">${{esc(f.source_text||'')}}</span>`:((r.groups||[]).length?'':'<br>')+'No position'}}${{r.points>1?`<br><span style="color:#555">${{r.points}} positions, click shows the track</span>`:''}}`;
     const z=r.emergency?10000:sel===r.issi?900:0;
     if(r.docked&&st){{(docked[r.dock]=docked[r.dock]||[]).push([r,html,z]);}}
     else if(f){{put('r'+r.issi,[f.lat,f.lon],msMarkerIcon(r,44,0,0,fresh>0&&now-f.at_ms>fresh/2),z,html,r.issi);}}
@@ -745,7 +747,7 @@ async function load(){{
   }}catch(e){{}}
 }}
 load();setInterval(load,3000);
-</script></body></html>"#, style = STYLE, ver = VERSION, name = server_name(), markers = crate::map_track::MARKERS_JS));
+</script>{cov}</body></html>"#, style = STYLE, ver = VERSION, name = server_name(), cov = crate::coverage::MAP_JS, markers = crate::map_track::MARKERS_JS));
 
 /// SIP live panel: registrations, trunks and active calls, polled from
 /// /api/sip every 2s. Renders a clear "disabled" notice when SIP is off.
@@ -1273,7 +1275,7 @@ pub async fn brew_rssi_snapshot(State(state): State<Arc<AppState>>) -> Json<Vec<
 
 /// The cell a registered subscriber is on, as its station reported it
 /// (`SERVICE_MS_CELL`): `{"name":"<login>/<cell>","cell":N,"carrier":N}`.
-fn ms_cell_json(inner: &crate::state::Inner, issi: u32, client: crate::state::ClientId) -> Option<serde_json::Value> {
+pub(crate) fn ms_cell_json(inner: &crate::state::Inner, issi: u32, client: crate::state::ClientId) -> Option<serde_json::Value> {
     let station_of = |c: crate::state::ClientId| crate::carriers::station_name(c, inner.clients.get(&c).and_then(|x| x.username.as_deref()));
     let station = station_of(client);
     // The cell this connection reported; else the one another connection of the same
@@ -2549,6 +2551,15 @@ mod tests {
         packet(protocol::build_service(protocol::SERVICE_RSSI, r#"{"issi":9,"rssi_dbfs":-55.0}"#), bs2).await;
         let r = ms_rssi_readings(&state).await;
         assert_eq!(r.get(&9).map(|x| x.dbfs), Some(-55.0));
+        // Extension rssi-dbm: the station also says what the level is in dBm, and stops when its table no longer applies.
+        packet(protocol::build_service(protocol::SERVICE_RSSI, r#"{"issi":9,"rssi_dbfs":-50.0,"rssi_dbm":-31.0,"dbm_ant":true}"#), bs2).await;
+        let Json(conn) = connections_snapshot(State(state.clone())).await;
+        let nine = conn["mobile_stations"].as_array().unwrap().iter().find(|m| m["issi"] == 9).unwrap()["rssi"].clone();
+        assert_eq!((nine["dbfs"].as_f64(), nine["dbm"]["dbm"].as_f64(), nine["dbm"]["ant"].as_bool()), (Some(-50.0), Some(-31.0), Some(true)));
+        assert_eq!(nine["dbm_text"], "-31.0 dBm / S9 + 62 dB");
+        packet(protocol::build_service(protocol::SERVICE_RSSI, r#"{"issi":9,"rssi_dbfs":-51.0}"#), bs2).await;
+        let r = ms_rssi_readings(&state).await;
+        assert_eq!(r.get(&9).map(|x| (x.dbfs, x.dbm)), Some((-51.0, None)), "dBFS only again");
         assert!(crate::dashboard_ui::page().await.0.contains("rssiCell(m.rssi)"), "Radios page has the RSSI column");
         assert!(MAP_HTML.contains("r.rssi?"), "map popup shows the RSSI");
     }
@@ -2721,8 +2732,12 @@ mod tests {
         assert!(h.contains("Back to dashboard"), "back link present");
         // OSM tile template must survive the format! escaping as literal braces
         assert!(h.contains("{s}.tile.openstreetmap.org/{z}/{x}/{y}"), "tile template intact");
-        let script = h.rsplit("<script>").next().unwrap().split("</script>").next().unwrap();
-        std::fs::write("/tmp/map_page.js", script).unwrap();
+        // The map script, then the coverage layer (`coverage::MAP_JS`).
+        let scripts: Vec<&str> = h.split("<script>").skip(1).map(|s| s.split("</script>").next().unwrap()).collect();
+        let n = scripts.len() - 1;
+        assert!(n >= 1 && scripts[n].contains("/api/coverage?z=") && scripts[n].contains("/api/coverage/clear"), "coverage layer polls its api");
+        std::fs::write("/tmp/map_page.js", scripts[n - 1]).unwrap();
+        std::fs::write("/tmp/map_page_coverage.js", scripts[n]).unwrap();
     }
 
     #[test]
@@ -3345,6 +3360,8 @@ mod tests {
         assert_eq!(need("/api/network-names"), Need::Any, "network names show without a login");
         assert_eq!(need("/api/networks"), Need::Admin, "hosts and logins stay for admins");
         assert_eq!(need("/api/fleet"), Need::Pages(&["fleet"]));
+        assert_eq!(need("/api/coverage"), need("/api/map"), "the coverage layer: who sees the map");
+        assert_eq!(need("/api/coverage/clear"), Need::Admin);
         assert_eq!(need("/api/fleet/remove"), Need::Pages(&["fleet_manage"]));
         assert_eq!(need("/api/fleet/ping"), Need::Pages(&["fleet_manage"]));
         for p in ["/api/fleet/check", "/api/fleet/update", "/api/fleet/update/cancel", "/api/fleet/maintenance", "/api/fleet/restart", "/api/fleet/rf"] {

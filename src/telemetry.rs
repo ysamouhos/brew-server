@@ -309,12 +309,19 @@ impl SdsTelemetryRecord {
 
 /// One radio's received signal strength (uplink, dBFS at the station's SDR,
 /// not calibrated to dBm) as shown on the dashboard.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RssiReading {
     pub dbfs: f32,
     pub at_ms: u64,
     /// "brew" (`SERVICE_RSSI` on the Brew connection) or "telemetry".
     pub via: &'static str,
+    /// The same level in dBm, when the station has a measuring table for the
+    /// radio's cell and reported it (Brew extension `rssi-dbm`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dbm: Option<crate::rx_level::Dbm>,
+    /// `dbm` as text with the S value: `-85.0 dBm / S9 + 8 dB`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dbm_text: Option<String>,
 }
 
 /// Live, in-memory picture of one connected Basestation BTS derived from its
@@ -671,6 +678,9 @@ pub struct TelemetryState {
     /// they came (ms), so a radio is only shown with the reading of the station
     /// it is registered on now, even when the station it left still reports it.
     pub brew_ms_rssi_from: HashMap<(u32, String), (f32, u64)>,
+    /// The readings of `brew_ms_rssi_from` that also came in dBm; a reading
+    /// without takes the entry away again.
+    pub brew_ms_dbm_from: HashMap<(u32, String), crate::rx_level::Dbm>,
     /// Each radio's groups as its station last reported them
     /// (`MsGroupCatalogSnapshot`), keyed by ISSI.
     pub ms_groups: HashMap<u32, Vec<MsGroupInfo>>,
@@ -825,13 +835,23 @@ impl TelemetryState {
 
     /// Records an RSSI report for `issi` seen directly on the main Brew
     /// protocol channel (see `brew_ms_rssi`'s doc comment).
-    pub fn record_brew_rssi(&mut self, issi: u32, rssi_dbfs: f32, from: String) {
+    #[cfg(test)]
+    pub fn record_brew_rssi(&mut self, issi: u32, rssi_dbfs: f32, from: String) { self.record_brew_level(issi, rssi_dbfs, None, from) }
+
+    /// [`Self::record_brew_rssi`] with the level in dBm when the station reported it.
+    pub fn record_brew_level(&mut self, issi: u32, rssi_dbfs: f32, dbm: Option<crate::rx_level::Dbm>, from: String) {
         self.brew_ms_rssi.insert(issi, rssi_dbfs);
         let now = now_ms();
+        match dbm {
+            Some(d) => { self.brew_ms_dbm_from.insert((issi, from.clone()), d); }
+            None => { self.brew_ms_dbm_from.remove(&(issi, from.clone())); }
+        }
         self.brew_ms_rssi_from.insert((issi, from), (rssi_dbfs, now));
         // Connections come and go (a new id each time): forget readings older than an hour.
         if self.brew_ms_rssi_from.len() > 4096 {
             self.brew_ms_rssi_from.retain(|_, (_, at)| now.saturating_sub(*at) < 3_600_000);
+            let kept = &self.brew_ms_rssi_from;
+            self.brew_ms_dbm_from.retain(|k, _| kept.contains_key(k));
         }
     }
 
@@ -840,10 +860,12 @@ impl TelemetryState {
     /// telemetry login in `logins` (`MsRssi`). Readings of a station the radio
     /// left are never returned.
     pub fn ms_rssi_reading(&self, issi: u32, client: &str, logins: &[&str]) -> Option<RssiReading> {
-        let brew = self.brew_ms_rssi_from.get(&(issi, client.to_string()))
-            .map(|(dbfs, at)| RssiReading { dbfs: *dbfs, at_ms: *at, via: "brew" });
+        let key = (issi, client.to_string());
+        let dbm = self.brew_ms_dbm_from.get(&key).copied();
+        let brew = self.brew_ms_rssi_from.get(&key)
+            .map(|(dbfs, at)| RssiReading { dbfs: *dbfs, at_ms: *at, via: "brew", dbm, dbm_text: dbm.map(|d| d.text()) });
         let tele = logins.iter().filter_map(|l| self.stations.get(*l)).filter_map(|b| {
-            Some(RssiReading { dbfs: *b.ms_rssi.get(&issi)?, at_ms: *b.ms_rssi_at.get(&issi)?, via: "telemetry" })
+            Some(RssiReading { dbfs: *b.ms_rssi.get(&issi)?, at_ms: *b.ms_rssi_at.get(&issi)?, via: "telemetry", dbm: None, dbm_text: None })
         });
         brew.into_iter().chain(tele).max_by_key(|r| r.at_ms)
     }
