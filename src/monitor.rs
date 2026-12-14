@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use crate::rx_level::Dbm;
 use std::{collections::{HashMap, VecDeque}, time::{SystemTime, UNIX_EPOCH}};
 use tokio::sync::{broadcast, RwLock};
 use uuid::Uuid;
@@ -35,6 +36,14 @@ pub struct NetTag {
     /// telemetry). Absent when the station sent no reading during the call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rssi_dbfs: Option<f32>,
+    /// The same mean in dBm, when the station reported every reading of the
+    /// call in dBm too (it has a measuring table, see `rx_level`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rssi_dbm: Option<f32>,
+    /// `rssi_dbm` is an estimate: a reading lay outside the measured range,
+    /// or the table is one of the device type.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rssi_dbm_est: bool,
     /// For an SDS that came late (extension `sds-time`): when its station
     /// received it from the radio, Unix time in milliseconds. The record's
     /// own time is when it reached this server.
@@ -85,8 +94,10 @@ const RSSI_WINDOW_MS: u64 = 10_000;
 #[derive(Default)] struct Inner { active: HashMap<Uuid, CallRecord>, calls: VecDeque<CallRecord>, sds: VecDeque<SdsRecord>, total_calls: u64, total_sds: u64, voice_frames: u64, nets: HashMap<Uuid, NetTag>, keep: crate::config::StorageConfig,
     /// Uplink levels of the calling radio during an active call: sum and count.
     rssi: HashMap<Uuid, (f64, u32)>,
-    /// The last level a station reported per radio, and when (ms).
-    last_rssi: HashMap<u32, (f32, u64)>,
+    /// The readings of them that also came in dBm: sum, count, an estimate among them.
+    rssi_dbm: HashMap<Uuid, (f64, u32, bool)>,
+    /// The last level a station reported per radio, when (ms), and in dBm if it said so.
+    last_rssi: HashMap<u32, (f32, u64, Option<Dbm>)>,
     /// Lines in the networks file (rewritten once it holds far more than the tags).
     net_lines: usize }
 
@@ -105,13 +116,35 @@ impl Inner {
 
     fn tagged<T: Clone>(&self, uuid: Uuid, rec: &T) -> Tagged<T> {
         let mut nets = self.nets.get(&uuid).cloned().unwrap_or_default();
-        if let Some(mean) = self.rssi_mean(uuid) { nets.rssi_dbfs = Some(mean); }
+        if let Some(mean) = self.rssi_mean(uuid) {
+            nets.rssi_dbfs = Some(mean);
+            (nets.rssi_dbm, nets.rssi_dbm_est) = self.rssi_dbm_mean(uuid).map_or((None, false), |(m, est)| (Some(m), est));
+        }
         Tagged { rec: rec.clone(), nets }
     }
 
     /// Mean level of the readings of active call `uuid` so far, to 0.1 dB.
     fn rssi_mean(&self, uuid: Uuid) -> Option<f32> {
         self.rssi.get(&uuid).filter(|(_, n)| *n > 0).map(|(sum, n)| ((sum / *n as f64) * 10.0).round() as f32 / 10.0)
+    }
+
+    /// The same in dBm and whether it is an estimate; only when every reading came in dBm too.
+    fn rssi_dbm_mean(&self, uuid: Uuid) -> Option<(f32, bool)> {
+        let n = self.rssi.get(&uuid)?.1;
+        self.rssi_dbm.get(&uuid).filter(|(_, m, _)| *m > 0 && *m == n).map(|(sum, m, est)| (((sum / *m as f64) * 10.0).round() as f32 / 10.0, *est))
+    }
+
+    /// Counts one reading for active call `uuid`.
+    fn count_rssi(&mut self, uuid: Uuid, dbfs: f32, dbm: Option<Dbm>) {
+        let e = self.rssi.entry(uuid).or_insert((0.0, 0));
+        e.0 += dbfs as f64;
+        e.1 += 1;
+        if let Some(d) = dbm {
+            let e = self.rssi_dbm.entry(uuid).or_insert((0.0, 0, false));
+            e.0 += d.dbm as f64;
+            e.1 += 1;
+            e.2 |= d.cont || d.typ;
+        }
     }
 
     /// Drops the tags of records no longer shown.
@@ -230,22 +263,29 @@ impl Monitor {
         let mut i = self.inner.write().await; if i.active.insert(uuid, rec.clone()).is_none() { i.total_calls += 1; }
         // The station measures a radio when it asks for the channel (random access), which
         // is just before the call reaches this server: that reading belongs to the call.
-        if let Some((dbfs, at)) = i.last_rssi.get(&source).copied() {
-            if rec.started_at_ms.saturating_sub(at) <= RSSI_FRESH_MS { i.rssi.entry(uuid).or_insert((dbfs as f64, 1)); }
+        if let Some((dbfs, at, dbm)) = i.last_rssi.get(&source).copied() {
+            if rec.started_at_ms.saturating_sub(at) <= RSSI_FRESH_MS && !i.rssi.contains_key(&uuid) { i.count_rssi(uuid, dbfs, dbm); }
         }
         drop(i); self.emit("call_started", serde_json::json!(rec));
     }
     pub async fn call_ended(&self, uuid: Uuid) {
         let mut i = self.inner.write().await;
         let rssi = i.rssi_mean(uuid);
+        let dbm = i.rssi_dbm_mean(uuid);
         i.rssi.remove(&uuid);
+        i.rssi_dbm.remove(&uuid);
         if let Some(mut r) = i.active.remove(&uuid) {
             r.ended_at_ms = Some(now_ms());
             i.calls.push_front(r.clone());
             i.trim(false);
             drop(i);
             self.persist(&crate::store::StoredRecord::Call(r.clone()));
-            if let Some(mean) = rssi { self.update_tag(uuid, |tag| tag.rssi_dbfs = Some(mean)).await; }
+            if let Some(mean) = rssi {
+                self.update_tag(uuid, |tag| {
+                    tag.rssi_dbfs = Some(mean);
+                    (tag.rssi_dbm, tag.rssi_dbm_est) = dbm.map_or((None, false), |(m, est)| (Some(m), est));
+                }).await;
+            }
             self.emit("call_ended", serde_json::json!(r));
         }
     }
@@ -255,19 +295,21 @@ impl Monitor {
     /// group) during the call's first `RSSI_WINDOW_MS`, and kept for a call it
     /// starts within `RSSI_FRESH_MS`. The mean goes into the call log when the
     /// call ends.
-    pub async fn note_rssi(&self, issi: u32, rssi_dbfs: f32) { self.note_rssi_at(issi, rssi_dbfs, now_ms()).await }
+    pub async fn note_rssi(&self, issi: u32, rssi_dbfs: f32) { self.note_level_at(issi, rssi_dbfs, None, now_ms()).await }
 
-    async fn note_rssi_at(&self, issi: u32, rssi_dbfs: f32, at_ms: u64) {
+    /// [`Self::note_rssi`] with the level in dBm when the station reported it.
+    pub async fn note_level(&self, issi: u32, rssi_dbfs: f32, dbm: Option<Dbm>) { self.note_level_at(issi, rssi_dbfs, dbm, now_ms()).await }
+
+    #[cfg(test)]
+    async fn note_rssi_at(&self, issi: u32, rssi_dbfs: f32, at_ms: u64) { self.note_level_at(issi, rssi_dbfs, None, at_ms).await }
+
+    async fn note_level_at(&self, issi: u32, rssi_dbfs: f32, dbm: Option<Dbm>, at_ms: u64) {
         if !rssi_dbfs.is_finite() { return; }
         let mut i = self.inner.write().await;
-        if i.last_rssi.len() >= MAX_TAGS { i.last_rssi.retain(|_, (_, at)| at_ms.saturating_sub(*at) <= RSSI_FRESH_MS); }
-        i.last_rssi.insert(issi, (rssi_dbfs, at_ms));
+        if i.last_rssi.len() >= MAX_TAGS { i.last_rssi.retain(|_, (_, at, _)| at_ms.saturating_sub(*at) <= RSSI_FRESH_MS); }
+        i.last_rssi.insert(issi, (rssi_dbfs, at_ms, dbm));
         let calls: Vec<Uuid> = i.active.values().filter(|c| c.source == issi && at_ms.saturating_sub(c.started_at_ms) <= RSSI_WINDOW_MS).map(|c| c.uuid).collect();
-        for uuid in calls {
-            let e = i.rssi.entry(uuid).or_insert((0.0, 0));
-            e.0 += rssi_dbfs as f64;
-            e.1 += 1;
-        }
+        for uuid in calls { i.count_rssi(uuid, rssi_dbfs, dbm); }
     }
     pub async fn voice_frame(&self, uuid: Uuid) { let mut i=self.inner.write().await; i.voice_frames+=1; if let Some(r)=i.active.get_mut(&uuid){r.voice_frames+=1;} }
     pub async fn sds(&self, uuid: Uuid, source: u32, destination: u32) { let r=SdsRecord{uuid,source,destination,at_ms:now_ms(),reports:0}; let mut i=self.inner.write().await; i.total_sds+=1; i.sds.push_front(r.clone()); i.trim(false); drop(i); self.persist(&crate::store::StoredRecord::Sds(r.clone())); self.emit("sds",serde_json::json!(r)); }
@@ -418,6 +460,31 @@ mod network_tag_tests {
     /// Without a network nothing new is in the JSON; tags merge, and the
     /// stored record stays as before (no network in the history file).
     #[tokio::test]
+    async fn call_log_keeps_the_mean_in_dbm_when_every_reading_had_it() {
+        let m = Monitor::new();
+        let dbm = |d: f32| Some(Dbm { dbm: d, ..Default::default() });
+        let (all, part, est) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        m.note_level(1, -40.0, dbm(-80.0)).await; // the reading of the PTT
+        m.call_started(all, "group", 1, 9, 0).await;
+        m.note_level(1, -44.0, dbm(-85.0)).await;
+        m.call_started(part, "group", 2, 9, 0).await;
+        m.note_level(2, -40.0, dbm(-80.0)).await;
+        m.note_level(2, -44.0, None).await; // the table stopped applying: no half mean
+        m.call_started(est, "group", 3, 9, 0).await;
+        m.note_level(3, -20.0, Some(Dbm { dbm: -60.0, cont: true, ..Default::default() })).await;
+        let live = m.snapshot(0, 0, 0).await;
+        assert_eq!(live.active_calls.iter().find(|c| c.uuid == all).unwrap().nets.rssi_dbm, Some(-82.5), "while it runs too");
+        for u in [all, part, est] { m.call_ended(u).await; }
+        let snap = m.snapshot(0, 0, 0).await;
+        let tag = |u: Uuid| snap.recent_calls.iter().find(|c| c.uuid == u).unwrap().nets.clone();
+        assert_eq!((tag(all).rssi_dbfs, tag(all).rssi_dbm, tag(all).rssi_dbm_est), (Some(-42.0), Some(-82.5), false));
+        assert_eq!((tag(part).rssi_dbfs, tag(part).rssi_dbm), (Some(-42.0), None), "dBFS stays");
+        assert_eq!((tag(est).rssi_dbm, tag(est).rssi_dbm_est), (Some(-60.0), true));
+        let json = serde_json::to_value(snap.recent_calls.iter().find(|c| c.uuid == part).unwrap()).unwrap();
+        assert!(json.get("rssi_dbm").is_none() && json.get("rssi_dbm_est").is_none(), "nothing new in the record without dBm");
+    }
+
+    #[tokio::test]
     async fn network_tags_show_only_where_set() {
         let m = Monitor::new();
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
@@ -497,7 +564,7 @@ mod persist_tests {
         {
             let m = Monitor::with_store(Arc::new(crate::store::Store::open(&path).unwrap()));
             let snap = m.snapshot(0, 0, 0).await;
-            assert_eq!(snap.recent_calls[0].nets, NetTag { from: Some("Heim".into()), to: vec!["TetraPack".into()], pid: None, rssi_dbfs: None, received_ms: None });
+            assert_eq!(snap.recent_calls[0].nets, NetTag { from: Some("Heim".into()), to: vec!["TetraPack".into()], pid: None, rssi_dbfs: None, rssi_dbm: None, rssi_dbm_est: false, received_ms: None });
             let tag = |u: Uuid| snap.recent_sds.iter().find(|s| s.uuid == u).unwrap().nets.clone();
             assert_eq!(tag(sds).to, vec!["TetraPack".to_string()]);
             assert_eq!(tag(sds).pid, Some(0x0A), "the protocol identifier survives, the first one stays");

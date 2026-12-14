@@ -428,6 +428,9 @@ pub struct AppState {
     pub tracks: std::sync::Mutex<crate::map_track::Tracks>,
     /// `[parrot]` and its recordings (see `parrot`).
     pub parrot: crate::parrot::Parrot,
+    /// The map's coverage layer (see `coverage`) and `[coverage]` as it is right now.
+    pub coverage: std::sync::Mutex<crate::coverage::Coverage>,
+    pub coverage_cfg: std::sync::RwLock<crate::coverage::CoverageConfig>,
     /// Groups given to radios by DGNA, kept across a restart (`dgna_registry`).
     pub dgna: std::sync::Mutex<crate::dgna_registry::DgnaRegistry>,
     pub callsign_db: crate::callsign_db::Db,
@@ -643,6 +646,7 @@ impl AppState {
         if let Ok(t) = self.talkgroups.read() { cfg.talkgroups = t.clone(); }
         if let Ok(c) = self.callsign_cfg.read() { cfg.callsign_db = c.clone(); }
         if let Ok(m) = self.map_cfg.read() { cfg.map = *m; }
+        if let Ok(c) = self.coverage_cfg.read() { cfg.coverage = c.clone(); }
         cfg.parrot = self.parrot.config();
         if let Ok(e) = self.emergency_cfg.read() { cfg.emergency = *e; }
         if let Ok(s) = self.status_cfg.read() { cfg.status = s.clone(); }
@@ -730,6 +734,8 @@ impl AppState {
         let status = crate::status_msg::Book::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()));
         let tracks = crate::map_track::Tracks::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()), map_cfg.track_points as usize);
         let parrot = crate::parrot::Parrot::new(config.parrot);
+        let coverage = crate::coverage::Coverage::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()));
+        let coverage_cfg = config.coverage.clone();
         let dgna = crate::dgna_registry::DgnaRegistry::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()));
         let fleet_monitor = crate::fleet_monitor::FleetMonitor::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()), crate::fleet::now_ms());
         let ha = crate::ha::HaHandle::new(&config.ha, config_hash, crate::ha::config_sections(&config, false));
@@ -770,6 +776,8 @@ impl AppState {
                 status: std::sync::Mutex::new(status),
                 tracks: std::sync::Mutex::new(tracks),
                 parrot,
+                coverage: std::sync::Mutex::new(coverage),
+                coverage_cfg: std::sync::RwLock::new(coverage_cfg),
                 dgna: std::sync::Mutex::new(dgna),
                 callsign_db,
                 refused_groups: std::sync::RwLock::new(std::collections::BTreeMap::new()),

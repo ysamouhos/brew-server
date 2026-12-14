@@ -112,6 +112,9 @@ pub struct Config {
     /// dashboard (no restart).
     #[serde(skip_serializing_if = "MultiNetworkConfig::is_unset")]
     pub multi_network: MultiNetworkConfig,
+    /// `[coverage]`: the map's coverage layer (see `coverage`).
+    #[serde(skip_serializing_if = "crate::coverage::CoverageConfig::is_default")]
+    pub coverage: crate::coverage::CoverageConfig,
 }
 
 /// Who may use one group: `mode = "allow"` lets only the listed ISSIs
@@ -1602,6 +1605,7 @@ impl Default for Config {
             emergency: EmergencyConfig::default(),
             status: StatusConfig::default(),
             multi_network: MultiNetworkConfig::default(),
+            coverage: Default::default(),
         }
     }
 }

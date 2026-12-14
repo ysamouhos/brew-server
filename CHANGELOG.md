@@ -2,6 +2,45 @@
 
 All notable changes to brew-server, newest first.
 
+Version 2.0.6 (levels in dBm, coverage map) changes:
+
+- **Map: coverage.** A box **Coverage** on the map page draws where radios
+  were heard and how strongly. A sample is a position a radio reported
+  together with the level its own station measured (a reading up to 5 s
+  before or 10 s after the position, each reading used once). The samples
+  are summed in squares of about 13 m, for all stations together or for one
+  station or cell. Three ways to draw: **filled** (default; values between
+  the samples are estimated from the samples around them, never beyond the
+  outermost sample), **smooth** and **squares**; a click shows the measured
+  or estimated value. The level is dBFS, or dBm where every square in view
+  has it (stations with a measuring table, see below). On a phone the box
+  folds away behind a menu button.
+- **Every station is recorded**, except one that moves: tick **Mobile
+  station** at its login (Accounts; config `[coverage] mobile`). Admins
+  clear the data of one station or of all in the box, or do a **Soft reset**
+  of a station after work on its antenna. Terminal and bridge logins and
+  radios on other servers are never recorded. Guests see the coverage only
+  where they may see tracks. Kept in `<storage path>.coverage`, written
+  every 5 minutes, at most 500 000 squares. Details: docs/Coverage.md.
+
+- **Levels in dBm with the S value.** A station that has a measuring table
+  for a cell (Bost FlowStation 0.8.7 or newer, RF page, card *RX alignment
+  (dBm)*) reports the uplink level of a radio in dBm next to dBFS. The server
+  shows and keeps it: **Radios** (for example `-85.0 dBm / S9 + 8 dB`, the
+  dBFS value and the reference point in the tooltip), the **call log** (the
+  mean of the call, stored with the record as `rssi_dbm`) and the popup on
+  the map. The S value is the one above 30 MHz (IARU Region 1: S9 = -93 dBm,
+  6 dB per S unit). A value outside the range the table was measured over,
+  or from a table of the device type, is marked with `≈`.
+- **dBFS stays.** New Brew extension `rssi-dbm` in `X-Brew-Extensions`: only
+  a station that sees it adds `rssi_dbm` to `SERVICE_RSSI`
+  (docs/Brew-Extensions.md, 12i). Every other station, a station without a
+  table and a station whose receive settings changed since the table was
+  measured report dBFS only, and everything shows dBFS for them as before.
+  Nothing in dBm is estimated on the server.
+- Both tested and in use on our network since December 2026 (coverage map
+  since 2 December, levels in dBm since 3 December), merged now.
+
 Version 2.0.5 (software update) changes:
 
 - **Update with one command: `sudo ./update.sh`.** The script finds the
