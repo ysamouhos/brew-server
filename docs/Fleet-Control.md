@@ -424,8 +424,9 @@ update source is that repository and branch.
 
 - Rolling and parallel, call wait, limits, alarms and Cancel work as in 8.4.
 - No check is needed first (the station may change source); every ticked
-  station (or, with nothing ticked, every online station with
-  `update-live-v1`) takes part.
+  station takes part. With nothing ticked, every online station with
+  `update-live-v1` takes part except one whose last check found it up to date
+  on that same repository and branch (409 when that leaves none).
 - Back with the same software after the restart counts as done
   ("live update finished, software unchanged"), not as an alarm.
 - Only a plain `https://` repository without credentials and a plain branch

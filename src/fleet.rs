@@ -604,6 +604,16 @@ impl Fleet {
         changed
     }
 
+    /// The station's last check reached `src` (same repository and branch),
+    /// found nothing newer and was made for the software it runs now.
+    pub fn up_to_date_on(&self, id: &str, src: &crate::fleet_update::LiveSource) -> bool {
+        self.data.stations.get(id).is_some_and(|s| {
+            s.check.as_ref().is_some_and(|c| {
+                c.ok && !c.update_available && c.current == s.version && same_repo(&c.repo, &src.repo) && c.branch.trim() == src.branch.trim()
+            })
+        })
+    }
+
     /// Stations that can take a live update now: listed, online, `update-live-v1`.
     pub fn live_capable(&self, id: &str) -> bool {
         self.data.stations.get(id).is_some_and(|s| s.online && s.capabilities.iter().any(|c| c == LIVE_UPDATE_CAPABILITY))
@@ -1050,7 +1060,21 @@ pub async fn api_update(
         None
     };
     let ids: Vec<String> = if req.ids.is_empty() {
-        fleet.stations().into_iter().filter(|s| if req.live { fleet.live_capable(&s.id) } else { fleet.updatable(&s.id) }).map(|s| s.id).collect()
+        // "Update all" live: a station whose last check found it up to date on
+        // that same source is left out (picked by hand it is still rebuilt).
+        let ids: Vec<String> = fleet
+            .stations()
+            .into_iter()
+            .filter(|s| match &live {
+                Some(l) => fleet.live_capable(&s.id) && !fleet.up_to_date_on(&s.id, l),
+                None => fleet.updatable(&s.id),
+            })
+            .map(|s| s.id)
+            .collect();
+        if ids.is_empty() && live.is_some() {
+            return (axum::http::StatusCode::CONFLICT, "All stations are up to date with the update source").into_response();
+        }
+        ids
     } else {
         req.ids.clone()
     };
@@ -1498,6 +1522,20 @@ mod tests {
         h.capabilities.push(LIVE_UPDATE_CAPABILITY.into());
         f.hello("bs1", &h, 1, &no_names);
         assert!(f.live_capable("bs1") && !f.live_capable("old"));
+        let src = crate::fleet_update::LiveSource { repo: "https://github.com/sebastianmadl/bost-flowstation.git".into(), branch: "fleet-control".into() };
+        assert!(!f.up_to_date_on("bs1", &src), "no check yet");
+        let chk = |ok, newer, current: &str, branch: &str| CheckInfo { at_ms: 1, ok, current: current.into(), latest: None, update_available: newer, channel: "custom".into(), repo: "https://github.com/SebastianMadl/bost-flowstation/".into(), branch: branch.into(), message: String::new() };
+        f.set_check("bs1", chk(true, false, "v1", "fleet-control"));
+        assert!(f.up_to_date_on("bs1", &src), "checked on that source, nothing newer");
+        f.set_check("bs1", chk(true, true, "v1", "fleet-control"));
+        assert!(!f.up_to_date_on("bs1", &src), "newer version found");
+        f.set_check("bs1", chk(true, false, "v1", "main"));
+        assert!(!f.up_to_date_on("bs1", &src), "other branch");
+        f.set_check("bs1", chk(true, false, "v0", "fleet-control"));
+        assert!(!f.up_to_date_on("bs1", &src), "check was for other software");
+        f.set_check("bs1", chk(false, false, "v1", "fleet-control"));
+        assert!(!f.up_to_date_on("bs1", &src), "failed check");
+        f.set_check("bs1", chk(true, true, "v1", "fleet-control"));
         let live = crate::fleet_update::LiveSource { repo: "https://github.com/sebastianmadl/bost-flowstation".into(), branch: "fleet-control".into() };
         let o = crate::fleet_update::Options { mode: crate::fleet_update::Mode::Rolling, during_call: false, interrupt_min: 10, live: Some(live.clone()) };
         f.start_job(&["bs1".into(), "old".into()], o, Some("oe4sxm"), 2, &no_names).unwrap();

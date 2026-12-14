@@ -2,6 +2,13 @@
 
 All notable changes to brew-server, newest first.
 
+Version 2.0.7 (live update skips stations that are up to date) changes:
+
+- **Fleet Control, live update with nothing ticked** no longer rebuilds a
+  station whose last update check found it up to date on the same
+  repository and branch. A station ticked by hand is still rebuilt. When
+  every station is up to date the server says so instead of starting a run.
+
 Version 2.0.6 (levels in dBm, coverage map) changes:
 
 - **Map: coverage.** A box **Coverage** on the map page draws where radios
