@@ -5,6 +5,14 @@ neighbouring operator) and bridge talkgroups across them, and it takes radios of
 stations (visitors, extension `mni`), and carries individual calls and SDS
 across networks.
 
+> ⚠️ **Disclaimer: get TetraPack's authorisation before connecting.**
+> Bridging separate cores to TetraPack without prior authorisation will result
+> in a **ban from the network**. Please have your bridge authorised by
+> TetraPack before connecting it.
+>
+> **Note:** the brew-server development team is not responsible for authorising
+> users' configurations or their connections to third parties.
+
 > **Status:** tested on air with TetraPack (FlowStation, Motorola MTP6650,
 > 2026-11-07): links to other networks, bridge pools, individual (duplex)
 > calls and SDS across networks, visitors (radios of other networks on a
