@@ -709,6 +709,11 @@ async fn handle_sds_transfer(state: &Arc<AppState>, source: ClientId, id: uuid::
     if source_issi != 0 {
         if let Some(pid) = sds_pid(&raw) { state.monitor.note_protocol(id, pid).await; }
         if let Ok(BrewMessage::Frame(frame)) = protocol::parse(&raw) {
+            // A delivery report of the transport layer is not a message of its own: the
+            // dashboard shows it with the message it reports on (same message reference).
+            if let Some(tl) = crate::sms_center::sds_tl_info(&frame.data) {
+                state.monitor.note_sds_tl(id, tl.message_reference, crate::sms_center::tl_report_status(&frame.data)).await;
+            }
             crate::status_msg::on_sds(state, source, id, source_issi, destination, frame.length_bits, &frame.data, !txs.is_empty(), store_for.is_some()).await;
         }
     } else {
