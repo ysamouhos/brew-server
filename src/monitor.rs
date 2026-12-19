@@ -49,6 +49,15 @@ pub struct NetTag {
     /// own time is when it reached this server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub received_ms: Option<u64>,
+    /// For an SDS of the SDS transport layer (protocol identifier 128 and
+    /// up, ETSI TS 100 392-2 clause 29.4.3.7): its message reference, which
+    /// ties a delivery report to the message it reports on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tl_mr: Option<u8>,
+    /// Not a message but an SDS-REPORT or SDS-ACK of the transport layer:
+    /// its delivery status (table 29.16; 0 = received, 2 = consumed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tl_report: Option<u8>,
 }
 
 /// One line of the networks file `<history path>.nets` (JSON lines): the
@@ -350,6 +359,12 @@ impl Monitor {
         self.update_tag(uuid, |tag| { tag.pid.get_or_insert(pid); }).await;
     }
 
+    /// Notes the transport layer header of SDS `uuid`: its message reference
+    /// and, for a delivery report, its delivery status.
+    pub async fn note_sds_tl(&self, uuid: Uuid, mr: u8, report: Option<u8>) {
+        self.update_tag(uuid, |tag| { tag.tl_mr = Some(mr); tag.tl_report = report; }).await;
+    }
+
     /// Changes the tag of `uuid` and saves it to the networks file.
     async fn update_tag(&self, uuid: Uuid, f: impl FnOnce(&mut NetTag)) {
         let mut i = self.inner.write().await;
@@ -558,16 +573,20 @@ mod persist_tests {
             m.note_networks(sds, None, vec!["TetraPack".into()]).await;
             m.note_protocol(sds, 0x0A).await;
             m.note_protocol(sds, 0x82).await;
+            m.note_sds_tl(sds, 0x2a, Some(0)).await;
             m.sds(plain, 2320972, 2320001).await;
         }
         assert!(!std::fs::read(&path).unwrap().windows(9).any(|w| w == b"TetraPack"), "history file unchanged");
         {
             let m = Monitor::with_store(Arc::new(crate::store::Store::open(&path).unwrap()));
             let snap = m.snapshot(0, 0, 0).await;
-            assert_eq!(snap.recent_calls[0].nets, NetTag { from: Some("Heim".into()), to: vec!["TetraPack".into()], pid: None, rssi_dbfs: None, rssi_dbm: None, rssi_dbm_est: false, received_ms: None });
+            assert_eq!(snap.recent_calls[0].nets, NetTag { from: Some("Heim".into()), to: vec!["TetraPack".into()], pid: None, rssi_dbfs: None, rssi_dbm: None, rssi_dbm_est: false, received_ms: None, tl_mr: None, tl_report: None });
             let tag = |u: Uuid| snap.recent_sds.iter().find(|s| s.uuid == u).unwrap().nets.clone();
             assert_eq!(tag(sds).to, vec!["TetraPack".to_string()]);
             assert_eq!(tag(sds).pid, Some(0x0A), "the protocol identifier survives, the first one stays");
+            assert_eq!((tag(sds).tl_mr, tag(sds).tl_report), (Some(0x2a), Some(0)), "a delivery report stays one after a restart");
+            let json = serde_json::to_value(snap.recent_sds.iter().find(|s| s.uuid == sds).unwrap()).unwrap();
+            assert_eq!((json["tl_mr"].as_u64(), json["tl_report"].as_u64()), (Some(0x2a), Some(0)), "the dashboard gets both");
             assert_eq!(tag(plain), NetTag::default(), "a local SDS has no network");
             assert_eq!(std::fs::read_to_string(&nets).unwrap().lines().count(), 2, "rewritten to one line per record");
             m.apply_retention(true, false).await;

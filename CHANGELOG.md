@@ -2,6 +2,20 @@
 
 All notable changes to brew-server, newest first.
 
+Version 2.0.8 (pool call rows, RSSI in dBm, SDS delivery reports) changes:
+
+- **Calls, pool calls:** when the same radio talked again within 3 s, the
+  next over was put into the same row and its groups were listed twice or
+  three times (*4 · 3 · 1 · 4 · 3 · 1*). Every over is its own row again,
+  each group once.
+- **Radios, RSSI in dBm:** a station on Brew *and* telemetry showed the level
+  in dBm and in dBFS by turns, because the telemetry report (dBFS only)
+  replaced the Brew report with dBm. The dBm reading now stays shown.
+- **SDS, delivery reports:** the report a radio sends back when it received
+  or read a message (SDS-TL) was listed as an SDS of its own, from the
+  receiver back to the sender. It is now shown with the message it belongs
+  to, as *received* or *read* in the Reports column.
+
 Version 2.0.7 (live update skips stations that are up to date) changes:
 
 - **Fleet Control, live update with nothing ticked** no longer rebuilds a

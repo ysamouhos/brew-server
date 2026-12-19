@@ -855,6 +855,10 @@ impl TelemetryState {
         }
     }
 
+    /// How much older a Brew reading in dBm may be than a telemetry reading in dBFS only and still
+    /// be the one shown (the station sends both every 2 s).
+    pub const DBM_KEPT_MS: u64 = 10_000;
+
     /// The newest RSSI of `issi` reported by the station it is registered on
     /// now: on its Brew connection `client` (`SERVICE_RSSI`), or by a
     /// telemetry login in `logins` (`MsRssi`). Readings of a station the radio
@@ -867,7 +871,14 @@ impl TelemetryState {
         let tele = logins.iter().filter_map(|l| self.stations.get(*l)).filter_map(|b| {
             Some(RssiReading { dbfs: *b.ms_rssi.get(&issi)?, at_ms: *b.ms_rssi_at.get(&issi)?, via: "telemetry", dbm: None, dbm_text: None })
         });
-        brew.into_iter().chain(tele).max_by_key(|r| r.at_ms)
+        let newest = brew.clone().into_iter().chain(tele).max_by_key(|r| r.at_ms);
+        // A station with Brew and a telemetry login reports every radio on both, but only the Brew
+        // report carries the level in dBm. A telemetry report a moment younger must not turn it
+        // back into dBFS: the Brew reading wins while it is no more than `DBM_KEPT_MS` older.
+        match (brew, newest) {
+            (Some(b), Some(n)) if b.dbm.is_some() && n.dbm.is_none() && n.at_ms.saturating_sub(b.at_ms) <= Self::DBM_KEPT_MS => Some(b),
+            (_, n) => n,
+        }
     }
 
     /// `issi` just registered on `new_bts`: drops it from every other
@@ -1735,6 +1746,28 @@ mod registration_log_tests {
         assert_eq!((r.dbfs, r.via), (-25.0, "telemetry"));
         assert_eq!(t.ms_rssi_reading(2320972, "conn-bs1", &["1000002"]).unwrap().dbfs, -25.0, "newest wins");
         assert_eq!(t.ms_rssi_reading(4013, "conn-bs1", &["1000002"]), None);
+    }
+
+    /// A station on Brew and telemetry: the Brew reading in dBm stays shown although the
+    /// telemetry reading (dBFS only) of the same burst came a moment later; an old one does not.
+    #[test]
+    fn ms_rssi_reading_keeps_dbm_over_a_younger_telemetry_reading() {
+        let mut t = TelemetryState::default();
+        let dbm = crate::rx_level::Dbm::of(Some(-16.4), false, false, false);
+        t.record_brew_level(2228351, -17.7, dbm, "conn-bs2".into());
+        let mut bts = TelemetryBts::new("8101001".into(), None);
+        bts.ms_rssi.insert(2228351, -17.5);
+        bts.ms_rssi_at.insert(2228351, now_ms() + 500);
+        t.stations.insert("8101001".into(), bts);
+        let r = t.ms_rssi_reading(2228351, "conn-bs2", &["8101001"]).unwrap();
+        assert_eq!((r.via, r.dbm.map(|d| d.dbm)), ("brew", Some(-16.4)), "dBm kept");
+        t.stations.get_mut("8101001").unwrap().ms_rssi_at.insert(2228351, now_ms() + TelemetryState::DBM_KEPT_MS + 5_000);
+        let r = t.ms_rssi_reading(2228351, "conn-bs2", &["8101001"]).unwrap();
+        assert_eq!((r.via, r.dbm), ("telemetry", None), "a much newer telemetry reading wins");
+        // Without dBm on Brew the newest wins, as before.
+        t.record_brew_level(2228351, -17.7, None, "conn-bs2".into());
+        t.stations.get_mut("8101001").unwrap().ms_rssi_at.insert(2228351, now_ms() + 500);
+        assert_eq!(t.ms_rssi_reading(2228351, "conn-bs2", &["8101001"]).unwrap().via, "telemetry");
     }
 
     #[test]

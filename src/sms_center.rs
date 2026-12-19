@@ -426,6 +426,17 @@ pub fn sds_tl_info(data: &[u8]) -> Option<SdsTlInfo> {
     })
 }
 
+/// The delivery status of an SDS-TL SDS-REPORT (message type 1) or SDS-ACK
+/// (message type 2): `[PID, type << 4 | .., delivery status, MR]` (ETSI TS
+/// 100 392-2 clauses 29.4.2.2 and 29.4.2.3, table 29.16). `None` for a
+/// message (SDS-TRANSFER) and anything else.
+pub fn tl_report_status(data: &[u8]) -> Option<u8> {
+    if data.len() < 4 || data[0] < 0x80 || !matches!(data[1] >> 4, 1 | 2) {
+        return None;
+    }
+    Some(data[2])
+}
+
 /// SDS-TL SDS-REPORT payload: `[PID, 0x10 (report, no ack required), status, MR]`.
 /// Same shape FlowStation uses for its own failure reports.
 pub fn build_tl_report(protocol_id: u8, delivery_status: u8, message_reference: u8) -> Vec<u8> {
@@ -600,6 +611,17 @@ mod tests {
 
     // "Hello" as SDS-TL simple text, delivery report requested (drr=01), MR=7, ISO-8859-1.
     const TEXT: [u8; 9] = [0x82, 0x04, 0x07, 0x01, b'H', b'e', b'l', b'l', b'o'];
+
+    /// The report OE1AVO's radio sent back on 2026-12-19: received (0), MR 0x2a.
+    #[test]
+    fn reads_the_delivery_status_of_a_report() {
+        assert_eq!(tl_report_status(&[0x82, 0x10, 0x00, 0x2a]), Some(0));
+        assert_eq!(sds_tl_info(&[0x82, 0x10, 0x00, 0x2a]).unwrap().message_reference, 0x2a);
+        assert_eq!(tl_report_status(&[0x82, 0x20, 0x02, 0x07]), Some(2), "SDS-ACK");
+        assert_eq!(tl_report_status(&[0x82, 0x04, 0x2a, 0x01, b'T']), None, "a message");
+        assert_eq!(tl_report_status(&[0x0a, 0x10, 0x00, 0x2a]), None, "not SDS-TL");
+        assert_eq!(tl_report_status(&[0x82, 0x10, 0x00]), None, "too short");
+    }
 
     #[test]
     fn parses_sds_tl_header() {
