@@ -964,9 +964,11 @@ function render(force){
   const html=fn();
   if(force||html!==lastSig){
     // Inner scrollers (change log, wide tables) keep their position across a re-render.
-    const c=$('content'),pos=[...c.querySelectorAll('.tw')].map(e=>[e.scrollTop,e.scrollLeft]);
+    // The update log (Server settings) is kept as it is while its text is the same, else keeps its position.
+    const c=$('content'),pos=[...c.querySelectorAll('.tw')].map(e=>[e.scrollTop,e.scrollLeft]),ulog=$('upd-log'),uy=ulog?ulog.scrollTop:0;
     c.innerHTML=html;lastSig=html;
     c.querySelectorAll('.tw').forEach((e,i)=>{const q=pos[i];if(q&&(q[0]||q[1])){e.scrollTop=q[0];e.scrollLeft=q[1];}});
+    const ulog2=$('upd-log');if(ulog&&ulog2){if(ulog.textContent===ulog2.textContent)ulog2.replaceWith(ulog);$('upd-log').scrollTop=uy;}
     if(p==='settings')foldSettings(c);}
 }
 // Server settings: every card folds to its title bar. Closed by default; what was opened stays
@@ -3573,11 +3575,16 @@ function updChrome(){
 // Redraws what shows the update state; polls faster while something runs.
 function updDraw(){
   updChrome();
-  // The card is rebuilt at every poll: the log stays open or shut as the user left it (UI.updLog), at its scroll position.
-  const lg0=$('upd-log'),top=lg0?lg0.scrollTop:0;
-  const c=$('upd-card');if(c&&UI.page==='settings'&&!c.contains(document.activeElement)){const shut=c.classList.contains('shut');c.innerHTML=updCardBody(true);if(c.classList.contains('sfold')){const ch=c.querySelector(':scope>.ch:first-child');if(ch){ch.tabIndex=0;ch.setAttribute('role','button');ch.setAttribute('aria-expanded',String(!shut));}}}
-  const s=$('upd-sheet');if(s)s.innerHTML=updCardBody(false);
-  const lg1=$('upd-log');if(lg1&&top)lg1.scrollTop=top;
+  // The card is rebuilt at every poll: the log stays open or shut as the user left it (UI.updLog). While a run
+  // goes it follows the newest line as long as it is scrolled to the bottom; otherwise (and after the run, to
+  // read it from the start) it keeps its scroll position.
+  const lg0=$('upd-log'),top=lg0?lg0.scrollTop:0,end=updBusy()&&(!lg0||lg0.scrollHeight-lg0.scrollTop-lg0.clientHeight<24);
+  // Only when something on it changed, and the log element itself only when its text did: a rebuild
+  // in the middle of a swipe would stop the log from scrolling (iOS).
+  const keep=(box,html)=>{if(box._h===html)return false;const old=$('upd-log');box.innerHTML=html;box._h=html;const nu=$('upd-log');if(old&&nu&&old.textContent===nu.textContent)nu.replaceWith(old);return true;};
+  const c=$('upd-card');if(c&&UI.page==='settings'&&!c.contains(document.activeElement)&&keep(c,updCardBody(true))){const shut=c.classList.contains('shut');if(c.classList.contains('sfold')){const ch=c.querySelector(':scope>.ch:first-child');if(ch){ch.tabIndex=0;ch.setAttribute('role','button');ch.setAttribute('aria-expanded',String(!shut));}}}
+  const s=$('upd-sheet');if(s)keep(s,updCardBody(false));
+  const lg1=$('upd-log');if(lg1&&(end||lg1.scrollTop!==top))lg1.scrollTop=end?lg1.scrollHeight:top;
   clearTimeout(UI.updT);
   if(updBusy()||$('upd-sheet'))UI.updT=setTimeout(updPoll,updBusy()?2000:5000);
 }
@@ -3603,7 +3610,9 @@ function updCardBody(admin){
   const want=u.settings.source||st.source||'';
   const stale=UI.updVer0&&UI.updVer0!==u.version;
   if(!UI.updVer0)UI.updVer0=u.version;
-  const result=busy?`<div class="msg mut" style="padding:0">${esc(UPD_ACT[act]||'Working…')}${u.pending&&u.pending_ms>15000?' Waiting for the helper on the host; is it still installed?':''}</div>`
+  // While an update runs: the step it is at and a bar (the build's share counted by compiled crates).
+  const pg=act==='update'&&u.progress,bar=pg?`<div style="display:flex;align-items:center;gap:10px;margin-top:8px"><div style="flex:1;height:6px;border-radius:3px;background:var(--bg4)"><div style="height:6px;border-radius:3px;width:${Math.max(2,Math.min(100,pg.percent))}%;background:var(--accent);transition:width .6s"></div></div><span class="m" style="font-size:12px">${pg.percent}%</span></div><div class="mut" style="font-size:12px;margin-top:3px">${esc(pg.stage)}</div>`:'';
+  const result=busy?`<div style="width:100%"><div class="msg mut" style="padding:0">${esc(UPD_ACT[act]||'Working…')}${u.pending&&u.pending_ms>15000?' Waiting for the helper on the host; is it still installed?':''}</div>${bar}</div>`
     :st.message?`<div class="msg ${st.state==='failed'?'err':'ok'}" style="padding:0">${esc(st.message)}${st.finished_ms?` <span class="mut">(${tmd(st.finished_ms)})</span>`:''}</div>`:'';
   return `${head}${chip}</div>${help}
    <div class="svc"><div class="updgrid">
@@ -3625,7 +3634,7 @@ function updCardBody(admin){
     <div><label class="l" for="upd-int">Check interval</label><select class="f" id="upd-int" style="width:100%" onchange="updSave()">${(u.intervals||[0,1,6,12,24]).map(h=>`<option value="${h}" ${h===u.settings.check_hours?'selected':''}>${h?'every '+h+' h':'off'}</option>`).join('')}</select></div>
     <div><label class="l" for="upd-src">Source</label><select class="f" id="upd-src" style="width:100%" ${(st.sources||[]).length>1?'':'disabled'} onchange="updSave()">${(st.sources||[]).map(x=>`<option value="${esc(x.name)}" ${x.name===want?'selected':''}>${esc(x.name)} (${esc(x.branch)})</option>`).join('')}</select></div>
    </div>${msgDiv('upd-msg','padding:0 18px 12px')}`:''}
-   ${u.log?`<div class="svc"><details ${(UI.updLog!==undefined?UI.updLog:busy||st.state==='failed')?'open':''} ontoggle="UI.updLog=this.open"><summary class="l" style="cursor:pointer">Log of the last run</summary><pre class="updlog" id="upd-log" style="margin-top:8px">${esc(u.log)}</pre></details></div>`:''}`;
+   ${u.log?`<div class="svc"><details ${(UI.updLog!==undefined?UI.updLog:busy||st.state==='failed')?'open':''} ontoggle="UI.updLog=this.open;if(this.open&&updBusy()){const l=$('upd-log');if(l)l.scrollTop=l.scrollHeight;}"><summary class="l" style="cursor:pointer">Log of the last run</summary><pre class="updlog" id="upd-log" style="margin-top:8px">${esc(u.log)}</pre></details></div>`:''}`;
 }
 const UPD_ASK={update:['Update the server','Update brew-server now? The new version is built while the server keeps running; then it restarts once and calls in progress drop. If the new version does not start, the old one is put back.','Update now',false],
   restart:['Restart the server','Restart brew-server now? Stations and apps reconnect by themselves after a few seconds; calls in progress drop.','Restart',true]};
@@ -4443,7 +4452,12 @@ mod tests {
         let power = PAGE_HTML.find("id=\"pwrbtn\" hidden").expect("power button");
         assert!(power < PAGE_HTML.find("id=\"loginbtn\"").unwrap(), "left of the login button");
         // Only for admins and the right; update and restart ask first.
-        assert!(PAGE_HTML.contains("ontoggle=\"UI.updLog=this.open\"") && PAGE_HTML.contains("UI.updLog!==undefined?UI.updLog:busy||st.state==='failed'"), "the log stays as the user left it");
+        assert!(PAGE_HTML.contains("ontoggle=\"UI.updLog=this.open;") && PAGE_HTML.contains("UI.updLog!==undefined?UI.updLog:busy||st.state==='failed'"), "the log stays as the user left it");
+        // The log follows its newest line only while a run goes and it is scrolled to the bottom; an update shows its step and a bar.
+        assert!(PAGE_HTML.contains("const keep=(box,html)=>{if(box._h===html)return false;") && PAGE_HTML.contains("if(old&&nu&&old.textContent===nu.textContent)nu.replaceWith(old);"), "no rebuild of an unchanged log");
+        assert!(PAGE_HTML.contains("const ulog2=$('upd-log');if(ulog&&ulog2){if(ulog.textContent===ulog2.textContent)ulog2.replaceWith(ulog);$('upd-log').scrollTop=uy;}"), "not on a page render either");
+        assert!(PAGE_HTML.contains("if(lg1&&(end||lg1.scrollTop!==top))lg1.scrollTop=end?lg1.scrollHeight:top;") && PAGE_HTML.contains("end=updBusy()&&(!lg0||lg0.scrollHeight-lg0.scrollTop-lg0.clientHeight<24)"));
+        assert!(PAGE_HTML.contains("const pg=act==='update'&&u.progress") && PAGE_HTML.contains("${esc(pg.stage)}"));
         assert!(PAGE_HTML.contains("const mayServer=()=>D.who.admin||(!!D.who.username&&(D.who.pages||[]).includes('server_update'));"));
         assert!(PAGE_HTML.contains("if(a&&!await askSheet(a[0],a[1],a[2],a[3]))return;"));
         assert!(PAGE_HTML.contains("box('server_update','Server update & restart')"));

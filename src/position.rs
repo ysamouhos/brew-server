@@ -105,6 +105,7 @@ pub fn decode_lip(bytes: &[u8]) -> Option<LatLon> {
 /// Decodes a hex string (e.g. `"0a010e6239..."`, optional spaces/`0x`) into bytes
 /// and runs [`decode_lip`]. Convenience for payloads carried as hex over
 /// telemetry.
+#[cfg(test)]
 pub fn decode_lip_hex(hex: &str) -> Option<LatLon> {
     let cleaned: String = hex.chars().filter(|c| c.is_ascii_hexdigit()).collect();
     if cleaned.len() < 2 || cleaned.len() % 2 != 0 {

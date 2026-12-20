@@ -91,6 +91,55 @@ fn log_tail(dir: &Path) -> String {
     }
 }
 
+/// Crates a build compiles: the packages of `Cargo.lock` without the ones for
+/// other platforms (Windows, wasm), so `Compiling` lines can be counted against it.
+fn crates_to_build() -> usize {
+    static N: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
+        include_str!("../Cargo.lock").lines().filter_map(|l| l.strip_prefix("name = \"")).filter(|n| {
+            !["windows", "winapi", "wasm", "js-sys", "web-sys", "wasi"].iter().any(|p| n.starts_with(p))
+        }).count().max(1)
+    });
+    *N
+}
+
+/// How far an update run is, from the steps `update.sh` writes into its log
+/// (`==> Fetching`, `==> Building`, ...) and, while it builds, the crates
+/// compiled so far. A guess for the bar on the card: at most 97 % while it
+/// compiles, 100 % once the build is done (restart and check run at 100 %).
+pub fn update_progress(log: &str, crates: usize) -> (&'static str, u32) {
+    let mut stage = ("Starting", 2u32);
+    let mut compiled = 0usize;
+    let mut built = false;
+    for raw in log.lines() {
+        // Without the colour codes the script puts around "==>".
+        let mut l = String::with_capacity(raw.len());
+        let mut esc = false;
+        for c in raw.chars() {
+            if esc { esc = !c.is_ascii_alphabetic(); } else if c == '\x1b' { esc = true; } else { l.push(c); }
+        }
+        if let Some(i) = l.find("==> ") {
+            let t = &l[i + 4..];
+            stage = if t.starts_with("Fetching") { ("Fetching", 5) }
+                else if t.starts_with("Updating the checkout") { ("Updating the checkout", 8) }
+                else if t.starts_with("Backing up") { ("Backing up", 10) }
+                else if t.starts_with("Building") { compiled = 0; built = false; ("Building", 12) }
+                else if t.starts_with("Restarting") { ("Restarting", 100) }
+                else if t.starts_with("Checking that the server comes up") { ("Checking that the server comes up", 100) }
+                else if t.starts_with("Rolling back") { ("Rolling back", 100) }
+                else { stage };
+        } else if stage.0 == "Building" && l.contains("Compiling ") {
+            compiled += 1;
+        } else if stage.0 == "Building" && l.contains("Finished ") && l.contains("release") {
+            built = true;
+        }
+    }
+    if stage.0 == "Building" {
+        // 12 % at the start of the build, up to 97 % by the crates compiled, 100 % when it is done.
+        stage.1 = if built { 100 } else { 12 + (85 * compiled.min(crates) / crates.max(1)) as u32 };
+    }
+    (stage.0, stage.1.min(100))
+}
+
 fn write_atomic(dir: &Path, name: &str, content: &str) -> std::io::Result<()> {
     let tmp = dir.join(format!("{name}.tmp"));
     std::fs::write(&tmp, content)?;
@@ -101,6 +150,13 @@ fn write_atomic(dir: &Path, name: &str, content: &str) -> std::io::Result<()> {
 pub fn snapshot(dir: &Path) -> serde_json::Value {
     let status = read_status(dir);
     let pending = pending(dir);
+    // While an update runs: its stage and a guess in %, from the whole log.
+    let updating = status.as_ref().is_some_and(|s| s["state"] == "running" && s["action"] == "update");
+    let progress = updating.then(|| {
+        let log = std::fs::read(dir.join("log.txt")).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+        let (stage, percent) = update_progress(&log, crates_to_build());
+        serde_json::json!({ "stage": stage, "percent": percent })
+    });
     serde_json::json!({
         "version": env!("CARGO_PKG_VERSION"),
         "helper": status.is_some(),
@@ -110,6 +166,7 @@ pub fn snapshot(dir: &Path) -> serde_json::Value {
         "settings": read_settings(dir),
         "intervals": INTERVALS,
         "log": log_tail(dir),
+        "progress": progress,
         "now_ms": now_ms(),
     })
 }
@@ -224,6 +281,28 @@ pub async fn api_settings(State(state): State<Arc<AppState>>, headers: HeaderMap
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_update_run_shows_how_far_it_is() {
+        let mut log = String::from("[2026-12-20 03:23:52 CET] update (asked by the dashboard)\n==> Found: docker install, checkout /opt/brew-server\n");
+        assert_eq!(update_progress(&log, 100), ("Starting", 2));
+        log += "\x1b[1m==>\x1b[0m Fetching brew-src-default/main (https://github.com/x/y.git)\n";
+        assert_eq!(update_progress(&log, 100), ("Fetching", 5));
+        log += "==> Updating the checkout to e09be90\n==> Backing up to /opt/b\n==> Building the new image (this takes a few minutes)\n";
+        assert_eq!(update_progress(&log, 100), ("Building", 12));
+        for n in 0..50 { log += &format!("#9 12.3    Compiling crate{n} v1.0.0\n"); }
+        assert_eq!(update_progress(&log, 100), ("Building", 54), "half of the crates: half of the build");
+        log += "#9 99.0     Finished `release` profile [optimized] target(s) in 1m 39s\n";
+        assert_eq!(update_progress(&log, 100), ("Building", 100), "built: full bar before the restart");
+        log += "==> Restarting brew-server\n";
+        assert_eq!(update_progress(&log, 100), ("Restarting", 100));
+        log += "==> Checking that the server comes up (up to 60s)\n";
+        assert_eq!(update_progress(&log, 100), ("Checking that the server comes up", 100));
+        // More crates than expected stay below a full bar until the build is done.
+        let many = "==> Building\n".to_string() + &"   Compiling x v1\n".repeat(500);
+        assert_eq!(update_progress(&many, 100), ("Building", 97));
+        assert!(crates_to_build() > 50, "counted from Cargo.lock");
+    }
 
     fn tmp() -> PathBuf {
         let d = std::env::temp_dir().join(format!("brew-selfupd-{}", uuid::Uuid::new_v4().simple()));

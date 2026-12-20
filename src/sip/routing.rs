@@ -12,6 +12,8 @@ pub enum CallOrigin {
     SipExtension(String),
     SipTrunk(String),
     BrewPrivate(u32),
+    /// Not produced yet: group calls do not start SIP routes.
+    #[allow(dead_code)]
     BrewGroup(u32),
 }
 

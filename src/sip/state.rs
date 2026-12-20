@@ -84,7 +84,9 @@ pub enum LegEndpoint {
     SipTrunk { trunk: String, number: String },
     BrewPrivate { issi: u32 },
     BrewGroup { gssi: u32 },
-    /// An unresolved/external SIP party (raw URI), before routing.
+    /// An unresolved/external SIP party (raw URI), before routing. Not
+    /// produced yet.
+    #[allow(dead_code)]
     SipExternal { uri: String },
 }
 

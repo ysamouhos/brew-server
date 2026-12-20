@@ -2,6 +2,21 @@
 
 All notable changes to brew-server, newest first.
 
+Version 2.0.9 (TBS marker in dark blue, software update progress, build warnings) changes:
+
+- **Map, TBS marker:** a TBS online is dark blue next to the Basestation's
+  blue instead of slate grey, so it is no longer taken for an offline
+  marker (offline stays light grey with a dashed ring).
+- **Server settings, software update:** while the server updates, the card
+  shows the step it is at and a bar in % (the build counted by the crates
+  compiled so far, 100 % once it is built, before the restart). While a run
+  goes, its log follows the newest line as long as it is scrolled to the
+  bottom; afterwards it stays where it is read and can be scrolled while the
+  page refreshes.
+- **Build:** the server builds without warnings. Code nothing used is
+  removed or only built for the tests; fields that are read from the Brew
+  protocol but not used are marked. Nothing changes in how the server works.
+
 Version 2.0.8 (pool call rows, RSSI in dBm, SDS delivery reports) changes:
 
 - **Calls, pool calls:** when the same radio talked again within 3 s, the

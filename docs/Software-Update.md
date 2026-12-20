@@ -80,6 +80,12 @@ After that:
   shows the running version, what is available and what is new, with
   **Update now**, **Check now** and **Restart server**, the check interval
   (off, 1, 6, 12 or 24 hours; default 6) and the log of the last run.
+  While an update runs, the card shows the step it is at (fetching, backing
+  up, building, restarting, checking) and a bar in %: the server reads it
+  from the helper's log, the build part by the crates compiled so far against
+  the packages in `Cargo.lock` (a guess, at most 97 % while it compiles,
+  100 % once the build is done; restart and check run at 100 %). While a run goes, the log follows its newest line as long as it is
+  scrolled to the bottom; afterwards it stays where you read it.
 - **Banner in the menu**: "Update available" with the two versions, as soon
   as the host found a newer version. A click opens the card. While an update
   runs and when one failed, the banner says so.
