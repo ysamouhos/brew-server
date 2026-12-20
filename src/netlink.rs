@@ -3227,7 +3227,7 @@ mod e2e {
     /// The dashboard shows which network a call or SDS went to or came from.
     #[tokio::test]
     async fn dashboard_shows_the_network_a_call_or_sds_crosses() {
-        let (state, bs, link, slot) = linked_tp().await;
+        let (state, bs, _link, slot) = linked_tp().await;
         let tp = vec!["TP".to_string()];
         // Group call on TG 9: its pool leg goes to TP:909.
         let call = Uuid::new_v4();

@@ -142,12 +142,6 @@ impl SipMessage {
         self.map.get(&name.to_ascii_lowercase()).map(|v| v.iter().map(String::as_str).collect()).unwrap_or_default()
     }
 
-    /// The topmost Via header value (the one that identifies the immediate
-    /// upstream hop and carries the transaction branch).
-    pub fn top_via(&self) -> Option<&str> {
-        self.header("via")
-    }
-
     /// Call-ID, the dialog/registration identifier.
     pub fn call_id(&self) -> Option<&str> {
         self.header("call-id")
@@ -163,6 +157,7 @@ impl SipMessage {
     }
 
     /// The `tag` parameter of the From header, if present.
+    #[cfg(test)]
     pub fn from_tag(&self) -> Option<String> {
         self.header("from").and_then(parse_tag)
     }
@@ -395,6 +390,7 @@ pub fn uri_user(uri: &str) -> Option<String> {
 }
 
 /// Extracts `host:port` (or just host) from a `sip:user@host:port` URI.
+#[cfg(test)]
 pub fn uri_host(uri: &str) -> Option<String> {
     let s = uri.trim_start_matches("sip:").trim_start_matches("sips:");
     let hostport = match s.find('@') {

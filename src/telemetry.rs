@@ -2032,6 +2032,8 @@ mod roaming_sim_tests {
 
     #[derive(Debug, Default)]
     struct Report {
+        /// Only shown when an assertion prints the report.
+        #[allow(dead_code)]
         moves: usize,
         kicks: usize,
         /// Kicks that did not go to the station the radio left (`None`: not checked).

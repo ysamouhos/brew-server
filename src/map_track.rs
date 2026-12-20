@@ -462,7 +462,7 @@ pub async fn api_clear(axum::extract::State(state): axum::extract::State<Arc<App
 /// `v2icon(type, o, dx, dy)` gives a Leaflet icon whose point sits `dx`/`dy`
 /// pixels away from the marker (docking).
 pub const MARKERS_JS: &str = r##"<script>
-const V2C={tmo:'#1f4fe0',tbs:'#475569',term:'#7b4fc4',ms:'#d9822b',emg:'#e53935',off:'#9aa4b1',act:'#2e9e4f',err:'#e53935',warn:'#f28c18'};
+const V2C={tmo:'#1f4fe0',tbs:'#1a3a9e',term:'#7b4fc4',ms:'#d9822b',emg:'#e53935',off:'#9aa4b1',act:'#2e9e4f',err:'#e53935',warn:'#f28c18'};
 const V2G={
  tmo:'<path d="M12 10.8L8 21.5M12 10.8l4 10.7M6.4 21.5h11.2"/><path d="M10.4 15h3.2M9.2 18.3h5.6M10.4 15l4.4 3.3M13.6 15l-4.4 3.3" stroke-width="1.5"/><circle cx="12" cy="8.6" r="1.7" fill="#fff"/><path d="M8.4 5.6a5 5 0 0 0 0 6M15.6 5.6a5 5 0 0 1 0 6M5.6 3.4a9 9 0 0 0 0 10.4M18.4 3.4a9 9 0 0 1 0 10.4"/>',
  tbs:'<path d="M12 3v18M8 21h8M7.5 6.5h9M7.5 9.5h9M7.5 12.5h9M7.5 15.5h7"/>',
@@ -493,6 +493,12 @@ mod tests {
     }
     fn pf(at: u64) -> crate::telemetry::PositionFix {
         crate::telemetry::PositionFix { issi: 1, lat: 48.0, lon: 16.0, at_ms: at, bts: "brew-sds".into(), source_text: String::new(), emergency: false }
+    }
+
+    #[test]
+    fn a_tbs_is_dark_blue_and_grey_only_when_offline() {
+        // Online a TBS is dark blue (next to the Basestation's blue), so it is not taken for an offline marker.
+        assert!(MARKERS_JS.contains("tmo:'#1f4fe0'") && MARKERS_JS.contains("tbs:'#1a3a9e'") && MARKERS_JS.contains("off:'#9aa4b1'"));
     }
 
     #[test]

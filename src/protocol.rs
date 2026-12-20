@@ -205,6 +205,7 @@ pub const EXT_EMERGENCY_CLEAR: &str = "emergency-clear";
 pub const SERVICE_SDS_TIME: u8 = 0x2B;
 
 /// Name of that extension in `X-Brew-Extensions`.
+#[cfg(test)]
 pub const EXT_SDS_TIME: &str = "sds-time";
 
 /// `CLASS_SERVICE` type of the `emergency-end` extension (Basestation →
@@ -215,6 +216,7 @@ pub const EXT_SDS_TIME: &str = "sds-time";
 pub const SERVICE_EMERGENCY_END: u8 = 0x2C;
 
 /// Name of that extension in `X-Brew-Extensions`.
+#[cfg(test)]
 pub const EXT_EMERGENCY_END: &str = "emergency-end";
 
 /// `CLASS_SERVICE` type of the `status-msg` extension (both directions,
@@ -264,7 +266,11 @@ pub enum BrewMessage {
 pub struct SubscriberMessage {
     pub msg_type: u8,
     pub issi: u32,
+    /// Read from the wire, not used by the server.
+    #[allow(dead_code)]
     pub timestamp: u64,
+    /// Read from the wire, not used by the server.
+    #[allow(dead_code)]
     pub fraction: u32,
     pub groups: Vec<u32>,
 }
@@ -274,11 +280,16 @@ pub struct GroupTransmission {
     pub source: u32,
     pub destination: u32,
     pub priority: u8,
+    /// Read from the wire, not used by the server.
+    #[allow(dead_code)]
     pub access: u8,
+    /// Read from the wire, not used by the server.
+    #[allow(dead_code)]
     pub service: u16,
     /// SS-TPI talking-party mnemonic, decoded from the optional trailing
     /// `mnemonic[34]` field added in Brew protocol version 1. `None` when the
     /// peer speaks version 0 or sends an empty mnemonic.
+    #[allow(dead_code)]
     pub mnemonic: Option<String>,
 }
 
@@ -373,7 +384,8 @@ pub fn adapt_to_version(raw: &[u8], version: ConnVersion) -> std::borrow::Cow<'_
 pub enum CallPayload {
     GroupTransmission(GroupTransmission),
     CircularCall(CircularCall),
-    Cause(u8),
+    /// The release cause, read from the wire; only the tests look at it.
+    Cause(#[allow(dead_code)] u8),
     Empty,
     ShortTransfer { source: u32, destination: u32 },
     Raw(Vec<u8>),
@@ -981,6 +993,7 @@ pub fn build_traffic_frame(
 
 /// Builds a `FRAME_DTMF` carrying one digit (see `FRAME_DTMF`'s doc comment
 /// for the wire shape this mirrors).
+#[cfg(test)]
 pub fn build_dtmf_frame(id: &Uuid, digit: u8) -> Vec<u8> {
     let mut out = Vec::with_capacity(21);
     out.push(CLASS_FRAME);

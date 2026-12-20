@@ -43,14 +43,6 @@ impl ClientMode {
             ClientMode::Network => "Network",
         }
     }
-
-    /// Whether the server should push subscriber-registration updates to this
-    /// client. Terminals opt out to save resources, per the spec; a
-    /// federation peer needs them for the same reason a Basestation does (it
-    /// relays them onward to its own other peers).
-    pub fn wants_registration_updates(self) -> bool {
-        matches!(self, ClientMode::Basestation | ClientMode::Peer)
-    }
 }
 
 #[derive(Clone)]
@@ -849,15 +841,6 @@ impl AppState {
             }
         }
         false
-    }
-
-    pub async fn send_many(&self, clients: &HashSet<ClientId>, packet: &[u8]) {
-        let inner = self.inner.read().await;
-        for id in clients {
-            if let Some(client) = inner.clients.get(id) {
-                let _ = client.tx.send(packet.to_vec());
-            }
-        }
     }
 
     pub async fn purge_ephemeral(&self) {
