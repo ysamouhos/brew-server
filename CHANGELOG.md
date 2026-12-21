@@ -2,6 +2,17 @@
 
 All notable changes to brew-server, newest first.
 
+Version 2.0.10 (call log: dBm on stations with telemetry) changes:
+
+- **Calls, RSSI in dBm:** a station on Brew *and* telemetry sends every
+  level on both links, on the telemetry link in dBFS only. The call log
+  mixed the two, so *Recent calls* showed dBFS although the station reports
+  dBm (the radio list was right). A call now takes the readings from Brew
+  alone when it has any, whichever link is first; a station that reports
+  levels on telemetry only is listed in dBFS as before. dBm goes first: a
+  call is listed in dBm as soon as one of its readings came in dBm, in dBFS
+  only when none did.
+
 Version 2.0.9 (TBS marker in dark blue, software update progress, build warnings) changes:
 
 - **Map, TBS marker:** a TBS online is dark blue next to the Basestation's
