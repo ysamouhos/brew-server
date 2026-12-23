@@ -97,6 +97,7 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/config/bts-locations/{username}", axum::routing::post(upsert_bts_location).delete(delete_bts_location))
         .route("/api/config/blocked-apps", get(crate::app_block::api_get).post(crate::app_block::api_set))
         .route("/api/config/blocked-apps/honeypot", axum::routing::post(crate::app_block::api_honeypot))
+        .route("/api/link-announce", get(crate::link_announce::api_get).post(crate::link_announce::api_set))
         .route("/api/update/settings", axum::routing::post(crate::self_update::api_settings))
         .route("/api/sms-center/{id}", axum::routing::delete(sms_center_delete))
         .route("/api/pools/save", axum::routing::post(crate::routing_api::pools_put))
@@ -162,6 +163,9 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/emergencies/clear", axum::routing::post(emergency_clear))
         .route("/api/emergencies/dismiss", axum::routing::post(emergency_dismiss))
         .route("/api/emergencies/settings", get(emergency_settings).post(emergency_settings_set))
+        .route("/api/wap", get(crate::wap::api_get))
+        .route("/api/wap/settings", axum::routing::post(crate::wap::api_set))
+        .route("/api/wap/preview", axum::routing::post(crate::wap::api_preview))
         .route("/api/status-messages", get(status_messages))
         .route("/api/status-messages/settings", axum::routing::post(status_messages_set))
         .route("/api/status-messages/send", axum::routing::post(status_messages_send))
@@ -1128,6 +1132,19 @@ pub async fn emergency_dismiss(State(state): State<Arc<AppState>>, headers: Head
 /// of every radio, the history and what was sent (see `status_msg::snapshot`).
 pub async fn status_messages(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
     Json(crate::status_msg::snapshot(&state).await)
+}
+
+/// Writes the config file after a change that is already in use.
+pub(crate) async fn save_live(state: &Arc<AppState>) -> anyhow::Result<()> {
+    let all = state.config_snapshot();
+    crate::CONFIG_WRITE_APPLIED_LIVE.store(true, std::sync::atomic::Ordering::SeqCst);
+    match save_config(state, &all).await {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            crate::CONFIG_WRITE_APPLIED_LIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+            Err(anyhow::anyhow!("{e}"))
+        }
+    }
 }
 
 /// Applies `[status]` and writes it to the config file without a restart.
@@ -3298,6 +3315,24 @@ mod tests {
         assert!(http(addr, send("PUT", "/api/accounts/auth", &bob, r#"{"enabled":true}"#)).await.starts_with("HTTP/1.1 401"), "only admins (bob is gone: Viewer)");
         assert!(http(addr, send("PUT", "/api/accounts/auth", &adm, r#"{"enabled":true}"#)).await.starts_with("HTTP/1.1 200"));
         assert!(state.brew_auth_enabled() && config::Config::load(&cfg_path).unwrap().auth.enabled);
+
+        // Automatic station set-up: admins only, applied live and written to the config file.
+        let both = |tel: &str| format!(r#"{{"telemetry":{tel},"control":{{"enabled":false,"host":"","port":0}}}}"#);
+        let on = both(r#"{"enabled":true,"host":"wss://Brew.Example.org:443/","port":0}"#);
+        assert!(!http(addr, get("/api/link-announce", anon)).await.starts_with("HTTP/1.1 200"), "not for the Viewer");
+        assert!(!http(addr, send("POST", "/api/link-announce", anon, &on)).await.starts_with("HTTP/1.1 200"));
+        assert!(state.link_announce.read().unwrap().is_unset());
+        let r = http(addr, get("/api/link-announce", &adm)).await;
+        assert!(r.starts_with("HTTP/1.1 200") && r.contains(r#""enabled":false,"host":"","port":9001"#), "{r}");
+        let r = http(addr, send("POST", "/api/link-announce", &adm, &on)).await;
+        assert!(r.starts_with("HTTP/1.1 200") && r.contains(r#""enabled":true,"host":"brew.example.org","port":443"#), "{r}");
+        assert_eq!(state.link_announce.read().unwrap().telemetry.port, 443);
+        assert_eq!(config::Config::load(&cfg_path).unwrap().link_announce.telemetry.host, "brew.example.org");
+        let r = http(addr, send("POST", "/api/link-announce", &adm, &both(r#"{"enabled":true,"host":"","port":0}"#))).await;
+        assert!(r.starts_with("HTTP/1.1 400") && r.contains("enter the address"), "{r}");
+        let r = http(addr, send("POST", "/api/link-announce", &adm, &both(r#"{"enabled":true,"host":"ws://brew.example.org","port":0}"#))).await;
+        assert!(r.starts_with("HTTP/1.1 400") && r.contains("wss://"), "{r}");
+        assert_eq!(state.link_announce.read().unwrap().telemetry.host, "brew.example.org", "a refused change leaves the setting");
         crate::CONFIG_WRITE_APPLIED_LIVE.store(false, std::sync::atomic::Ordering::SeqCst);
         std::fs::remove_dir_all(&dir).ok();
     }

@@ -36,8 +36,9 @@ pub struct NetTag {
     /// telemetry). Absent when the station sent no reading during the call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rssi_dbfs: Option<f32>,
-    /// The same mean in dBm, when the station reported every reading of the
-    /// call in dBm too (it has a measuring table, see `rx_level`).
+    /// The mean in dBm of the readings the station reported in dBm too (it has a
+    /// measuring table, see `rx_level`). dBm goes first where a level is shown;
+    /// absent when no reading of the call came in dBm.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rssi_dbm: Option<f32>,
     /// `rssi_dbm` is an estimate: a reading lay outside the measured range,
@@ -107,6 +108,11 @@ const RSSI_WINDOW_MS: u64 = 10_000;
     rssi_dbm: HashMap<Uuid, (f64, u32, bool)>,
     /// The last level a station reported per radio, when (ms), and in dBm if it said so.
     last_rssi: HashMap<u32, (f32, u64, Option<Dbm>)>,
+    /// The same two from the telemetry link, which carries dBFS only. A station with Brew and
+    /// a telemetry login reports every reading on both, in no fixed order; the telemetry
+    /// readings of a call count only when it has none from Brew (see `rssi_mean`).
+    rssi_tele: HashMap<Uuid, (f64, u32)>,
+    last_rssi_tele: HashMap<u32, (f32, u64)>,
     /// Lines in the networks file (rewritten once it holds far more than the tags).
     net_lines: usize }
 
@@ -132,15 +138,18 @@ impl Inner {
         Tagged { rec: rec.clone(), nets }
     }
 
-    /// Mean level of the readings of active call `uuid` so far, to 0.1 dB.
+    /// Mean level of the readings of active call `uuid` so far, to 0.1 dB: of the readings
+    /// from Brew, else (a station that reports levels on its telemetry link only) of those.
     fn rssi_mean(&self, uuid: Uuid) -> Option<f32> {
-        self.rssi.get(&uuid).filter(|(_, n)| *n > 0).map(|(sum, n)| ((sum / *n as f64) * 10.0).round() as f32 / 10.0)
+        let brew = self.rssi.get(&uuid).filter(|(_, n)| *n > 0);
+        brew.or_else(|| self.rssi_tele.get(&uuid).filter(|(_, n)| *n > 0)).map(|(sum, n)| ((sum / *n as f64) * 10.0).round() as f32 / 10.0)
     }
 
-    /// The same in dBm and whether it is an estimate; only when every reading came in dBm too.
+    /// The mean in dBm and whether it is an estimate, of the readings that came in dBm.
+    /// dBm goes first: one reading in dBm is enough, dBFS is shown only when the call has
+    /// none (the telemetry link has none and does not count next to Brew).
     fn rssi_dbm_mean(&self, uuid: Uuid) -> Option<(f32, bool)> {
-        let n = self.rssi.get(&uuid)?.1;
-        self.rssi_dbm.get(&uuid).filter(|(_, m, _)| *m > 0 && *m == n).map(|(sum, m, est)| (((sum / *m as f64) * 10.0).round() as f32 / 10.0, *est))
+        self.rssi_dbm.get(&uuid).filter(|(_, m, _)| *m > 0).map(|(sum, m, est)| (((sum / *m as f64) * 10.0).round() as f32 / 10.0, *est))
     }
 
     /// Counts one reading for active call `uuid`.
@@ -154,6 +163,13 @@ impl Inner {
             e.1 += 1;
             e.2 |= d.cont || d.typ;
         }
+    }
+
+    /// Counts one reading from the telemetry link for active call `uuid`.
+    fn count_rssi_tele(&mut self, uuid: Uuid, dbfs: f32) {
+        let e = self.rssi_tele.entry(uuid).or_insert((0.0, 0));
+        e.0 += dbfs as f64;
+        e.1 += 1;
     }
 
     /// Drops the tags of records no longer shown.
@@ -275,6 +291,9 @@ impl Monitor {
         if let Some((dbfs, at, dbm)) = i.last_rssi.get(&source).copied() {
             if rec.started_at_ms.saturating_sub(at) <= RSSI_FRESH_MS && !i.rssi.contains_key(&uuid) { i.count_rssi(uuid, dbfs, dbm); }
         }
+        if let Some((dbfs, at)) = i.last_rssi_tele.get(&source).copied() {
+            if rec.started_at_ms.saturating_sub(at) <= RSSI_FRESH_MS && !i.rssi_tele.contains_key(&uuid) { i.count_rssi_tele(uuid, dbfs); }
+        }
         drop(i); self.emit("call_started", serde_json::json!(rec));
     }
     pub async fn call_ended(&self, uuid: Uuid) {
@@ -283,6 +302,7 @@ impl Monitor {
         let dbm = i.rssi_dbm_mean(uuid);
         i.rssi.remove(&uuid);
         i.rssi_dbm.remove(&uuid);
+        i.rssi_tele.remove(&uuid);
         if let Some(mut r) = i.active.remove(&uuid) {
             r.ended_at_ms = Some(now_ms());
             i.calls.push_front(r.clone());
@@ -304,13 +324,24 @@ impl Monitor {
     /// group) during the call's first `RSSI_WINDOW_MS`, and kept for a call it
     /// starts within `RSSI_FRESH_MS`. The mean goes into the call log when the
     /// call ends.
-    pub async fn note_rssi(&self, issi: u32, rssi_dbfs: f32) { self.note_level_at(issi, rssi_dbfs, None, now_ms()).await }
+    ///
+    /// This is the reading of the telemetry link (dBFS only). A station that reports the
+    /// radio on Brew as well sends the same reading there ([`Self::note_level`]); the call
+    /// then takes the readings from Brew alone, whichever of the two arrives first.
+    pub async fn note_rssi(&self, issi: u32, rssi_dbfs: f32) { self.note_rssi_at(issi, rssi_dbfs, now_ms()).await }
 
-    /// [`Self::note_rssi`] with the level in dBm when the station reported it.
+    /// The reading of the Brew link (`SERVICE_RSSI`), with the level in dBm when the station
+    /// reported it. Counted like [`Self::note_rssi`].
     pub async fn note_level(&self, issi: u32, rssi_dbfs: f32, dbm: Option<Dbm>) { self.note_level_at(issi, rssi_dbfs, dbm, now_ms()).await }
 
-    #[cfg(test)]
-    async fn note_rssi_at(&self, issi: u32, rssi_dbfs: f32, at_ms: u64) { self.note_level_at(issi, rssi_dbfs, None, at_ms).await }
+    async fn note_rssi_at(&self, issi: u32, rssi_dbfs: f32, at_ms: u64) {
+        if !rssi_dbfs.is_finite() { return; }
+        let mut i = self.inner.write().await;
+        if i.last_rssi_tele.len() >= MAX_TAGS { i.last_rssi_tele.retain(|_, (_, at)| at_ms.saturating_sub(*at) <= RSSI_FRESH_MS); }
+        i.last_rssi_tele.insert(issi, (rssi_dbfs, at_ms));
+        let calls: Vec<Uuid> = i.active.values().filter(|c| c.source == issi && at_ms.saturating_sub(c.started_at_ms) <= RSSI_WINDOW_MS).map(|c| c.uuid).collect();
+        for uuid in calls { i.count_rssi_tele(uuid, rssi_dbfs); }
+    }
 
     async fn note_level_at(&self, issi: u32, rssi_dbfs: f32, dbm: Option<Dbm>, at_ms: u64) {
         if !rssi_dbfs.is_finite() { return; }
@@ -484,7 +515,7 @@ mod network_tag_tests {
         m.note_level(1, -44.0, dbm(-85.0)).await;
         m.call_started(part, "group", 2, 9, 0).await;
         m.note_level(2, -40.0, dbm(-80.0)).await;
-        m.note_level(2, -44.0, None).await; // the table stopped applying: no half mean
+        m.note_level(2, -44.0, None).await; // the table stopped applying: dBm of the reading that had it
         m.call_started(est, "group", 3, 9, 0).await;
         m.note_level(3, -20.0, Some(Dbm { dbm: -60.0, cont: true, ..Default::default() })).await;
         let live = m.snapshot(0, 0, 0).await;
@@ -493,10 +524,59 @@ mod network_tag_tests {
         let snap = m.snapshot(0, 0, 0).await;
         let tag = |u: Uuid| snap.recent_calls.iter().find(|c| c.uuid == u).unwrap().nets.clone();
         assert_eq!((tag(all).rssi_dbfs, tag(all).rssi_dbm, tag(all).rssi_dbm_est), (Some(-42.0), Some(-82.5), false));
-        assert_eq!((tag(part).rssi_dbfs, tag(part).rssi_dbm), (Some(-42.0), None), "dBFS stays");
+        assert_eq!((tag(part).rssi_dbfs, tag(part).rssi_dbm), (Some(-42.0), Some(-80.0)), "dBm goes first, dBFS is kept next to it");
         assert_eq!((tag(est).rssi_dbm, tag(est).rssi_dbm_est), (Some(-60.0), true));
-        let json = serde_json::to_value(snap.recent_calls.iter().find(|c| c.uuid == part).unwrap()).unwrap();
+        let none = Uuid::new_v4();
+        m.call_started(none, "group", 4, 9, 0).await;
+        m.note_level(4, -44.0, None).await;
+        m.call_ended(none).await;
+        let snap = m.snapshot(0, 0, 0).await;
+        let json = serde_json::to_value(snap.recent_calls.iter().find(|c| c.uuid == none).unwrap()).unwrap();
+        assert_eq!(json["rssi_dbfs"], -44.0, "no reading in dBm: dBFS alone");
         assert!(json.get("rssi_dbm").is_none() && json.get("rssi_dbm_est").is_none(), "nothing new in the record without dBm");
+    }
+
+    /// 2026-12-21, stations with Brew and a telemetry login: the call log showed dBFS only.
+    /// FlowStation sends every reading on both links, on the telemetry link in dBFS only, and
+    /// which of the two arrives first is chance. A call with readings from Brew takes those
+    /// alone; one without takes the telemetry readings as before.
+    #[tokio::test]
+    async fn the_telemetry_copy_of_a_reading_does_not_turn_the_call_log_into_dbfs() {
+        let m = Monitor::new();
+        let dbm = |d: f32| Some(Dbm { dbm: d, ..Default::default() });
+        let (brew_first, tele_first, tele_only, no_table) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        // The reading of the PTT on Brew, then its copy on the telemetry link.
+        m.note_level(1, -40.0, dbm(-80.0)).await;
+        m.note_rssi(1, -40.0).await;
+        m.call_started(brew_first, "group", 1, 9, 0).await;
+        m.note_level(1, -44.0, dbm(-85.0)).await;
+        m.note_rssi(1, -44.0).await;
+        // The other way round, before the call and during it.
+        m.note_rssi(2, -50.0).await;
+        m.note_level(2, -50.0, dbm(-90.0)).await;
+        m.call_started(tele_first, "group", 2, 9, 0).await;
+        m.note_rssi(2, -54.0).await;
+        m.note_rssi(2, -58.0).await; // a reading Brew did not pass on (it sends at most every 2 s)
+        m.note_level(2, -54.0, dbm(-95.0)).await;
+        // A station that reports levels on its telemetry link only.
+        m.note_rssi(3, -60.0).await;
+        m.call_started(tele_only, "group", 3, 9, 0).await;
+        m.note_rssi(3, -64.0).await;
+        // Brew without dBm (no table) next to telemetry: dBFS, from Brew.
+        m.call_started(no_table, "group", 4, 9, 0).await;
+        m.note_rssi(4, -30.0).await;
+        m.note_level(4, -70.0, None).await;
+        let live = m.snapshot(0, 0, 0).await;
+        assert_eq!(live.active_calls.iter().find(|c| c.uuid == tele_first).unwrap().nets.rssi_dbm, Some(-92.5), "while it runs too");
+        for u in [brew_first, tele_first, tele_only, no_table] { m.call_ended(u).await; }
+        let snap = m.snapshot(0, 0, 0).await;
+        let tag = |u: Uuid| { let n = snap.recent_calls.iter().find(|c| c.uuid == u).unwrap().nets.clone(); (n.rssi_dbfs, n.rssi_dbm) };
+        assert_eq!(tag(brew_first), (Some(-42.0), Some(-82.5)));
+        assert_eq!(tag(tele_first), (Some(-52.0), Some(-92.5)), "the order does not matter; the mean is the one of the Brew readings");
+        assert_eq!(tag(tele_only), (Some(-62.0), None), "telemetry alone: dBFS as before");
+        assert_eq!(tag(no_table), (Some(-70.0), None));
+        let i = m.inner.read().await;
+        assert!(i.rssi.is_empty() && i.rssi_dbm.is_empty() && i.rssi_tele.is_empty(), "nothing kept of an ended call");
     }
 
     #[tokio::test]

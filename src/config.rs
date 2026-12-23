@@ -99,6 +99,11 @@ pub struct Config {
     /// `parrot`). Edited live on the Server settings page (no restart).
     #[serde(skip_serializing_if = "ParrotConfig::is_unset")]
     pub parrot: ParrotConfig,
+    /// `[link_announce]`: the telemetry and control addresses stations are
+    /// given at their Brew login (see `link_announce`). Edited live on the
+    /// Server settings page (no restart).
+    #[serde(skip_serializing_if = "crate::link_announce::LinkAnnounceConfig::is_unset")]
+    pub link_announce: crate::link_announce::LinkAnnounceConfig,
     /// `[emergency]`: the text a radio gets when dispatch ends its emergency
     /// (see `emergency`). Edited live on the Server settings page (no restart).
     #[serde(skip_serializing_if = "EmergencyConfig::is_unset")]
@@ -107,6 +112,10 @@ pub struct Config {
     /// `status_msg`). Edited live on the Status page (no restart).
     #[serde(skip_serializing_if = "StatusConfig::is_unset")]
     pub status: StatusConfig,
+    /// `[wap]`: the pages for the browser of a radio (see `wap`). Edited live
+    /// on the WAP page (no restart).
+    #[serde(skip_serializing_if = "crate::wap::WapConfig::is_unset")]
+    pub wap: crate::wap::WapConfig,
     /// `[multi_network]`: other Brew networks this server connects to itself
     /// and bridges talkgroups with (see `netlink`). Edited live from the
     /// dashboard (no restart).
@@ -1602,8 +1611,10 @@ impl Default for Config {
             callsign_db: CallsignDbConfig::default(),
             map: MapConfig::default(),
             parrot: ParrotConfig::default(),
+            link_announce: Default::default(),
             emergency: EmergencyConfig::default(),
             status: StatusConfig::default(),
+            wap: Default::default(),
             multi_network: MultiNetworkConfig::default(),
             coverage: Default::default(),
         }
@@ -1675,6 +1686,8 @@ impl Config {
         validate_group_access(&cfg.group_access)?;
         validate_issi_groups(&cfg.issi_groups, &cfg.group_access)?;
         cfg.status.validate().map_err(|e| anyhow::anyhow!("status: {e}"))?;
+        cfg.wap.validate().map_err(|e| anyhow::anyhow!("wap: {e}"))?;
+        cfg.link_announce.validate().map_err(|e| anyhow::anyhow!("link_announce: {e}"))?;
         Ok(cfg)
     }
 
@@ -1687,6 +1700,8 @@ impl Config {
         validate_group_access(&cfg.group_access)?;
         validate_issi_groups(&cfg.issi_groups, &cfg.group_access)?;
         cfg.status.validate().map_err(|e| anyhow::anyhow!("status: {e}"))?;
+        cfg.wap.validate().map_err(|e| anyhow::anyhow!("wap: {e}"))?;
+        cfg.link_announce.validate().map_err(|e| anyhow::anyhow!("link_announce: {e}"))?;
         Ok(cfg)
     }
 

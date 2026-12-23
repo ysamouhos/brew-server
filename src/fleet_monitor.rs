@@ -30,6 +30,13 @@ use std::{
 
 /// Capability: the station sends `FleetMetrics`.
 pub const METRICS_CAPABILITY: &str = "metrics-v1";
+/// Capability of a station that takes its report interval from the server
+/// (`SetMetricsInterval`).
+pub const INTERVAL_CAPABILITY: &str = "metrics-interval-v1";
+/// Shortest and longest report interval, and the one a station uses by itself.
+pub const REPORT_SECS_MIN: u32 = 5;
+pub const REPORT_SECS_MAX: u32 = 60;
+pub const REPORT_SECS_DEFAULT: u32 = 60;
 /// Finished alarms are kept this long.
 pub const HISTORY_KEEP_MS: u64 = 90 * 24 * 3600 * 1000;
 /// Most points kept per station (7 days at one point per minute).
@@ -136,6 +143,10 @@ impl Rules {
 /// Server settings for graphs, ping and alarms (Server settings, admins).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
+    /// Stations report their values this often (seconds, 5–60), told to them
+    /// over Fleet Control (`metrics-interval-v1`); older stations keep 60.
+    #[serde(default = "d_report")]
+    pub report_secs: u32,
     /// One graph point per this many minutes (1–60).
     #[serde(default = "d_sample")]
     pub sample_min: u32,
@@ -154,6 +165,9 @@ pub struct Settings {
     pub rules: Rules,
 }
 
+fn d_report() -> u32 {
+    REPORT_SECS_DEFAULT
+}
 fn d_sample() -> u32 {
     1
 }
@@ -166,7 +180,7 @@ fn d_ping_min() -> u32 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { sample_min: d_sample(), keep_hours: d_keep(), ping_min: d_ping_min(), show_radios: false, show_calls: false, rules: Rules::default() }
+        Self { report_secs: d_report(), sample_min: d_sample(), keep_hours: d_keep(), ping_min: d_ping_min(), show_radios: false, show_calls: false, rules: Rules::default() }
     }
 }
 
@@ -180,6 +194,9 @@ impl Settings {
 
     /// Checks every value; the text says what is wrong.
     pub fn validate(&self) -> Result<(), String> {
+        if !(REPORT_SECS_MIN..=REPORT_SECS_MAX).contains(&self.report_secs) {
+            return Err(format!("Report interval: {REPORT_SECS_MIN} to {REPORT_SECS_MAX} s"));
+        }
         if !(1..=60).contains(&self.sample_min) {
             return Err("Sample interval: 1 to 60 min".into());
         }
@@ -994,6 +1011,45 @@ pub async fn api_ack(
     axum::Json(serde_json::json!({"ok": true, "acknowledged": n})).into_response()
 }
 
+/// Tells station `id` the report interval set here (`metrics-interval-v1`).
+/// Nothing is sent to a station that does not list the capability or has
+/// Fleet Control off: it keeps one report a minute.
+pub fn send_report_interval(state: &std::sync::Arc<crate::state::AppState>, id: &str) {
+    let can = state.fleet.lock().unwrap_or_else(|e| e.into_inner()).get(id).is_some_and(|s| s.capabilities.iter().any(|c| c == INTERVAL_CAPABILITY));
+    if !can {
+        return;
+    }
+    let secs = state.fleet_monitor.lock().unwrap_or_else(|e| e.into_inner()).settings().report_secs;
+    let (state, id) = (state.clone(), id.to_owned());
+    tokio::spawn(async move {
+        use crate::control::{ControlCommand, ControlResponse};
+        match crate::control::send_command(&state, &id, ControlCommand::SetMetricsInterval { handle: 0, secs }).await {
+            Ok(Some(ControlResponse::CommandResult { ok: true, .. })) => tracing::info!(bts = %id, secs, "report interval sent to the station"),
+            Ok(Some(ControlResponse::CommandResult { code, message, .. })) => tracing::warn!(bts = %id, secs, %code, %message, "the station did not take the report interval"),
+            Ok(_) => tracing::warn!(bts = %id, secs, "unexpected answer to the report interval"),
+            Err(e) => tracing::warn!(bts = %id, secs, error = ?e, "the report interval did not reach the station"),
+        }
+    });
+}
+
+/// Takes new settings. A changed report interval goes to every connected
+/// station that can take it at once.
+pub fn apply_settings(state: &std::sync::Arc<crate::state::AppState>, req: Settings, user: Option<&str>, now_ms: u64) -> Result<(), String> {
+    let report_changed = {
+        let mut mon = state.fleet_monitor.lock().unwrap_or_else(|e| e.into_inner());
+        let before = mon.settings().report_secs;
+        mon.set_settings(req, user, now_ms)?;
+        mon.settings().report_secs != before
+    };
+    if report_changed {
+        let ids: Vec<String> = state.fleet.lock().unwrap_or_else(|e| e.into_inner()).stations().into_iter().filter(|s| s.online).map(|s| s.id).collect();
+        for id in ids {
+            send_report_interval(state, &id);
+        }
+    }
+    Ok(())
+}
+
 /// `POST /api/fleet/monitor/settings` (admins): graphs, ping and alarm rules.
 pub async fn api_settings(
     axum::extract::State(state): axum::extract::State<std::sync::Arc<crate::state::AppState>>,
@@ -1006,8 +1062,7 @@ pub async fn api_settings(
         return (axum::http::StatusCode::FORBIDDEN, "Admins only").into_response();
     }
     let now = crate::fleet::now_ms();
-    let res = state.fleet_monitor.lock().unwrap_or_else(|e| e.into_inner()).set_settings(req, a.user.as_deref(), now);
-    match res {
+    match apply_settings(&state, req, a.user.as_deref(), now) {
         Ok(()) => {
             let who = a.user.clone();
             state.fleet.lock().unwrap_or_else(|e| e.into_inner()).log_station("", who.as_deref(), "settings", |_| "Graph, ping and alarm settings changed".to_owned(), now, &|_| None);
@@ -1047,6 +1102,18 @@ mod tests {
         // An old file without the section gets the defaults.
         let f: AlarmFile = serde_json::from_str("{}").unwrap();
         assert_eq!(f.settings, s);
+    }
+
+    #[test]
+    fn report_interval_defaults_to_a_minute_and_is_checked() {
+        assert_eq!(Settings::default().report_secs, 60);
+        // Settings stored before the field existed load with the default.
+        let old: Settings = serde_json::from_str(r#"{"sample_min":2,"keep_hours":24,"ping_min":5}"#).unwrap();
+        assert_eq!((old.report_secs, old.sample_min), (60, 2));
+        for (secs, ok) in [(4, false), (5, true), (10, true), (15, true), (20, true), (30, true), (45, true), (60, true), (61, false), (0, false)] {
+            let s = Settings { report_secs: secs, ..Settings::default() };
+            assert_eq!(s.validate().is_ok(), ok, "{secs} s");
+        }
     }
 
     #[test]

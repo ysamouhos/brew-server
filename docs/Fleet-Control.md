@@ -73,6 +73,7 @@ listed its capability.
 | `update-live-v1` | `StartUpdate` with `source` (live update, radio kept on; section 8.6) | 2 |
 | `maintenance-v1` | `SetMaintenance` (red banner on the station's dashboard; section 9.1) | 3 |
 | `restart-v1` | `RestartStation` (service restart or system reboot; section 9.2) | 3 |
+| `metrics-interval-v1` | `SetMetricsInterval` (how often `FleetMetrics` are sent; section 12.6) | 7 |
 
 Later phases add for example `config-v1`.
 
@@ -765,7 +766,8 @@ cancels bulk changes. The confirmation window is an admin setting.
 ### 12.1 Metrics from the station
 
 A station with `metrics-v1` sends, without being asked, 5 s after the connect
-(or after its switch went on) and then every 60 s:
+(or after its switch went on) and then every 60 s, or as often as the server
+asked for (section 12.6):
 
 ```json
 {"FleetMetrics": {"interval_secs": 60, "cpu_pct": 17.4, "cpu_temp_c": 52.1,
@@ -854,7 +856,7 @@ written on every change) and `<storage>.fleet-metrics` (graphs; written every
 | --- | --- | --- | --- |
 | `GET /api/fleet/graph?id=&hours=` | visibility | | points `{t, c, ct, s: {cell: °C}, r, k}` and pings `{t, ms}` from `hours` back (default: whole keep time), settings, limits, active alarms of the station |
 | `POST /api/fleet/alarms/ack` | management | `{id}`, `{}` (all), `{"events": false}` (all condition alarms) or `{"events": true}` (all change log ALARMs) | acknowledge |
-| `POST /api/fleet/monitor/settings` | admin | `{sample_min, keep_hours, ping_min, show_radios, show_calls, rules: {offline, sdr_error, cpu_temp, sdr_temp, cpu_load, ping, events: {enabled, severity: "alarm"\|"warning", threshold, minutes}}}` | settings; 400 with the reason when a value is out of range |
+| `POST /api/fleet/monitor/settings` | admin | `{report_secs, sample_min, keep_hours, ping_min, show_radios, show_calls, rules: {offline, sdr_error, cpu_temp, sdr_temp, cpu_load, ping, events: {enabled, severity: "alarm"\|"warning", threshold, minutes}}}` | settings; 400 with the reason when a value is out of range |
 
 `GET /api/fleet` also gives `alarms: {active, history, settings, latest}`
 (`latest`: last report per station with `cpu_pct`, `cpu_temp_c`, `sdr`,
@@ -867,3 +869,27 @@ while the switch is on, so older servers never see it. A server older than
 phase 7 would drop it as an unknown response (warning in its log). A station
 without `metrics-v1` keeps working; its graphs come from telemetry, or stay
 empty. Code: `src/fleet_monitor.rs`.
+
+### 12.6 Report interval (`metrics-interval-v1`)
+
+The server says how often stations report. *Report interval (s)* in Server
+settings, *Graphs and alarms*: 5 to 60, default 60, one value for all
+stations (`report_secs` in the settings).
+
+```json
+{"SetMetricsInterval": {"handle": 12, "secs": 15}}
+```
+
+Answered with `CommandResult`: `ok`, `bad_value` (outside 5 to 60, nothing
+changes) or `fleet_control_off`. The station sends its next report within
+`secs` and then every `secs`; `FleetMetrics.interval_secs` carries the
+interval in use. The value holds for this control connection: a new
+connection starts at 60 s again, and a station that is never told keeps 60 s.
+
+The server sends the command after every `StationHello` with the switch on
+that lists `metrics-interval-v1` (the default too), and to every such station
+that is connected when the setting changes. A station without the capability
+is sent nothing and keeps one report a minute. Several reports within one
+sample interval are combined into one graph point (CPU load: mean,
+temperatures and counts: highest); alarm times go by the clock, not by the
+number of reports.

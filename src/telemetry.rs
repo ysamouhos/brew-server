@@ -1956,6 +1956,45 @@ mod roaming_tests {
         assert!(!detach(&state, "1000001", new).await, "nothing left to remove");
     }
 
+    /// A station with Brew and a telemetry login (FlowStation sends every level on both: on Brew
+    /// with dBm, on the telemetry link in dBFS only, with a one-point reference as extra fields
+    /// this server does not read): the call log keeps the mean in dBm, whichever link is first.
+    #[tokio::test]
+    async fn a_station_on_brew_and_telemetry_keeps_dbm_in_the_call_log() {
+        use crate::protocol;
+        let state = AppState::for_test();
+        let (tx, _brew_rx) = tokio::sync::mpsc::unbounded_channel();
+        let bs = uuid::Uuid::new_v4();
+        state.inner.write().await.clients.insert(bs, crate::state::Client { tx, mode: crate::state::ClientMode::Basestation, version: protocol::ConnVersion::V0, version_announced: true, remote_addr: None, connected_at_ms: 0, username: Some("8100001".into()) });
+        attach(&state, "8100001", None).await;
+        let brew = |issi: u32, dbfs: f32, dbm: f32| protocol::build_service(protocol::SERVICE_RSSI, &format!(r#"{{"issi":{issi},"rssi_dbfs":{dbfs:.1},"rssi_dbm":{dbm:.1}}}"#));
+        let tele = |issi: u32, dbfs: f32| serde_json::to_vec(&serde_json::json!({"MsRssi": {"issi": issi, "rssi_dbfs": dbfs, "rssi_dbm": dbfs - 50.0, "rssi_dbm_mode": "one-point-reference", "rssi_offset_db": -50.0}})).unwrap();
+        for issi in [2_228_282u32, 2_228_604] {
+            crate::router::handle_packet(state.clone(), bs, protocol::build_subscriber_message(protocol::SUB_REGISTER, issi, &[7701])).await;
+        }
+        // Brew first.
+        let a = uuid::Uuid::new_v4();
+        crate::router::handle_packet(state.clone(), bs, brew(2_228_282, -16.0, -76.0)).await;
+        handle_event(&state, "8100001", &tele(2_228_282, -16.0)).await;
+        crate::router::handle_packet(state.clone(), bs, protocol::build_group_tx(&a, 2_228_282, 7701, 0)).await;
+        handle_event(&state, "8100001", &tele(2_228_282, -18.0)).await;
+        crate::router::handle_packet(state.clone(), bs, brew(2_228_282, -18.0, -78.0)).await;
+        crate::router::handle_packet(state.clone(), bs, protocol::build_call_cause(protocol::CALL_GROUP_IDLE, &a, 0)).await;
+        // Telemetry first.
+        let b = uuid::Uuid::new_v4();
+        handle_event(&state, "8100001", &tele(2_228_604, -12.0)).await;
+        crate::router::handle_packet(state.clone(), bs, brew(2_228_604, -12.0, -72.0)).await;
+        crate::router::handle_packet(state.clone(), bs, protocol::build_group_tx(&b, 2_228_604, 7701, 0)).await;
+        crate::router::handle_packet(state.clone(), bs, protocol::build_call_cause(protocol::CALL_GROUP_IDLE, &b, 0)).await;
+
+        let snap = state.monitor.snapshot(0, 0, 0).await;
+        let tag = |u: uuid::Uuid| { let n = &snap.recent_calls.iter().find(|c| c.uuid == u).expect("call in the log").nets; (n.rssi_dbfs, n.rssi_dbm) };
+        assert_eq!(tag(a), (Some(-17.0), Some(-77.0)));
+        assert_eq!(tag(b), (Some(-12.0), Some(-72.0)));
+        // The radio list is as before: the Brew reading in dBm.
+        assert_eq!(state.telemetry.read().await.stations["8100001"].ms_rssi.get(&2_228_282), Some(&-18.0), "the telemetry reading is still kept for the station");
+    }
+
     /// A visitor's (V)ASSI is drawn under its home ISSI on the map, with its track.
     #[tokio::test]
     async fn a_visitor_is_drawn_under_its_home_issi() {

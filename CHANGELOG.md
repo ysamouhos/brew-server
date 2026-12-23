@@ -2,6 +2,64 @@
 
 All notable changes to brew-server, newest first.
 
+Version 2.0.12 (WAP pages for the radios) changes:
+
+- **WAP pages:** radios with a WAP browser can open a menu of this server:
+  stations, registered radios, positions (age, distance and direction), own
+  pages and links to web sites. The station loads the pages with its Brew
+  login from `/brew/wap/`, on the port of the Brew login; without a login
+  there is no page. Needs Bost FlowStation v0.8.22 or newer, set to *Brew
+  server* on its *WAP/Packet data* page.
+- **New page WAP** under Integrations (admins): add, rename, sort and hide
+  menu entries, type or upload HTML pages, and a preview of what a radio sees.
+- **Rights per entry:** open for all radios or only for listed ISSIs.
+  *Positions* is closed until you open it.
+- **Fleet Control:** the config form of a station has a card *WAP / packet
+  data*: gateway on or off, a list to choose the page on the radios (status
+  page, Brew server or Custom URL) and the web address. The choice needs Bost
+  FlowStation v0.8.22 or newer.
+- In the config file: `[wap]` and `[[wap.items]]`. See docs/WAP.md.
+
+Version 2.0.11 (automatic station set-up, report interval set by the server) changes:
+
+- **Automatic station set-up (`link-announce`):** the answer to a station's
+  Brew login can tell it the address and port of the telemetry and the
+  control listener, so only the Brew server has to be entered on the station.
+  New card on the Server settings page: per link a switch, the address and
+  the port, applied at once without a restart (`[link_announce]`). Only
+  logins that are switched on for that link on the Accounts page, with the
+  same password as on Brew, get the address; every other station is told not
+  to try. Always `wss://`. Off until switched on; stations and servers
+  without the feature work as before.
+- **Report interval (`metrics-interval-v1`):** *Graphs and alarms* has a new
+  field *Report interval (s)*, 5 to 60, default 60. The server tells every
+  station with Fleet Control on how often to send its values, at once and
+  whenever it connects. Stations that cannot take it keep one report a
+  minute.
+- **Server settings, Graphs and alarms:** every number field says what it
+  does, next to the field.
+- **Fix, Automatic station set-up:** a switch or a field changed on the
+  card stays as entered until it is saved. It went back to the saved value
+  whenever the page redrew itself, for example at a tap on a "?". *Changed,
+  not saved yet* shows next to Save.
+- **Automatic station set-up, proposed address:** while no address is saved,
+  the card fills in `telemetry.` and `control.` in front of the domain the
+  dashboard is opened at (opened at `brew.example.org`: `telemetry.example.org`
+  and `control.example.org`), marked as a proposal. Change it if your names
+  differ; nothing is sent to stations before it is saved. No proposal when
+  the dashboard is opened by IP address.
+
+Version 2.0.10 (call log: dBm on stations with telemetry) changes:
+
+- **Calls, RSSI in dBm:** a station on Brew *and* telemetry sends every
+  level on both links, on the telemetry link in dBFS only. The call log
+  mixed the two, so *Recent calls* showed dBFS although the station reports
+  dBm (the radio list was right). A call now takes the readings from Brew
+  alone when it has any, whichever link is first; a station that reports
+  levels on telemetry only is listed in dBFS as before. dBm goes first: a
+  call is listed in dBm as soon as one of its readings came in dBm, in dBFS
+  only when none did.
+
 Version 2.0.9 (TBS marker in dark blue, software update progress, build warnings) changes:
 
 - **Map, TBS marker:** a TBS online is dark blue next to the Basestation's
