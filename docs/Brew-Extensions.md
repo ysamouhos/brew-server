@@ -1475,6 +1475,61 @@ depends on it, and a Basestation that does not know it loses nothing. Unknown
 fields are ignored. A server that is stopped in another way (`docker restart`,
 `systemctl restart`, a crash) sends nothing.
 
+## 12n. Telemetry and control addresses at the Brew login (`link-announce`)
+
+A Basestation needs three connections to a server: Brew, telemetry and
+control. With this extension it only needs the Brew server entered: the
+answer to its Brew login says where the other two listeners are. No address
+is built into the station.
+
+The server offers `link-announce` in `X-Brew-Extensions` of the `101` answer
+to a Basestation login. In the same answer it sends, per link, at most one
+header:
+
+| Header | Value | Meaning |
+|---|---|---|
+| `X-Brew-Telemetry`, `X-Brew-Control` | `wss://<host>:<port>/` | the listener for this login; always `wss` |
+| | `denied` | this login is not released for that link |
+| | (no header) | the server does not announce the link: its listener is off, or the admin left the announcement off |
+
+The address is the one the admin entered for stations to reach the listener
+from outside (`[link_announce]`, Server settings, *Automatic station
+set-up*); `listen` is only the bind address. The announcement is off until
+the admin switches it on.
+
+**Released.** A login gets the address when the listener is on, its
+announcement is on, and the login's name is in that listener's login list
+with the same password as in the Brew list, or the listener asks for no
+login. A name that is in the list with another password is not released (the
+listener would refuse the Brew password). A Brew login without a name
+(server without `[auth]`) is released only for a listener that asks for no
+login. Nothing else changes on the server: the three login lists stay
+separate, each listener checks its own list (HTTP Basic) and refuses a wrong
+login with `401`.
+
+**Basestation.** A link set to automatic:
+
+- follows an announcement only when it came on the login of its current
+  primary Brew server (same host, port and username), that connection uses
+  TLS and has a username and a password;
+- takes only `wss://host[:port]/` (no user info, path `/`, no query);
+  anything else counts as no announcement;
+- connects there with HTTP Basic, username and password of its Brew login;
+- `denied`: does not connect and does not try again until its next Brew
+  login. A `401` from the announced address is treated the same way;
+- no announcement (a server without the extension, or the announcement is
+  off): does not connect and asks for the address to be entered by hand;
+- every Brew login replaces the announcement. While the Brew connection is
+  down, the links to the last announced addresses stay up.
+
+A link set to manual ignores the announcement. So a release changed on the
+server reaches a station at its next Brew login.
+
+**Backward compatibility.** A Basestation that does not know the extension
+ignores its name and the two headers. Towards a server without it (TetraPack,
+Brandmeister, an older brew-server) nothing is announced and the station's
+links work as entered by hand. Terminals are not sent the headers.
+
 ## 12c. Fleet Control (`fleet-control`)
 
 Not a Brew message type. A server that offers `fleet-control` lets

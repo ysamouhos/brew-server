@@ -59,6 +59,11 @@ pub enum ControlCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<crate::fleet_update::LiveSource>,
     },
+    /// Fleet Control (`metrics-interval-v1`): the station sends its
+    /// `FleetMetrics` every `secs` seconds (5 to 60) from now on, on this
+    /// connection; answered with `CommandResult` (`ok`, `bad_value`,
+    /// `fleet_control_off`). A station that is never told keeps 60 s.
+    SetMetricsInterval { #[serde(default)] handle: u32, secs: u32 },
     /// Fleet Control (`maintenance-v1`): maintenance flag on the station
     /// (red banner on every page of its dashboard) for `minutes`; answered
     /// with `CommandResult`.
@@ -146,6 +151,7 @@ impl ControlCommand {
             Self::SendSds { handle, .. } | Self::SendRawSdsType4 { handle, .. }
             | Self::CommandA { handle, .. } | Self::TestCmdB { handle, .. }
             | Self::FleetPing { handle } | Self::CheckUpdate { handle }
+            | Self::SetMetricsInterval { handle, .. }
             | Self::StartUpdate { handle, .. } | Self::SetMaintenance { handle, .. }
             | Self::RestartStation { handle, .. } | Self::SetRfStandby { handle, .. } | Self::GetConfig { handle }
             | Self::SetConfig { handle, .. } | Self::ConfirmConfig { handle }
@@ -233,7 +239,8 @@ pub enum ControlResponse {
         #[serde(default)]
         message: String,
     },
-    /// Fleet Control (`metrics-v1`): load and temperatures, every minute.
+    /// Fleet Control (`metrics-v1`): load and temperatures, every minute, or
+    /// as often as `SetMetricsInterval` asked for (`interval_secs`).
     FleetMetrics {
         #[serde(default)]
         interval_secs: u32,
@@ -339,6 +346,7 @@ pub async fn send_command(state: &Arc<AppState>, bts_id: &str, mut command: Cont
         ControlCommand::SendSds { handle, .. } | ControlCommand::SendRawSdsType4 { handle, .. }
         | ControlCommand::CommandA { handle, .. } | ControlCommand::TestCmdB { handle, .. }
         | ControlCommand::FleetPing { handle } | ControlCommand::CheckUpdate { handle }
+        | ControlCommand::SetMetricsInterval { handle, .. }
         | ControlCommand::StartUpdate { handle, .. } | ControlCommand::SetMaintenance { handle, .. }
         | ControlCommand::RestartStation { handle, .. } | ControlCommand::SetRfStandby { handle, .. } | ControlCommand::GetConfig { handle }
         | ControlCommand::SetConfig { handle, .. } | ControlCommand::ConfirmConfig { handle }
@@ -364,6 +372,7 @@ pub async fn send_command(state: &Arc<AppState>, bts_id: &str, mut command: Cont
             command,
             ControlCommand::SendSds { .. } | ControlCommand::CommandA { .. } | ControlCommand::FleetPing { .. }
                 | ControlCommand::CheckUpdate { .. } | ControlCommand::StartUpdate { .. }
+                | ControlCommand::SetMetricsInterval { .. }
                 | ControlCommand::SetMaintenance { .. } | ControlCommand::RestartStation { .. } | ControlCommand::SetRfStandby { .. }
                 | ControlCommand::GetConfig { .. } | ControlCommand::SetConfig { .. }
                 | ControlCommand::ConfirmConfig { .. } | ControlCommand::RollbackConfig { .. }
@@ -499,6 +508,8 @@ async fn handle_response(state: &Arc<AppState>, id: &str, data: &[u8]) {
         }
         if *fleet_control {
             crate::fleet_config::after_hello(state, id, config_hash.clone(), *config_pending);
+            // A new connection starts at one report a minute: say what is set here.
+            crate::fleet_monitor::send_report_interval(state, id);
         }
         return;
     }
@@ -667,6 +678,114 @@ mod tests {
         }
         assert_eq!(total, 25);
         assert!(mon.graph("stranger", 0).0.is_empty(), "not in Fleet Control: no graph");
+    }
+
+    /// The next frame the server sent to a station, if any within a moment.
+    async fn next_frame(rx: &mut mpsc::UnboundedReceiver<Vec<u8>>) -> Option<serde_json::Value> {
+        tokio::time::timeout(Duration::from_millis(200), rx.recv()).await.ok().flatten().map(|f| serde_json::from_slice(&f).unwrap())
+    }
+
+    fn hello_with(id: &str, on: bool, caps: &[&str]) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({"StationHello": {"protocol": 1, "version": "v1", "brew_login": id, "mcc": 232, "mnc": 20, "fleet_control": on, "capabilities": caps}})).unwrap()
+    }
+
+    #[test]
+    fn report_interval_wire_shape_matches_flowstation() {
+        let json = ControlCommand::SetMetricsInterval { handle: 7, secs: 15 }.to_wire_json();
+        assert_eq!(json, serde_json::json!({"SetMetricsInterval": {"handle": 7, "secs": 15}}));
+    }
+
+    /// `metrics-interval-v1`: 10 stations say hello. The ones that list the
+    /// capability are told the interval set here, also the default; an older
+    /// station and one with Fleet Control off are sent nothing.
+    #[tokio::test]
+    async fn report_interval_goes_only_to_stations_that_can_take_it() {
+        for secs in [5u32, 10, 15, 20, 30, 45, 60] {
+            let state = test_state();
+            {
+                let mut mon = state.fleet_monitor.lock().unwrap();
+                let s = crate::fleet_monitor::Settings { report_secs: secs, ..mon.settings().clone() };
+                mon.set_settings(s, None, 1).unwrap();
+            }
+            for i in 1..=10 {
+                let id = format!("bs{i}");
+                let mut rx = attach_test_session(&state, &id).await;
+                let (on, caps): (bool, &[&str]) = match i {
+                    1..=6 => (true, &["fleet-v1", "metrics-v1", "metrics-interval-v1"]),
+                    7..=8 => (true, &["fleet-v1", "metrics-v1"]),
+                    _ => (false, &["fleet-v1", "metrics-v1", "metrics-interval-v1"]),
+                };
+                deliver_test_response(&state, &id, &hello_with(&id, on, caps)).await;
+                let frame = next_frame(&mut rx).await;
+                if i <= 6 {
+                    let v = frame.unwrap_or_else(|| panic!("bs{i} at {secs} s: no interval sent"));
+                    assert_eq!(v["SetMetricsInterval"]["secs"], secs, "bs{i}");
+                    assert!(v["SetMetricsInterval"]["handle"].is_u64(), "the answer is matched by its handle");
+                } else {
+                    assert!(frame.is_none(), "bs{i} must not be sent anything: {frame:?}");
+                }
+            }
+        }
+    }
+
+    /// Changing the setting tells every connected station that can take it,
+    /// once; saving the settings without changing the interval sends nothing.
+    #[tokio::test]
+    async fn a_changed_report_interval_reaches_the_connected_stations_at_once() {
+        let state = test_state();
+        let mut new = attach_test_session(&state, "new").await;
+        let mut old = attach_test_session(&state, "old").await;
+        let mut gone = attach_test_session(&state, "gone").await;
+        deliver_test_response(&state, "new", &hello_with("new", true, &["fleet-v1", "metrics-interval-v1"])).await;
+        deliver_test_response(&state, "old", &hello_with("old", true, &["fleet-v1", "metrics-v1"])).await;
+        deliver_test_response(&state, "gone", &hello_with("gone", true, &["fleet-v1", "metrics-interval-v1"])).await;
+        assert_eq!(next_frame(&mut new).await.unwrap()["SetMetricsInterval"]["secs"], 60, "the default is said too");
+        assert_eq!(next_frame(&mut gone).await.unwrap()["SetMetricsInterval"]["secs"], 60);
+        state.fleet.lock().unwrap().set_online("gone", false, 5);
+
+        let settings = |secs: u32| crate::fleet_monitor::Settings { report_secs: secs, ..state.fleet_monitor.lock().unwrap().settings().clone() };
+        crate::fleet_monitor::apply_settings(&state, settings(10), Some("admin"), 10).unwrap();
+        assert_eq!(next_frame(&mut new).await.unwrap()["SetMetricsInterval"]["secs"], 10);
+        assert!(next_frame(&mut old).await.is_none(), "an older station keeps its minute");
+        assert!(next_frame(&mut gone).await.is_none(), "not connected: it is told at its next hello");
+
+        // Another setting changed, the interval the same: nothing is sent.
+        let mut s = settings(10);
+        s.keep_hours = 12;
+        crate::fleet_monitor::apply_settings(&state, s, Some("admin"), 11).unwrap();
+        assert!(next_frame(&mut new).await.is_none());
+
+        // Out of range: refused, nothing sent, the old value stays.
+        for bad in [0u32, 4, 61, 3600] {
+            assert!(crate::fleet_monitor::apply_settings(&state, settings(bad), Some("admin"), 12).is_err(), "{bad}");
+        }
+        assert!(next_frame(&mut new).await.is_none());
+        assert_eq!(state.fleet_monitor.lock().unwrap().settings().report_secs, 10);
+    }
+
+    /// Reports that come more often than once a minute fill the same graph
+    /// point; nothing else on the server counts reports.
+    #[tokio::test]
+    async fn fast_reports_from_ten_stations_fill_one_graph_point_each() {
+        let state = test_state();
+        for i in 1..=10 {
+            let id = format!("bs{i}");
+            let _rx = attach_test_session(&state, &id).await;
+            deliver_test_response(&state, &id, &hello_with(&id, true, &["fleet-v1", "metrics-v1"])).await;
+            let radios = 25 / 10 + u32::from(i <= 25 % 10);
+            for n in 0..6 {
+                let m = serde_json::json!({"FleetMetrics": {"interval_secs": 10, "cpu_pct": 10.0 + n as f32, "cpu_temp_c": 50.0 + n as f32, "cells": [{"cell": 0, "rf": "online", "sdr_temp_c": 40.0}], "radios": radios, "calls": 1, "health": "ok"}});
+                deliver_test_response(&state, &id, &serde_json::to_vec(&m).unwrap()).await;
+            }
+        }
+        let mon = state.fleet_monitor.lock().unwrap();
+        let mut total = 0;
+        for i in 1..=10 {
+            let (pts, _) = mon.graph(&format!("bs{i}"), 0);
+            assert!(pts.len() <= 2, "six reports within a minute make one point (two across a minute change): {}", pts.len());
+            total += pts.last().unwrap().r.unwrap();
+        }
+        assert_eq!(total, 25);
     }
 
     #[tokio::test]

@@ -29,6 +29,7 @@ mod handover;
 mod ha;
 mod ha_repl;
 mod map_track;
+mod link_announce;
 mod parrot;
 mod dgna_registry;
 mod monitor;

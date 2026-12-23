@@ -442,9 +442,12 @@ async fn brew_session_endpoint(
 /// `fleet-control` while the control channel is on (Fleet Control runs over it,
 /// and the station shows its switch even before its channel is set up), and
 /// `dgna-report` with it (the reports come over the control channel; listed
-/// here so the station shows it under Server features).
+/// here so the station shows it under Server features). `link-announce`
+/// always: the answer says where the telemetry and control listeners are.
 fn brew_offer(mni_on: bool, control_on: bool) -> String {
-    let mut offer = crate::carriers::EXTENSIONS.to_owned();
+    // `link-announce`: this answer can carry the telemetry and control
+    // addresses for the login (see `link_announce`).
+    let mut offer = format!("{}, {}", crate::carriers::EXTENSIONS, crate::link_announce::CAPABILITY);
     if mni_on { offer = format!("{offer}, {}", crate::visitors::CAPABILITY); }
     if control_on { offer = format!("{offer}, {}, {}", crate::fleet::CAPABILITY, crate::dgna_registry::CAPABILITY); }
     offer
@@ -475,6 +478,17 @@ fn fleet_control_offered_only_with_the_control_channel() {
     assert!(!brew_offer(true, false).contains("dgna-report"));
 }
 
+#[cfg(test)]
+#[test]
+fn a_basestation_is_always_offered_link_announce() {
+    for (mni, control) in [(false, false), (true, false), (false, true), (true, true)] {
+        let offer = brew_offer(mni, control);
+        assert!(offer.split(',').any(|e| e.trim() == "link-announce"), "{offer}");
+        assert!(offer.starts_with(crate::carriers::EXTENSIONS), "the older names keep their place: {offer}");
+    }
+    assert!(!terminal_offer(true).contains("link-announce"), "terminals have no telemetry or control link");
+}
+
 async fn upgrade_from_parts(state: Arc<AppState>, parts: &mut axum::http::request::Parts, mode: ClientMode, seed_version: Option<ConnVersion>, remote_addr: SocketAddr, username: Option<String>) -> Response {
     // Decided on the upgrade's own headers, which every brew-server that
     // speaks it sends whether or not [auth] put a discovery GET in between.
@@ -497,6 +511,12 @@ async fn upgrade_from_parts(state: Arc<AppState>, parts: &mut axum::http::reques
             let protocol = state.config.websocket_subprotocol.clone();
             let state_mn_enabled = state.networks.read().map(|c| c.enabled && !c.networks.is_empty()).unwrap_or(false);
             let control_on = state.config.control.enabled;
+            // Where this login finds the telemetry and control listeners
+            // (`link-announce`); taken now, the login moves into the session.
+            let mut link_headers = axum::http::HeaderMap::new();
+            if mode == ClientMode::Basestation {
+                crate::link_announce::add_headers(&state, username.as_deref(), &mut link_headers);
+            }
             let mut response = ws.protocols([protocol])
                 .on_upgrade(move |socket| client_session(state, socket, mode, seed_version, remote_addr, username, fed_neighbour, console, agent))
                 .into_response();
@@ -508,6 +528,7 @@ async fn upgrade_from_parts(state: Arc<AppState>, parts: &mut axum::http::reques
                 let mni_on = state_mn_enabled;
                 let offer = brew_offer(mni_on, control_on);
                 if let Ok(v) = HeaderValue::from_str(&offer) { response.headers_mut().insert(crate::carriers::X_BREW_EXTENSIONS, v); }
+                response.headers_mut().extend(link_headers);
             } else if mode == ClientMode::Terminal {
                 // A terminal app can ask for its group access (`group-access`,
                 // docs/Brew-Extensions.md 12.3) and, while Multi Network is
@@ -832,13 +853,57 @@ mod tests {
 
         // FlowStation upgrades without any X-Brew header: a Basestation.
         let (_bs, resp) = upgrade(None).await.unwrap();
-        assert_eq!(resp.headers()["X-Brew-Extensions"], "bts-info, handover-v1, ms-cell, ms-moved, ms-reselection, call-restore, call-handoff, cell-directory, group-access, issi-check, group-sds, rssi-dbm, sds-time, emergency-end, status-msg, ms-disable, server-notice");
+        assert_eq!(resp.headers()["X-Brew-Extensions"], "bts-info, handover-v1, ms-cell, ms-moved, ms-reselection, call-restore, call-handoff, cell-directory, group-access, issi-check, group-sds, rssi-dbm, sds-time, emergency-end, status-msg, ms-disable, server-notice, link-announce");
+        // Nothing is announced until the admin switches it on.
+        assert!(!resp.headers().contains_key("X-Brew-Telemetry") && !resp.headers().contains_key("X-Brew-Control"));
         let (_peer, resp) = upgrade(Some("Peer")).await.unwrap();
         assert!(!resp.headers().contains_key("X-Brew-Extensions"));
         // A Terminal (an app) gets `group-access` and `emergency-clear`; a
         // Basestation never gets `emergency-clear`.
         let (_terminal, resp) = upgrade(Some("Terminal")).await.unwrap();
         assert_eq!(resp.headers()["X-Brew-Extensions"], "group-access, emergency-clear, status-msg");
+    }
+
+    /// `link-announce`: the answer to a Basestation's Brew login carries the
+    /// telemetry and control addresses; a terminal and a server link get none.
+    #[tokio::test]
+    async fn basestation_upgrade_carries_the_link_addresses() {
+        use super::{brew_discovery, get, AppState, SocketAddr};
+        use std::sync::Arc;
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut c = crate::config::Config::default();
+        c.storage.enabled = false;
+        c.sms_center.enabled = false;
+        c.telemetry.enabled = true;
+        c.control.enabled = true;
+        // Control asks for a login; this server has no [auth], so the Brew login has no name.
+        c.control.users.insert("1000001".into(), "pw".into());
+        c.link_announce.telemetry = crate::link_announce::LinkConfig { enabled: true, host: "brew.example.org".into(), port: 0 };
+        c.link_announce.control = crate::link_announce::LinkConfig { enabled: true, host: "brew.example.org".into(), port: 8443 };
+        let state = Arc::new(AppState::new(c, "test.toml".into()).0);
+        let app = axum::Router::new().route("/brew", get(brew_discovery)).with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await
+        });
+        let upgrade = |mode: Option<&'static str>| {
+            let mut request = format!("ws://{addr}/brew").into_client_request().unwrap();
+            if let Some(mode) = mode { request.headers_mut().insert("X-Brew-Mode", mode.parse().unwrap()); }
+            tokio_tungstenite::connect_async(request)
+        };
+        let (_bs, resp) = upgrade(None).await.unwrap();
+        assert_eq!(resp.headers()["X-Brew-Telemetry"], "wss://brew.example.org:9001/", "the telemetry listener asks for no login");
+        assert_eq!(resp.headers()["X-Brew-Control"], "denied", "control needs a login this station does not have");
+        for mode in ["Terminal", "Peer"] {
+            let (_c, resp) = upgrade(Some(mode)).await.unwrap();
+            assert!(!resp.headers().contains_key("X-Brew-Telemetry") && !resp.headers().contains_key("X-Brew-Control"), "{mode}");
+        }
+        // Switched off on the dashboard: the next login gets no header.
+        state.link_announce.write().unwrap().telemetry.enabled = false;
+        let (_bs, resp) = upgrade(None).await.unwrap();
+        assert!(!resp.headers().contains_key("X-Brew-Telemetry"));
+        assert_eq!(resp.headers()["X-Brew-Control"], "denied");
     }
 
     #[test]

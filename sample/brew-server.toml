@@ -61,6 +61,25 @@ enabled = true
 cert_path = "/etc/ssl/brew/server.crt"
 key_path = "/etc/ssl/brew/server.key"
 
+# Automatic station set-up: the answer to a station's Brew login tells it
+# where the telemetry and the control listener are, so only the Brew server
+# has to be entered on the station. Off by default. host / port: the address
+# stations reach the listener at from outside (not the listen address); port
+# 0 or left out = the listener's port. Stations are always sent wss://, so
+# the listener (or a proxy in front of it) needs a valid certificate. Only a
+# login that is in that listener's list with the same password as its Brew
+# login gets the address; every other station is told not to try. Set on the
+# dashboard's Server settings page (live). See docs/Brew-Extensions.md 12n.
+# [link_announce.telemetry]
+# enabled = true
+# host = "brew.example.org"
+# port = 9001
+#
+# [link_announce.control]
+# enabled = true
+# host = "brew.example.org"
+# port = 9002
+
 # Monitoring dashboard. Now on its OWN listener/port, separate from the Brew
 # API. Enabled by default. Set [dashboard.users] to require HTTP Basic auth
 # (empty = open). `admins` lists which of those usernames may view/edit

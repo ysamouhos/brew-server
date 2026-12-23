@@ -99,6 +99,11 @@ pub struct Config {
     /// `parrot`). Edited live on the Server settings page (no restart).
     #[serde(skip_serializing_if = "ParrotConfig::is_unset")]
     pub parrot: ParrotConfig,
+    /// `[link_announce]`: the telemetry and control addresses stations are
+    /// given at their Brew login (see `link_announce`). Edited live on the
+    /// Server settings page (no restart).
+    #[serde(skip_serializing_if = "crate::link_announce::LinkAnnounceConfig::is_unset")]
+    pub link_announce: crate::link_announce::LinkAnnounceConfig,
     /// `[emergency]`: the text a radio gets when dispatch ends its emergency
     /// (see `emergency`). Edited live on the Server settings page (no restart).
     #[serde(skip_serializing_if = "EmergencyConfig::is_unset")]
@@ -1602,6 +1607,7 @@ impl Default for Config {
             callsign_db: CallsignDbConfig::default(),
             map: MapConfig::default(),
             parrot: ParrotConfig::default(),
+            link_announce: Default::default(),
             emergency: EmergencyConfig::default(),
             status: StatusConfig::default(),
             multi_network: MultiNetworkConfig::default(),
@@ -1675,6 +1681,7 @@ impl Config {
         validate_group_access(&cfg.group_access)?;
         validate_issi_groups(&cfg.issi_groups, &cfg.group_access)?;
         cfg.status.validate().map_err(|e| anyhow::anyhow!("status: {e}"))?;
+        cfg.link_announce.validate().map_err(|e| anyhow::anyhow!("link_announce: {e}"))?;
         Ok(cfg)
     }
 
@@ -1687,6 +1694,7 @@ impl Config {
         validate_group_access(&cfg.group_access)?;
         validate_issi_groups(&cfg.issi_groups, &cfg.group_access)?;
         cfg.status.validate().map_err(|e| anyhow::anyhow!("status: {e}"))?;
+        cfg.link_announce.validate().map_err(|e| anyhow::anyhow!("link_announce: {e}"))?;
         Ok(cfg)
     }
 
