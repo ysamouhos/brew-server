@@ -17,16 +17,25 @@ use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
-pub async fn run(state: Arc<AppState>) -> anyhow::Result<()> {
+/// Everything on the port of the Brew login.
+pub(crate) fn routes(state: &Arc<AppState>) -> Router {
     let base = normalized_path(&state.config.websocket_path);
     let session_route = format!("{}/session/{{token}}", base);
     let mut app = Router::new().route(&base, get(brew_discovery));
     let slash = format!("{}/", base);
     if slash != base { app = app.route(&slash, get(brew_discovery)); }
-    let app = app
+    let wap = crate::wap::base(state);
+    app.route(&wap, get(crate::wap::serve))
+        .route(&format!("{wap}/"), get(crate::wap::serve))
+        .route(&format!("{wap}/{{*path}}"), get(crate::wap::serve))
         .route(&session_route, get(brew_session_endpoint))
         .route("/healthz", get(|| async { "ok\n" }))
-        .with_state(state.clone());
+        .with_state(state.clone())
+}
+
+pub async fn run(state: Arc<AppState>) -> anyhow::Result<()> {
+    let base = normalized_path(&state.config.websocket_path);
+    let app = routes(&state);
 
     if state.config.tls.enabled {
         let tls = &state.config.tls;
@@ -80,7 +89,7 @@ fn nodelay_listener(listener: tokio::net::TcpListener) -> axum::serve::TapIo<tok
     listener.tap_io(set_nodelay as fn(&mut tokio::net::TcpStream))
 }
 
-fn normalized_path(path: &str) -> String {
+pub(crate) fn normalized_path(path: &str) -> String {
     let mut p = if path.starts_with('/') { path.to_string() } else { format!("/{path}") };
     while p.len() > 1 && p.ends_with('/') { p.pop(); }
     p
@@ -553,7 +562,7 @@ async fn upgrade_from_parts(state: Arc<AppState>, parts: &mut axum::http::reques
     }
 }
 
-async fn digest_challenge(state: &Arc<AppState>) -> Response {
+pub(crate) async fn digest_challenge(state: &Arc<AppState>) -> Response {
     let nonce = Uuid::new_v4().simple().to_string();
     state.inner.write().await.digest_nonces.insert(nonce.clone(), Instant::now());
     let opaque = md5_hex(&format!("{}:brew", state.config.auth.realm));
@@ -593,7 +602,7 @@ pub(crate) fn is_valid_brew_username(username: &str) -> bool {
 /// Verifies a Digest `Authorization` header and, on success, returns the
 /// authenticated Brew username -- the caller threads it through so the
 /// connection's `Client.username` can be matched against `[bts_locations]`.
-async fn verify_digest(state: &Arc<AppState>, headers: &HeaderMap, method: &str, expected_uri: &str) -> Option<String> {
+pub(crate) async fn verify_digest(state: &Arc<AppState>, headers: &HeaderMap, method: &str, expected_uri: &str) -> Option<String> {
     let value = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok())?;
     if !value.starts_with("Digest ") { return None; }
     let p = parse_digest(value);

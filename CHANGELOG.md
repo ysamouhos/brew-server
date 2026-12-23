@@ -2,6 +2,24 @@
 
 All notable changes to brew-server, newest first.
 
+Version 2.0.12 (WAP pages for the radios) changes:
+
+- **WAP pages:** radios with a WAP browser can open a menu of this server:
+  stations, registered radios, positions (age, distance and direction), own
+  pages and links to web sites. The station loads the pages with its Brew
+  login from `/brew/wap/`, on the port of the Brew login; without a login
+  there is no page. Needs Bost FlowStation v0.8.22 or newer, set to *Brew
+  server* on its *WAP/Packet data* page.
+- **New page WAP** under Integrations (admins): add, rename, sort and hide
+  menu entries, type or upload HTML pages, and a preview of what a radio sees.
+- **Rights per entry:** open for all radios or only for listed ISSIs.
+  *Positions* is closed until you open it.
+- **Fleet Control:** the config form of a station has a card *WAP / packet
+  data*: gateway on or off, a list to choose the page on the radios (status
+  page, Brew server or Custom URL) and the web address. The choice needs Bost
+  FlowStation v0.8.22 or newer.
+- In the config file: `[wap]` and `[[wap.items]]`. See docs/WAP.md.
+
 Version 2.0.11 (automatic station set-up, report interval set by the server) changes:
 
 - **Automatic station set-up (`link-announce`):** the answer to a station's

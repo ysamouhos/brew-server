@@ -163,6 +163,9 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/emergencies/clear", axum::routing::post(emergency_clear))
         .route("/api/emergencies/dismiss", axum::routing::post(emergency_dismiss))
         .route("/api/emergencies/settings", get(emergency_settings).post(emergency_settings_set))
+        .route("/api/wap", get(crate::wap::api_get))
+        .route("/api/wap/settings", axum::routing::post(crate::wap::api_set))
+        .route("/api/wap/preview", axum::routing::post(crate::wap::api_preview))
         .route("/api/status-messages", get(status_messages))
         .route("/api/status-messages/settings", axum::routing::post(status_messages_set))
         .route("/api/status-messages/send", axum::routing::post(status_messages_send))
@@ -1129,6 +1132,19 @@ pub async fn emergency_dismiss(State(state): State<Arc<AppState>>, headers: Head
 /// of every radio, the history and what was sent (see `status_msg::snapshot`).
 pub async fn status_messages(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
     Json(crate::status_msg::snapshot(&state).await)
+}
+
+/// Writes the config file after a change that is already in use.
+pub(crate) async fn save_live(state: &Arc<AppState>) -> anyhow::Result<()> {
+    let all = state.config_snapshot();
+    crate::CONFIG_WRITE_APPLIED_LIVE.store(true, std::sync::atomic::Ordering::SeqCst);
+    match save_config(state, &all).await {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            crate::CONFIG_WRITE_APPLIED_LIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+            Err(anyhow::anyhow!("{e}"))
+        }
+    }
 }
 
 /// Applies `[status]` and writes it to the config file without a restart.

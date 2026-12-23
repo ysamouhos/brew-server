@@ -586,6 +586,38 @@ lon = 23.7640
 # name = "Not ready"
 # color = "red"
 
+# Pages for the browser (WAP) of the radios, below the Brew address: /brew/wap/.
+# Stations load them with their Brew login. Edited on the dashboard's WAP page.
+# Without this section: on, Stations and Radios for all, Positions closed.
+# See docs/WAP.md.
+# [wap]
+# enabled = true
+# title = "Brew"
+# language = "en"                # of the ready-made pages: en or de
+# [[wap.items]]                  # the menu, in this order
+# id = "stations"                # address: /brew/wap/stations
+# title = "Stations"
+# kind = "stations"              # stations, radios, positions, page or link
+# for_all = true
+# [[wap.items]]
+# id = "positions"
+# title = "Positions"
+# kind = "positions"
+# for_all = false                # only the listed ISSIs
+# issis = [1234567]
+# [[wap.items]]
+# id = "net"
+# title = "Monday net"
+# kind = "page"
+# html = "<p>20:00 on TG 91</p>"
+# for_all = true
+# [[wap.items]]
+# id = "news"
+# title = "News"
+# kind = "link"
+# url = "https://example.org/"
+# for_all = true
+
 # See https://github.com/ysamouhos/brew-server/wiki/High-Availability.
 # Active/standby high availability: two brew-servers on the same LAN / Layer 2
 # segment (or the same host, each with its own real IP) share one virtual IP.

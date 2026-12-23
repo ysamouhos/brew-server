@@ -415,6 +415,8 @@ pub struct AppState {
     pub emergency_cfg: std::sync::RwLock<crate::config::EmergencyConfig>,
     /// `[status]` as it is right now, and what the radios last said (see `status_msg`).
     pub status_cfg: std::sync::RwLock<crate::config::StatusConfig>,
+    /// `[wap]` as it is right now (see `wap`).
+    pub wap: std::sync::RwLock<crate::wap::WapConfig>,
     pub status: std::sync::Mutex<crate::status_msg::Book>,
     /// `[link_announce]` as it is right now (see `link_announce`).
     pub link_announce: std::sync::RwLock<crate::link_announce::LinkAnnounceConfig>,
@@ -645,7 +647,7 @@ impl AppState {
         if let Ok(l) = self.link_announce.read() { cfg.link_announce = l.clone(); }
         if let Ok(e) = self.emergency_cfg.read() { cfg.emergency = *e; }
         if let Ok(s) = self.status_cfg.read() { cfg.status = s.clone(); }
-        
+        if let Ok(w) = self.wap.read() { cfg.wap = w.clone(); }
         cfg.auth.enabled = self.brew_auth_enabled();
         let (enabled, issis) = self.allowlist_snapshot();
         cfg.allowlist.enabled = enabled;
@@ -726,6 +728,7 @@ impl AppState {
         let map_cfg = config.map;
         let emergency_cfg = config.emergency;
         let status_cfg = config.status.clone();
+        let wap = config.wap.clone();
         let status = crate::status_msg::Book::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()));
         let link_announce = config.link_announce.clone();
         let tracks = crate::map_track::Tracks::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()), map_cfg.track_points as usize);
@@ -769,6 +772,7 @@ impl AppState {
                 map_cfg: std::sync::RwLock::new(map_cfg),
                 emergency_cfg: std::sync::RwLock::new(emergency_cfg),
                 status_cfg: std::sync::RwLock::new(status_cfg),
+                wap: std::sync::RwLock::new(wap),
                 status: std::sync::Mutex::new(status),
                 link_announce: std::sync::RwLock::new(link_announce),
                 tracks: std::sync::Mutex::new(tracks),

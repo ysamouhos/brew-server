@@ -50,6 +50,7 @@ mod sip;
 mod sms_center;
 mod state;
 mod status_msg;
+mod wap;
 mod store;
 mod telemetry;
 mod transcode;

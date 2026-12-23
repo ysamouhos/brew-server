@@ -229,6 +229,10 @@ a.tile{color:inherit;cursor:pointer}
 /* SDS page: network SDS and station telemetry SDS side by side on wide screens, each list scrolls */
 .sdsgrid{display:grid;gap:18px;grid-template-columns:minmax(0,1fr)}.sdsgrid>.card{margin:0}
 @media (min-width:1280px){.sdsgrid.two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.wpg{display:grid;gap:16px;align-items:start}.wpi{display:flex;align-items:center;gap:10px;padding:10px 18px;border-top:1px solid var(--border);flex-wrap:wrap}.wpi.off{opacity:.55}.wpic{display:grid;place-items:center;color:var(--accent)}.wpt{flex:1;min-width:120px;overflow-wrap:anywhere}.wpt .sub{display:block}.wpb{display:flex;gap:6px}
+.wps{margin:6px auto 14px;width:min(240px,100%);min-height:180px;max-height:300px;overflow:auto;padding:10px;border:10px solid #2b2f36;border-radius:14px;background:#eef3f8;color:#10151c;font:14px/1.45 system-ui,sans-serif;overflow-wrap:anywhere}.sb .wps{margin:6px 0 0;min-height:90px}.wps button{all:unset;color:#1446b8;text-decoration:underline;cursor:pointer}.wps button:focus-visible{outline:2px solid #1446b8}
+.wpk{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:8px;margin-top:5px}.wpk button{display:grid;justify-items:center;gap:4px;padding:10px 4px;border:1px solid var(--border);border-radius:10px;background:none;color:inherit;font:inherit;font-size:12.5px;cursor:pointer}.wpk button[aria-checked=true]{border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+@media(min-width:1000px){.wpg{grid-template-columns:minmax(0,1.7fr) minmax(300px,1fr)}}
 .tw.sdsl{max-height:62vh;overflow-y:auto}.tw.sdsl th,.sheet.full .tw th{position:sticky;top:0;z-index:1;background:linear-gradient(color-mix(in srgb,var(--text) 2.5%,transparent),color-mix(in srgb,var(--text) 2.5%,transparent)),var(--bg2)}
 .sdsgrid.two .sdsdir{display:none}.sdsgrid.two .sdstx{max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sheet.full{width:min(1600px,100%);height:92vh;max-height:92vh;display:flex;flex-direction:column}.sheet.full .sb{flex:1;min-height:0}.sheet.full .tw{flex:1;min-height:0;overflow:auto}.tw.fllog th{position:sticky;top:0;z-index:1;background:linear-gradient(color-mix(in srgb,var(--text) 2.5%,transparent),color-mix(in srgb,var(--text) 2.5%,transparent)),var(--bg2)}
@@ -599,7 +603,7 @@ const PAGES=[
  ['stations','Stations & Cells','bts','Infrastructure'],['routing','Routing','routing','Infrastructure'],['roaming','Roaming','roam','Infrastructure'],['multinet','Multi Network','globe','Infrastructure',null,true],
  ['telemetry','Telemetry','tele','Infrastructure'],['radioctl','DGNA & Radio actions','ctl','Infrastructure'],['fleet','Fleet Control','fleet','Infrastructure'],['accounts','Accounts','key','Infrastructure'],
  ['sip','SIP / VoIP','sip','Integrations'],['sipcfg','SIP Config','sipcfg','Integrations'],
- ['sms','SMS Center','sms','Integrations'],['stm','Status','flag','Integrations'],
+ ['sms','SMS Center','sms','Integrations'],['stm','Status','flag','Integrations'],['wap','WAP','globe','Integrations',null,true],
  ['ha','High Availability','ha','System'],['config','Config file','file','System',null,true],['settings','Server settings','set','System',null,true]
 ];
 const PG=Object.fromEntries(PAGES.map(p=>[p[0],p]));
@@ -1639,11 +1643,29 @@ function fcTomlVal(text,sec,key,def){let on=false;
   for(const l of String(text||'').split('\n')){const s=l.trim();if(s[0]==='['){on=s==='['+sec+']';continue;}if(!on)continue;
     const m=s.match(/^([A-Za-z0-9_]+)\s*=\s*([^#]*)/);if(m&&m[1]===key){const x=m[2].trim();return x==='true'?true:x==='false'?false:/^\d+$/.test(x)?+x:def;}}
   return def;}
+// A text value, as the station writes it: "…" or '…'.
+function fcTomlStr(text,sec,key){let on=false;
+  for(const l of String(text||'').split('\n')){const s=l.trim();if(s[0]==='['){on=s==='['+sec+']';continue;}
+    const m=on&&s.match(/^([A-Za-z0-9_]+)\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*')/);if(!m||m[1]!==key)continue;
+    try{return m[2][0]==="'"?m[2].slice(1,-1):JSON.parse(m[2]);}catch(e){return '';}}
+  return '';}
 const FC_EMG=[['forward_to_brew','Emergency: status to the Brew server'],['telegram_alert','Emergency: Telegram alert of the station'],['clear_timeout_secs','Emergency: clear after (s)']];
 // The station's own default of `[status] ack`: on from FlowStation v0.7.7, off before.
 function fcAckDef(ver){const m=String(ver||'').match(/(\d+)\.(\d+)\.(\d+)/);if(!m)return false;const a=+m[1],b=+m[2],c=+m[3];return a>0||b>7||(b===7&&c>=7);}
+// The pages of the Brew server on the radios: FlowStation v0.8.22 or newer.
+function fcWapPages(ver){const m=String(ver||'').match(/(\d+)\.(\d+)\.(\d+)/);if(!m)return false;const a=+m[1],b=+m[2],c=+m[3];return a>0||b>8||(b===8&&c>=22);}
+const FC_WAP=[['status','Status page of the station'],['brew','Brew server (page WAP)'],['custom','Custom URL']];
+const fcWapUrl=u=>{u=String(u||'').trim();return u&&!u.includes('://')?'http://'+u:u;};
+// Why the web address of the WAP card cannot be used, or null.
+function fcWapErr(v){if(!v||!v.wap||!v.wap.choice||v.wap.page!=='custom')return null;
+  const u=fcWapUrl(v.wap.url);if(!u)return 'WAP: enter the address of the web page';
+  let x;try{x=new URL(u);}catch(e){return 'WAP: this is not a web address';}
+  return !/^https?:$/.test(x.protocol)?'WAP: the address has to begin with http:// or https://':x.username||x.password?'WAP: addresses with user name and password are not supported':u.length>300?'WAP: the address is too long':null;}
 function fcExtras(o,copy,ver){if(!o||!copy||typeof copy.text!=='string')return;const t=copy.text;
   o.station_status={ack:fcTomlVal(t,'status','ack',fcAckDef(ver))};
+  const W='cell_info.wap_ip';
+  o.wap={enabled:fcTomlVal(t,W,'enabled',false),choice:fcWapPages(ver),url:fcTomlStr(t,W,'custom_url'),
+    page:fcTomlVal(t,W,'brew_page',false)?'brew':fcTomlVal(t,W,'custom_page',false)?'custom':'status'};
   o.emergency={forward_to_brew:fcTomlVal(t,'emergency','forward_to_brew',false),telegram_alert:fcTomlVal(t,'emergency','telegram_alert',true),clear_timeout_secs:fcTomlVal(t,'emergency','clear_timeout_secs',30)};}
 function fcDiff(o,v){
   const body={},lines=[];if(!o||!v)return {body,lines};
@@ -1696,6 +1718,11 @@ function fcDiff(o,v){
   if(o.station_status&&v.station_status&&!!o.station_status.ack!==!!v.station_status.ack){raw.push({path:['status','ack'],value:!!v.station_status.ack});line('Status acknowledgement',!!o.station_status.ack,!!v.station_status.ack);}
   if(o.emergency&&v.emergency)for(const [k,l] of FC_EMG){const a=o.emergency[k],b=v.emergency[k];if(fcSame(a,b))continue;
     raw.push(b==null?{path:['emergency',k],remove:true}:{path:['emergency',k],value:b});line(l,a,b==null?'default':b);}
+  // WAP gateway (`[cell_info.wap_ip]`). `brew_page` only when it matters: older FlowStation versions do not start with it.
+  if(o.wap&&v.wap){const a=o.wap,b=v.wap,P=['cell_info','wap_ip'],nm=k=>FC_WAP.find(x=>x[0]===k)[1],u=fcWapUrl(b.url);
+    if(!!a.enabled!==!!b.enabled){raw.push({path:P.concat('enabled'),value:!!b.enabled});line('WAP gateway',!!a.enabled,!!b.enabled);}
+    if(b.choice&&a.page!==b.page){if(a.page==='brew'||b.page==='brew')raw.push({path:P.concat('brew_page'),value:b.page==='brew'});raw.push({path:P.concat('custom_page'),value:b.page==='custom'});line('WAP page',nm(a.page),nm(b.page));}
+    if(b.choice&&a.url!==u){raw.push({path:P.concat('custom_url'),value:u});line('WAP custom URL',a.url,u);}}
   if(raw.length)body.raw=raw;
   // Links.
   if(!v.networks_explicit&&v.brew&&v.brew.link){const b=v.brew.link,ob=o.brew.link||{};
@@ -1875,7 +1902,14 @@ R.fleetcfg=()=>{
     stx=fcCard('Status at the station','',`<div style="padding:10px 18px 12px">${tg('Acknowledge a status','station_status.ack','The station answers a radio\'s status: 0xFE00 once the called radio took it, 0xFE05 when it is not reachable (TCCA TTR 001-01 clause 11). A status sent from this server\'s Status page becomes the radio\'s status only with this on. On by default at a station from v0.7.7, off before; a radio that does not know these numbers shows them as an incoming status, then switch it off. Needs a FlowStation with status messages; an older station refuses the change.')}</div>`)
      +fcCard('Emergency at the station','',`<div style="padding:10px 18px 12px">${tg('Send the emergency status to the Brew server','emergency.forward_to_brew','The radio\'s emergency status (U-STATUS 0) also goes to this server. Off: it stays at the station.')}${tg('Telegram alert of the station','emergency.telegram_alert','The station\'s own Telegram bot reports an emergency when it starts.')}
       ${fcGrid(fcFld('Clear after (seconds, 5 to 600)',fcF('emergency.clear_timeout_secs','intn','inputmode="numeric" placeholder="30"')))}<div class="mut" style="font-size:12.5px;margin-top:6px">The alarm of a radio ends this long after its last emergency status. Keep it well above the interval at which the radio repeats the status, or the alarm flaps. Empty: the station\'s default (30).</div></div>`);}
-  return css+head+cards+fieldset(brew+nets+cells+nb+resel+hmd+wl+stx+tel+cmd+ota)+raw;
+  // WAP gateway of the station (`[cell_info.wap_ip]` of its config file).
+  let wapc='';
+  if(v.wap&&o.wap)wapc=fcCard('WAP / packet data','',`<div style="padding:10px 18px 14px">
+     <label style="display:flex;gap:12px;align-items:flex-start;padding:6px 0 12px"><span style="padding-top:2px">${fcTog('wap.enabled')}</span><span><b>WAP gateway</b><div class="mut" style="font-size:12.5px">Radios with a WAP browser can open pages over packet data. The address on the radio stays the same for every choice below (default <span class="m">http://10.0.0.1:9200/</span>).</div></span></label>
+     ${v.wap.choice?fcGrid(fcFld('Page on the radios',fcSel('wap.page',FC_WAP,'str','data-redraw="1" aria-label="Page on the radios"')),...(v.wap.page==='custom'?[fcFld('Address of the web page',fcF('wap.url','str','inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="300" placeholder="https://example.org/" aria-label="Address of the web page"'))]:[]))+
+     `<div class="mut" style="font-size:12.5px;margin-top:8px">${v.wap.page==='brew'?'The menu of this server, set up on the page <i>WAP</i> under Integrations. The station loads it with its Brew login.':v.wap.page==='custom'?'The station loads this web site over its own internet connection. Text and links arrive on the radio, only this site can be reached.':'State of the station, its radios and the last activity.'}</div>`
+     :`<div class="mut" style="font-size:12.5px">Choosing the page here needs FlowStation v0.8.22 or newer. Update the station first.</div>`}</div>`);
+  return css+head+cards+fieldset(brew+nets+cells+nb+resel+hmd+wl+stx+wapc+tel+cmd+ota)+raw;
 };
 // Networks of this server (Multi Network page), to fill in a new network.
 function fcServerNets(){const nets=D.nets&&D.nets.networks;if(!nets||!nets.length)return '';
@@ -1972,6 +2006,7 @@ async function fcApplyDlg(){
   if(fcRawChanged()){try{const r=await postJ('/api/fleet/config/raw_preview',{id:fc.id,text:fc.raw});r.lines.forEach(l=>lines.push('Config file: '+l));}catch(e){setMsg('fc_top','err','Config file: '+e.message);render(true);return;}}
   if(!lines.length){setMsg('fc_top','err','Nothing to change');render(true);return;}
   const un=fcUnusedOk()?[]:fcUnserved();if(un.length){setMsg('fc_top','err',`Every network needs a cell: bind a cell to ${un.join(', ')} or remove it`);render(true);return;}
+  const we=fcWapErr(fc.v);if(we){setMsg('fc_top','err',we);render(true);return;}
   $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">${d.online?'Apply to':'Save for'} ${esc(d.label)}</h3></div><div class="sb">
    <div class="tw" style="border:1px solid var(--border);border-radius:8px;max-height:280px;overflow:auto"><table><tbody>${lines.map(l=>`<tr><td style="font-size:12.5px">${esc(l)}</td></tr>`).join('')}</tbody></table></div>
    ${d.online?`<label style="display:flex;gap:10px;align-items:center;font-size:13px"><button class="tog" role="switch" id="fc-call" aria-checked="false" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button> Apply during a call <span class="mut" style="font-size:12px">(else refused while a call runs)</span></label>
@@ -3101,6 +3136,7 @@ function loadPageData(p,first){
   if(p==='sipcfg'){set('sipc','/api/sip/config');if(first&&D.who.admin)set('sipFull','/api/config/sip/full');}
   if(p==='sms')set('smsc','/api/sms-center');
   if(p==='stm')set('stm','/api/status-messages');
+  if(p==='wap'&&first&&D.who.admin){set('wap','/api/wap');t[t.length-1].then(()=>{if(D.wap)wpShow('');});}
   if(p==='ha'){set('ha','/api/ha');if(first&&D.who.admin)set('haCfg','/api/config/ha');}
   if(p==='settings'&&first&&D.who.admin){set('dusers','/api/dashboard-users');set('apps','/api/config/blocked-apps');set('btsLocs','/api/bts-locations?config_only=1');set('mapSet','/api/map');set('parrot','/api/parrot');set('linkAnn','/api/link-announce');set('emgSet','/api/emergencies/settings');}
   if(t.length)Promise.all(t).then(()=>{if(UI.page===p)render(first);});
@@ -3221,6 +3257,115 @@ function sipSaved(){setMsg('sip-msg','ok','Saved. The server restarts to apply i
   setTimeout(()=>{getJ('/api/config/sip/full').then(v=>{D.sipFull=v;}).catch(()=>{});loadPageData('sipcfg',false);},4000);}
 
 R.sms=()=>{return smsMessages();};
+// ---------------------------------------------------------------- WAP pages (admins)
+const WPK={stations:['Stations','bts'],radios:['Radios','radios'],positions:['Positions','pin'],page:['Own page','file'],link:['Link','globe']};
+const wpCfg=()=>JSON.parse(JSON.stringify(D.wap.config));
+const wpWho=i=>i.for_all?'<span class="chip ok">All radios</span>':i.issis&&i.issis.length?`<span class="chip i" title="${i.issis.slice(0,40).map(n=>esc(nameOf(n)||n)).join(', ')}">${i.issis.length} radio${i.issis.length===1?'':'s'}</span>`:'<span class="chip w">Nobody yet</span>';
+R.wap=()=>{
+  if(!D.who.admin)return adminOnly('The WAP page');
+  const d=D.wap;if(!d)return D.wapErr?`<div class="card"><div class="empty">${esc(D.wapErr)}</div></div>`:loading;
+  const c=d.config,n=c.items.length;
+  return `<div class="card"><div class="ch"><h2>WAP pages</h2>${helpBtn('wap')}<span class="sp"></span><button class="btn" onclick="wpSettings()">${ic('set')}Settings</button></div>
+   ${helpNote('wap',`Pages for the browser of a radio. On the station, choose <i>Brew server</i> on its page WAP/Packet data; the address in the radio stays as it is. The station loads the pages from <code>${esc(d.base)}</code> on the Brew port with its own Brew login and tells which radio asks. A radio gets the entries that are open for it while it is registered on that station. Needs FlowStation with this choice. Saved as <code>[wap]</code>, in use at once.`)}
+   <div class="svc"><label style="display:flex;gap:10px;align-items:center;font-weight:600"><button class="tog" role="switch" aria-checked="${c.enabled}" aria-label="WAP pages" onclick="wpToggle()"></button> <span>${c.enabled?'On':'Off'}<span class="mut" style="display:block;font-size:12px;font-weight:400;margin-top:2px">${c.enabled?'Stations with a Brew login of this server can load the pages.':'Radios on "Brew server" see an error page.'}</span></span></label></div>
+   ${d.logins?'':'<div class="msg err" style="padding:0 18px 12px">Brew logins are switched off (Accounts page). The pages stay closed until they are on, because anybody could open them.</div>'}${msgDiv('wp-msg','padding:0 18px 12px')}</div>
+  <div class="two wpg"><div class="card"><div class="ch"><h2>Menu</h2><span class="cnt">${n}</span><span class="sp"></span><button class="btn pri" onclick="wpEdit(-1)" ${n>=d.items_max?'disabled title="The menu is full"':''}>${ic('plus')}Add</button></div>
+   ${c.items.map((i,k)=>`<div class="wpi${i.hidden?' off':''}"><span class="wpic">${ic(WPK[i.kind][1])}</span><div class="wpt"><b>${esc(i.title)}</b><span class="sub mut">${i.kind==='page'?'Own page':i.kind==='link'?'Link':'Ready-made page: '+WPK[i.kind][0].toLowerCase()}${i.kind==='link'?' · '+esc(i.url):''}${i.hidden?' · hidden':''}</span></div>${wpWho(i)}
+    <span class="wpb"><button class="btn" aria-label="Move ${esc(i.title)} up" title="Up" onclick="wpMove(${k},-1)" ${k?'':'disabled'}>↑</button><button class="btn" aria-label="Move ${esc(i.title)} down" title="Down" onclick="wpMove(${k},1)" ${k<n-1?'':'disabled'}>↓</button><button class="btn" onclick="wpEdit(${k})">Edit</button></span></div>`).join('')||'<div class="empty">The menu is empty.</div>'}</div>
+  <div class="card"><div class="ch"><h2>On the radio</h2>${helpBtn('wappre')}</div>
+   ${helpNote('wappre','What is left of a page on the radio: text and links. The size of the text and the line breaks differ from radio to radio, and the station cuts long pages into parts. Enter a radio to see the menu with its rights.')}
+   <div class="svc"><label class="l" for="wp-as">Seen by</label><input class="f" id="wp-as" type="number" min="1" max="16777215" inputmode="numeric" placeholder="ISSI, empty = unknown radio" value="${UI.wpAs||''}" style="width:100%" onchange="UI.wpAs=this.value.trim();wpShow('')"></div>
+   <div id="wp-scr">${wpScreen()}</div></div></div>`;
+};
+const wpScreen=()=>`<div class="wps" aria-live="polite">${UI.wpHtml||'<span>…</span>'}</div>`;
+// The page as text and links. Parsed, never run: nothing of it gets into the dashboard but its text.
+function wpText(html){
+  const doc=new DOMParser().parseFromString(html,'text/html');let out='';
+  const br=()=>{if(out&&!out.endsWith('<br>'))out+='<br>';};
+  const walk=(n,a)=>{for(const c of n.childNodes){
+    if(c.nodeType===3)out+=esc(c.nodeValue.replace(/\s+/g,' '));
+    else if(c.nodeType===1){const t=c.tagName;if(/^(SCRIPT|STYLE|HEAD|TEMPLATE|NOSCRIPT)$/.test(t))continue;
+      if(t==='BR'){out+='<br>';continue;}
+      if(t==='IMG'){const l=c.getAttribute('alt');if(l)out+=esc(l);continue;}
+      const blk=/^(P|DIV|H[1-6]|UL|OL|LI|TR|TABLE|SECTION|ARTICLE|HEADER|FOOTER|HR|PRE)$/.test(t);if(blk)br();
+      if(t==='A'&&!a&&c.getAttribute('href')){out+=`<button type="button" data-h="${esc(c.getAttribute('href'))}" onclick="wpFollow(this.dataset.h)">`;walk(c,true);out+='</button>';}
+      else walk(c,a);
+      if(blk)br();}
+  }};
+  walk(doc.body,false);return out||'(empty page)';
+}
+async function wpShow(path,cfg,box){
+  const p=UI.wpPath=path||'';let h;
+  try{const r=await postJ('/api/wap/preview',{config:cfg||D.wap.config,path:p,issi:Number(UI.wpAs)||0});h=r.status===302?'(opens the web site)':wpText(r.html);}
+  catch(e){h=esc(e.message);}
+  if(p!==UI.wpPath)return;
+  if(box){const b=$(box);if(b)b.innerHTML=h;return;}
+  UI.wpHtml=h;if($('wp-scr'))$('wp-scr').innerHTML=wpScreen();
+}
+function wpFollow(h){
+  const at=new URL(h,'http://station'+D.wap.base+'/'+(UI.wpPath||'').replace(D.wap.base,'').replace(/^\//,''));
+  if(at.host!=='station'){UI.wpHtml=`${esc(at.href)}<br>(another web site)<br><button type="button" onclick="wpShow('')">Menu</button>`;$('wp-scr').innerHTML=wpScreen();return;}
+  wpShow(at.pathname);
+}
+async function wpSave(cfg,msg){
+  try{D.wap=await postJ('/api/wap/settings',cfg);closeSheet();setMsg('wp-msg','ok',msg);render(true);wpShow('');return true;}
+  catch(e){const m=$('sheet-msg');if(m&&$('scrim').classList.contains('on')){m.className='msg err';m.textContent=e.message;}else setMsg('wp-msg','err',e.message);return false;}
+}
+function wpToggle(){const c=wpCfg();c.enabled=!c.enabled;wpSave(c,c.enabled?'Switched on.':'Switched off.');}
+function wpMove(k,by){const c=wpCfg(),i=c.items.splice(k,1)[0];c.items.splice(k+by,0,i);wpSave(c,'Saved.');}
+function wpSettings(){
+  const c=D.wap.config;$('sheet').classList.remove('full');
+  $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">WAP settings</h3></div><div class="sb">
+   <div><label class="l" for="wps-t">Title of the menu</label><input class="f" id="wps-t" maxlength="30" value="${esc(c.title)}" autocomplete="off" style="width:100%"></div>
+   <div><label class="l" for="wps-l">Language of the ready-made pages</label><select class="f" id="wps-l" style="width:100%">${[['en','English'],['de','Deutsch']].map(([k,l])=>`<option value="${k}" ${c.language===k?'selected':''}>${l}</option>`).join('')}</select><div class="mut" style="font-size:12px;margin-top:4px">The names in the menu stay as you wrote them.</div></div>
+   <div class="msg" id="sheet-msg" style="padding:0"></div></div>
+   <div class="acts"><button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="const c=wpCfg();c.title=v('wps-t');c.language=v('wps-l');wpSave(c,'Saved.')">Save</button></div>`;
+  $('scrim').classList.add('on');
+}
+function wpEdit(k){
+  const i=k<0?{id:'',title:'',kind:'page',for_all:true,issis:[],html:'',url:''}:wpCfg().items[k];if(!i)return;
+  UI.wpe={k,kind:i.kind,all:!!i.for_all};
+  UI.cf=Object.assign(UI.cf||{},{wapr:{list:(i.issis||[]).map(String),kind:'issi',groups:true}});
+  $('sheet').classList.remove('full');
+  $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">${k<0?'Add menu entry':'Menu entry'}</h3></div><div class="sb">
+   <div><span class="l" style="display:block">What it opens</span><div class="wpk" role="radiogroup" id="wpe-k">${Object.entries(WPK).map(([id,[l,ico]])=>`<button type="button" role="radio" data-v="${id}" onclick="UI.wpe.kind='${id}';wpEditSync()">${ic(ico)}<span>${l}</span></button>`).join('')}</div></div>
+   <div><label class="l" for="wpe-t">Name in the menu</label><input class="f" id="wpe-t" maxlength="30" value="${esc(i.title)}" placeholder="e.g. Net on Monday" autocomplete="off" style="width:100%"></div>
+   <div id="wpe-page"><label class="l" for="wpe-h">Page</label><textarea class="f" id="wpe-h" rows="8" spellcheck="false" style="width:100%;height:150px;resize:vertical;font-family:var(--mono,monospace);font-size:12.5px" placeholder="Text, or HTML such as &lt;p&gt;, &lt;br&gt; and &lt;a href=&quot;…&quot;&gt;" oninput="clearTimeout(UI.wpT);UI.wpT=setTimeout(wpEditShow,400)">${esc(i.html||'')}</textarea>
+    <div style="display:flex;gap:10px;align-items:center;margin-top:6px;flex-wrap:wrap"><label class="btn" style="cursor:pointer">${ic('file')}Upload HTML file<input type="file" id="wpe-f" accept=".html,.htm,.wml,.txt,text/html,text/plain" onchange="wpFile(this)" style="position:absolute;opacity:0;width:1px;height:1px"></label><span class="mut" style="font-size:12px">Text and links arrive on the radio. At most ${Math.round(D.wap.html_max/1024)} KB, shorter is faster.</span></div>
+    <span class="l" style="display:block;margin-top:12px">On the radio</span><div class="wps" id="wpe-scr"></div></div>
+   <div id="wpe-link"><label class="l" for="wpe-u">Address of the web site</label><input class="f" id="wpe-u" value="${esc(i.url||'')}" placeholder="https://…" autocomplete="off" spellcheck="false" style="width:100%"><div class="mut" style="font-size:12px;margin-top:4px">The station loads it over its own internet connection, without its login.</div></div>
+   <div><span class="l" style="display:block">Who sees it</span><div class="seg" role="radiogroup" id="wpe-a" style="margin-top:5px"><button type="button" role="radio" data-v="1" onclick="UI.wpe.all=true;wpEditSync()">All radios</button><button type="button" role="radio" data-v="0" onclick="UI.wpe.all=false;wpEditSync()">Only these</button></div>
+    <div id="wpe-r" style="margin-top:10px">${cfBox('wapr')}</div></div>
+   <label style="display:flex;gap:10px;align-items:center"><button type="button" class="tog" role="switch" id="wpe-v" aria-checked="${!i.hidden}" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button> <span>Shown in the menu</span></label>
+   <div class="msg" id="sheet-msg" style="padding:0"></div></div>
+   <div class="acts">${k<0?'':`<button class="btn danger" onclick="wpDel(${k})">Delete</button><span class="sp"></span>`}<button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="wpEditSave()">Save</button></div>`;
+  $('scrim').classList.add('on');wpEditSync();if(k<0)setTimeout(()=>$('wpe-t').focus(),30);
+}
+function wpEditSync(){
+  const e=UI.wpe;
+  document.querySelectorAll('#wpe-k button').forEach(b=>b.setAttribute('aria-checked',b.dataset.v===e.kind));
+  document.querySelectorAll('#wpe-a button').forEach(b=>b.setAttribute('aria-pressed',(b.dataset.v==='1')===e.all));
+  $('wpe-page').hidden=e.kind!=='page';$('wpe-link').hidden=e.kind!=='link';$('wpe-r').hidden=e.all;
+  const t=$('wpe-t');if(!t.value.trim()&&!['page','link'].includes(e.kind))t.value=WPK[e.kind][0];
+  if(e.kind==='page')wpEditShow();
+}
+const wpEditShow=()=>{const s=$('wpe-scr');if(s)s.innerHTML=wpText(v('wpe-h'));};
+async function wpFile(el){const f=el.files[0];el.value='';if(!f)return;const m=$('sheet-msg');
+  if(f.size>D.wap.html_max){m.className='msg err';m.textContent=`The file has ${Math.ceil(f.size/1024)} KB, at most ${Math.round(D.wap.html_max/1024)} KB fit.`;return;}
+  m.className='msg';m.textContent='';$('wpe-h').value=await f.text();if(!v('wpe-t').trim())$('wpe-t').value=f.name.replace(/\.[^.]*$/,'').slice(0,30);wpEditShow();}
+// The address of an entry comes from its first name and stays, so links to it keep working.
+function wpId(title,items){const b=title.toLowerCase().replace(/ä/g,'ae').replace(/ö/g,'oe').replace(/ü/g,'ue').replace(/ß/g,'ss').normalize('NFD').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,20)||'page';let id=b,n=2;while(items.some(i=>i.id===id))id=b+'-'+n++;return id;}
+function wpEditSave(){
+  const e=UI.wpe,m=$('sheet-msg'),err=t=>{m.className='msg err';m.textContent=t;};
+  if(!e.all&&!gxFlush('wapr'))return err('Who sees it: numbers, or pick a name from the list.');
+  const title=v('wpe-t').trim();if(!title)return err('Give the entry a name.');
+  const c=wpCfg(),old=e.k<0?{}:c.items[e.k];
+  const i={id:old.id||wpId(title,c.items),title,kind:e.kind,for_all:e.all,issis:UI.cf.wapr.list.map(Number),hidden:$('wpe-v').getAttribute('aria-checked')!=='true',html:v('wpe-h'),url:v('wpe-u').trim()};
+  if(i.kind==='link'&&i.url&&!i.url.includes('://'))i.url='https://'+i.url;
+  if(e.k<0)c.items.push(i);else c.items[e.k]=i;
+  wpSave(c,'Saved.');
+}
+async function wpDel(k){const i=D.wap.config.items[k];if(!i||!await askSheet('Delete menu entry',`Delete "${i.title}"${i.kind==='page'?' with its page':''}?`,'Delete',true))return;const c=wpCfg();c.items.splice(k,1);wpSave(c,'Deleted.');}
 R.stm=()=>stmTab();
 function smsMessages(){
   const d=D.smsc;if(!d)return loading;
@@ -4356,10 +4501,14 @@ mod tests {
     fn config_page_order_and_resolve() {
         // Sebastian 2026-11-12: Brew link, networks, cells, neighbours, reselection, Home Mode
         // Display, whitelist, telemetry, control, update source.
-        assert!(PAGE_HTML.contains("fieldset(brew+nets+cells+nb+resel+hmd+wl+stx+tel+cmd+ota)+raw"));
+        assert!(PAGE_HTML.contains("fieldset(brew+nets+cells+nb+resel+hmd+wl+stx+wapc+tel+cmd+ota)+raw"));
         // Status acknowledgement and emergency settings of the station: read from its config file, sent as raw values.
         assert!(PAGE_HTML.contains("raw.push({path:['status','ack'],value:!!v.station_status.ack});"));
         assert!(PAGE_HTML.contains("fcTomlVal(t,'emergency','clear_timeout_secs',30)") && PAGE_HTML.contains("fcTog(p)") && PAGE_HTML.contains("'emergency.forward_to_brew'"));
+
+        // WAP gateway: switch, page and address, read and sent the same way.
+        assert!(PAGE_HTML.contains("fcSel('wap.page',FC_WAP,") && PAGE_HTML.contains("fcF('wap.url',"));
+        assert!(PAGE_HTML.contains("raw.push({path:P.concat('brew_page'),value:b.page==='brew'})"));
 
         // "Apply server config" is open whenever the station is online with a copy, also when
         // only settings the page does not show differ (the server sends those as raw patches).
@@ -4498,6 +4647,18 @@ mod tests {
         }
         for name in ["const ST_COL=", "function stTab("] { assert!(PAGE_HTML.matches(name).count() <= 1, "{name} at most once"); }
         assert!(PAGE_HTML.contains("<th>RSSI</th><th>Status</th><th>Groups</th>"), "last status in the radio list");
+    }
+
+    /// The WAP page, an admin page under Integrations.
+    #[test]
+    fn wap_page_edits_the_menu_of_the_radios() {
+        assert!(PAGE_HTML.contains("['wap','WAP','globe','Integrations',null,true]"), "menu entry, admins only");
+        assert!(PAGE_HTML.contains("if(p==='wap'&&first&&D.who.admin){set('wap','/api/wap');"), "loaded once, so that input is not lost");
+        for name in ["R.wap=()=>{", "const WPK={", "function wpText(", "async function wpShow(", "async function wpSave(", "function wpMove(", "function wpEdit(", "function wpEditSave("] {
+            assert_eq!(PAGE_HTML.matches(name).count(), 1, "{name} once");
+        }
+        for kind in ["stations:[", "radios:[", "positions:[", "page:[", "link:["] { assert!(PAGE_HTML.contains(kind), "{kind}"); }
+        assert!(PAGE_HTML.contains("postJ('/api/wap/settings',cfg)") && PAGE_HTML.contains("postJ('/api/wap/preview',{config:"), "preview before saving");
     }
 
     #[test]
