@@ -577,6 +577,7 @@ const I={
  sip:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h4M7 14h7M16 10h1"/>',
  sipcfg:'<path d="M4 6h10M4 12h6M4 18h10"/><circle cx="17" cy="6" r="2"/><circle cx="13" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
  sms:'<path d="M4 6h16v12H4z"/><path d="M4 6l8 7 8-7"/>',
+ image:'<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m4 18 5-5 3 3 4-5 5 6"/>',
  power:'<path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/>',
  tsds:'<path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/>',
  ha:'<path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/>',
@@ -3258,7 +3259,7 @@ function sipSaved(){setMsg('sip-msg','ok','Saved. The server restarts to apply i
 
 R.sms=()=>{return smsMessages();};
 // ---------------------------------------------------------------- WAP pages (admins)
-const WPK={stations:['Stations','bts'],radios:['Radios','radios'],positions:['Positions','pin'],networks:['Multi Network','power'],page:['Own page','file'],link:['Link','globe']};
+const WPK={stations:['Stations','bts'],radios:['Radios','radios'],positions:['Positions','pin'],networks:['Multi Network','power'],pictures:['Picture test','image'],page:['Own page','file'],link:['Link','globe']};
 const wpCfg=()=>JSON.parse(JSON.stringify(D.wap.config));
 const wpWho=i=>i.for_all?'<span class="chip ok">All radios</span>':i.issis&&i.issis.length?`<span class="chip i" title="${i.issis.slice(0,40).map(n=>esc(nameOf(n)||n)).join(', ')}">${i.issis.length} radio${i.issis.length===1?'':'s'}</span>`:'<span class="chip w">Nobody yet</span>';
 R.wap=()=>{
@@ -3268,6 +3269,7 @@ R.wap=()=>{
   return `<div class="card"><div class="ch"><h2>WAP pages</h2>${helpBtn('wap')}<span class="sp"></span><button class="btn" onclick="wpSettings()">${ic('set')}Settings</button></div>
    ${helpNote('wap',`Pages for the browser of a radio. On the station, choose <i>Brew server</i> on its page WAP/Packet data; the address in the radio stays as it is. The station loads the pages from <code>${esc(d.base)}</code> on the Brew port with its own Brew login and tells which radio asks. A radio gets the entries that are open for it while it is registered on that station. Needs FlowStation with this choice. Saved as <code>[wap]</code>, in use at once.`)}
    <div class="svc"><label style="display:flex;gap:10px;align-items:center;font-weight:600"><button class="tog" role="switch" aria-checked="${c.enabled}" aria-label="WAP pages" onclick="wpToggle()"></button> <span>${c.enabled?'On':'Off'}<span class="mut" style="display:block;font-size:12px;font-weight:400;margin-top:2px">${c.enabled?'Stations with a Brew login of this server can load the pages.':'Radios on "Brew server" see an error page.'}</span></span></label></div>
+   <div class="svc" style="align-items:flex-end"><div style="flex:1;min-width:0;max-width:420px"><label class="l" for="wp-t">Title on the radio</label><input class="f" id="wp-t" maxlength="30" value="${esc(UI.wpT??c.title)}" placeholder="Brew-Server" autocomplete="off" style="width:100%" oninput="UI.wpT=this.value" onkeydown="if(event.key==='Enter')wpTitle()"></div><button class="btn pri" onclick="wpTitle()">Save</button></div>
    ${d.logins?'':'<div class="msg err" style="padding:0 18px 12px">Brew logins are switched off (Accounts page). The pages stay closed until they are on, because anybody could open them.</div>'}${msgDiv('wp-msg','padding:0 18px 12px')}</div>
   <div class="two wpg"><div class="card"><div class="ch"><h2>Menu</h2><span class="cnt">${n}</span><span class="sp"></span><button class="btn pri" onclick="wpEdit(-1)" ${n>=d.items_max?'disabled title="The menu is full"':''}>${ic('plus')}Add</button></div>
    ${c.items.map((i,k)=>`<div class="wpi${i.hidden?' off':''}"><span class="wpic">${ic(WPK[i.kind][1])}</span><div class="wpt"><b>${esc(i.title)}</b><span class="sub mut">${i.kind==='page'?'Own page':i.kind==='link'?'Link':'Ready-made page: '+WPK[i.kind][0].toLowerCase()}${i.kind==='link'?' · '+esc(i.url):''}${i.hidden?' · hidden':''}</span></div>${wpWho(i)}
@@ -3286,7 +3288,7 @@ function wpText(html){
     if(c.nodeType===3)out+=esc(c.nodeValue.replace(/\s+/g,' '));
     else if(c.nodeType===1){const t=c.tagName;if(/^(SCRIPT|STYLE|HEAD|TEMPLATE|NOSCRIPT)$/.test(t))continue;
       if(t==='BR'){out+='<br>';continue;}
-      if(t==='IMG'){const l=c.getAttribute('alt');if(l)out+=esc(l);continue;}
+      if(t==='IMG'){const l=c.getAttribute('alt');if(a){if(l)out+=esc(l);}else if((c.getAttribute('src')||'').startsWith('/'))out+='<span class="mut">[picture]</span>';continue;}
       const blk=/^(P|DIV|H[1-6]|UL|OL|LI|TR|TABLE|SECTION|ARTICLE|HEADER|FOOTER|HR|PRE)$/.test(t);if(blk)br();
       if(t==='A'&&!a&&c.getAttribute('href')){out+=`<button type="button" data-h="${esc(c.getAttribute('href'))}" onclick="wpFollow(this.dataset.h)">`;walk(c,true);out+='</button>';}
       else walk(c,a);
@@ -3307,19 +3309,22 @@ function wpFollow(h){
   if(at.host!=='station'){UI.wpHtml=`${esc(at.href)}<br>(another web site)<br><button type="button" onclick="wpShow('')">Menu</button>`;$('wp-scr').innerHTML=wpScreen();return;}
   wpShow(at.pathname);
 }
+const wpZone=()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch(e){return '';}};
 async function wpSave(cfg,msg){
+  if(!cfg.timezone&&!cfg.zoned)cfg.timezone=wpZone();delete cfg.zoned;
   try{D.wap=await postJ('/api/wap/settings',cfg);closeSheet();setMsg('wp-msg','ok',msg);render(true);wpShow('');return true;}
   catch(e){const m=$('sheet-msg');if(m&&$('scrim').classList.contains('on')){m.className='msg err';m.textContent=e.message;}else setMsg('wp-msg','err',e.message);return false;}
 }
+async function wpTitle(){const c=wpCfg();c.title=(UI.wpT??c.title).trim()||'Brew-Server';if(await wpSave(c,'Title saved.')){UI.wpT=undefined;render(true);}}
 function wpToggle(){const c=wpCfg();c.enabled=!c.enabled;wpSave(c,c.enabled?'Switched on.':'Switched off.');}
 function wpMove(k,by){const c=wpCfg(),i=c.items.splice(k,1)[0];c.items.splice(k+by,0,i);wpSave(c,'Saved.');}
 function wpSettings(){
   const c=D.wap.config;$('sheet').classList.remove('full');
   $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">WAP settings</h3></div><div class="sb">
-   <div><label class="l" for="wps-t">Title of the menu</label><input class="f" id="wps-t" maxlength="30" value="${esc(c.title)}" autocomplete="off" style="width:100%"></div>
    <div><label class="l" for="wps-l">Language of the ready-made pages</label><select class="f" id="wps-l" style="width:100%">${[['en','English'],['de','Deutsch']].map(([k,l])=>`<option value="${k}" ${c.language===k?'selected':''}>${l}</option>`).join('')}</select><div class="mut" style="font-size:12px;margin-top:4px">The names in the menu stay as you wrote them.</div></div>
+   <div><label class="l" for="wps-z">Time zone of the times</label><input class="f" id="wps-z" value="${esc(c.timezone||wpZone())}" placeholder="Europe/Vienna" autocomplete="off" spellcheck="false" style="width:100%"></div>
    <div class="msg" id="sheet-msg" style="padding:0"></div></div>
-   <div class="acts"><button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="const c=wpCfg();c.title=v('wps-t');c.language=v('wps-l');wpSave(c,'Saved.')">Save</button></div>`;
+   <div class="acts"><button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="const c=wpCfg();c.language=v('wps-l');c.timezone=v('wps-z');c.zoned=true;wpSave(c,'Saved.')">Save</button></div>`;
   $('scrim').classList.add('on');
 }
 function wpEdit(k){
@@ -4655,10 +4660,10 @@ mod tests {
     fn wap_page_edits_the_menu_of_the_radios() {
         assert!(PAGE_HTML.contains("['wap','WAP','globe','Integrations',null,true]"), "menu entry, admins only");
         assert!(PAGE_HTML.contains("if(p==='wap'&&first&&D.who.admin){set('wap','/api/wap');"), "loaded once, so that input is not lost");
-        for name in ["R.wap=()=>{", "const WPK={", "function wpText(", "async function wpShow(", "async function wpSave(", "function wpMove(", "function wpEdit(", "function wpEditSave("] {
+        for name in ["R.wap=()=>{", "const WPK={", "function wpText(", "async function wpShow(", "async function wpSave(", "function wpMove(", "async function wpTitle(", "function wpEdit(", "function wpEditSave("] {
             assert_eq!(PAGE_HTML.matches(name).count(), 1, "{name} once");
         }
-        for kind in ["stations:[", "radios:[", "positions:[", "networks:[", "page:[", "link:["] { assert!(PAGE_HTML.contains(kind), "{kind}"); }
+        for kind in ["stations:[", "radios:[", "positions:[", "networks:[", "pictures:[", "page:[", "link:["] { assert!(PAGE_HTML.contains(kind), "{kind}"); }
         assert!(PAGE_HTML.contains("postJ('/api/wap/settings',cfg)") && PAGE_HTML.contains("postJ('/api/wap/preview',{config:"), "preview before saving");
     }
 

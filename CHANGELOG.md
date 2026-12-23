@@ -2,6 +2,24 @@
 
 All notable changes to brew-server, newest first.
 
+Version 2.0.14 (WAP: browsing, time, picture test) changes:
+
+- **Back** also at the end of the lists, and `<` and `>` next to a radio,
+  station or network lead to the one before and after it.
+- **Positions with date and time** to the second. New setting *Time zone* on the
+  WAP page (*Settings*), filled in from the browser when you save there.
+- **Stations with their location**, also when a station reports it with a
+  telemetry login of its own or only Fleet Control knows it.
+- **Multi Network:** networks are switched one by one. *All networks* is gone
+  from the radio, the main switch is on the dashboard.
+- **Title on the radio:** a field of its own on the WAP page for the first line
+  of the menu. It is *Brew-Server* unless you change it. A title that is
+  already saved stays.
+- **Picture test for radios:** new WAP menu entry *Picture test* with small
+  pictures as PNG, GIF, JPEG and WBMP, in several widths, and a drawing in
+  strips. It shows what a radio can draw. Needs Bost FlowStation v0.8.23 or
+  newer.
+
 Version 2.0.13 (WAP: Multi Network from a radio) changes:
 
 - **Multi Network from a radio:** new WAP menu entry *Multi Network*: all

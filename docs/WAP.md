@@ -30,7 +30,8 @@ if the pages should not be readable on the way.
 
 ## The menu
 
-Dashboard: **WAP**, under Integrations (admins only). Changes apply at once and
+Dashboard: **WAP**, under Integrations (admins only). *Title on the radio* is the
+first line of the menu, `Brew-Server` unless you change it. Changes apply at once and
 are written to the config file.
 
 | Entry | Shows |
@@ -39,8 +40,13 @@ are written to the config file.
 | Radios | registered radios and terminals with call sign, station and groups |
 | Positions | last GPS position with its age, and distance and direction from the asking radio |
 | Multi Network | the links to other networks, to switch them on and off (see below) |
+| Picture test | small pictures in several formats and widths, to see what a radio can draw; needs Bost FlowStation v0.8.23 or newer |
 | Own page | HTML that you type or upload, at most 32 KB; text and links arrive on the radio |
 | Link | another web site; the station loads it without the Brew login |
+
+`<` and `>` next to a name lead to the entry before and after it in the list.
+The location of a station is the one it reports, else the one on **Accounts**,
+else the one in its config in Fleet Control.
 
 Bridges are left out everywhere: logins and numbers of the type *Bridge* (set on
 **Stations & Cells** or in the **Directory**), what is registered over such a
@@ -55,11 +61,12 @@ its ISSI under *Seen by* to check its rights.
 
 ## Switching networks from a radio
 
-An entry of the kind *Multi Network* lists *All networks* (the main switch) and
-every network by name. Each one shows its status with *On* and *Off*. The change
+An entry of the kind *Multi Network* lists every network by name. Each one shows its status with *On* and *Off*. The change
 is made after the question is answered with *Yes*, applies at once and is
 written to the config file, as on the *Multi Network* page.
 
+- The main switch of Multi Network is only on the dashboard. While it is off, the
+  radio shows that.
 - Only listed ISSIs can use it. It cannot be opened for all radios.
 - Each question works once and for five minutes, only for the radio that was
   asked. Loading a page again never switches anything.
@@ -83,13 +90,14 @@ is closed for a radio is missing in its menu, and its address answers with 403.
 ```toml
 [wap]
 enabled = true
-title = "Brew"
+title = "Brew-Server"         # first line of the menu
 language = "en"               # of the ready-made pages: en or de
+timezone = "Europe/Vienna"    # of the times on them; without it UTC
 
 [[wap.items]]
 id = "positions"              # address: /brew/wap/positions
 title = "Positions"
-kind = "positions"            # stations, radios, positions, networks, page (html) or link (url)
+kind = "positions"            # stations, radios, positions, networks, pictures, page (html) or link (url)
 for_all = false
 issis = [1234567]
 ```

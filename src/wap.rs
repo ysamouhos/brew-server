@@ -45,13 +45,15 @@ const ISSIS_MAX: usize = 5_000;
 /// How long the question before switching a network can be answered.
 const ASK_FOR: Duration = Duration::from_secs(300);
 
-/// `[wap]`. `language`: of the ready-made pages, `en` or `de`.
+/// `[wap]`. `language`: of the ready-made pages, `en` or `de`. `timezone`: of the times on them, empty = UTC.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WapConfig {
     pub enabled: bool,
     pub title: String,
     pub language: Language,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub timezone: String,
     pub items: Vec<WapItem>,
 }
 
@@ -71,6 +73,8 @@ pub enum Kind {
     Positions,
     /// Multi Network on and off; never open for all.
     Networks,
+    /// Small pictures in several formats and widths, to see what a radio can draw.
+    Pictures,
     /// `html`
     Page,
     /// `url`
@@ -104,8 +108,9 @@ impl Default for WapConfig {
         };
         Self {
             enabled: true,
-            title: "Brew".into(),
+            title: "Brew-Server".into(),
             language: Language::En,
+            timezone: String::new(),
             // Where somebody is right now is nobody's business until it is opened.
             items: vec![item("stations", "Stations", Kind::Stations, true), item("radios", "Radios", Kind::Radios, true), item("positions", "Positions", Kind::Positions, false)],
         }
@@ -118,6 +123,7 @@ impl WapConfig {
     /// Trims, sorts and drops what an entry's kind does not use.
     pub fn tidy(&mut self) {
         self.title = self.title.trim().into();
+        self.timezone = self.timezone.trim().into();
         for i in &mut self.items {
             i.id = i.id.trim().to_ascii_lowercase();
             i.title = i.title.trim().into();
@@ -132,6 +138,7 @@ impl WapConfig {
     pub fn validate(&self) -> Result<(), String> {
         let text = |s: &str| !s.is_empty() && s.chars().count() <= TITLE_MAX && !s.chars().any(char::is_control);
         if !text(&self.title) { return Err(format!("the title needs 1 to {TITLE_MAX} characters")); }
+        crate::pool_schedule::zone(&self.timezone)?;
         if self.items.len() > ITEMS_MAX { return Err(format!("at most {ITEMS_MAX} menu entries")); }
         let mut seen = HashSet::new();
         for i in &self.items {
@@ -175,30 +182,41 @@ struct Texts {
     none: &'static str, offline: &'static str, radios: &'static str, station: &'static str, groups: &'static str, position: &'static str,
     other: &'static str, menu: &'static str, back: &'static str, age: &'static str, from_you: &'static str, now: &'static str, closed: &'static str, missing: &'static str,
     points: [&'static str; 8], comma: bool,
-    all: &'static str, status: &'static str, on: &'static str, off: &'static str, up: &'static str, down: &'static str,
+    status: &'static str, on: &'static str, off: &'static str, up: &'static str, down: &'static str,
     ask_on: &'static str, ask_off: &'static str, yes: &'static str, no: &'static str, is_now: &'static str, is_already: &'static str,
     all_off: &'static str, too_old: &'static str, only_shown: &'static str, failed: &'static str,
+    width: &'static str, strips: &'static str, site: &'static str, not_set: &'static str,
 }
 
 const EN: Texts = Texts {
     none: "Nothing to show", offline: "offline", radios: "Radios", station: "Station", groups: "Groups", position: "Position",
     other: "other server", menu: "Menu", back: "Back", age: "Age", from_you: "From you", now: "now", closed: "Not open for this radio", missing: "Page not found",
     points: ["N", "NE", "E", "SE", "S", "SW", "W", "NW"], comma: false,
-    all: "All networks", status: "Status", on: "on", off: "off", up: "connected", down: "not connected",
+    status: "Status", on: "on", off: "off", up: "connected", down: "not connected",
     ask_on: "Switch on?", ask_off: "Switch off?", yes: "Yes", no: "No", is_now: "is now", is_already: "was already",
-    all_off: "All networks are switched off", too_old: "This question is no longer valid", only_shown: "Preview: nothing was switched", failed: "Not saved",
+    all_off: "Multi Network is switched off on the server", too_old: "This question is no longer valid", only_shown: "Preview: nothing was switched", failed: "Not saved",
+    width: "Width", strips: "Map in strips", site: "Location", not_set: "not set",
 };
 const DE: Texts = Texts {
     none: "Nichts vorhanden", offline: "offline", radios: "Funkgeräte", station: "Station", groups: "Gruppen", position: "Position",
     other: "anderer Server", menu: "Menü", back: "Zurück", age: "Alter", from_you: "Von dir", now: "jetzt", closed: "Für dieses Funkgerät nicht freigegeben", missing: "Seite nicht gefunden",
     points: ["N", "NO", "O", "SO", "S", "SW", "W", "NW"], comma: true,
-    all: "Alle Netze", status: "Status", on: "an", off: "aus", up: "verbunden", down: "nicht verbunden",
+    status: "Status", on: "an", off: "aus", up: "verbunden", down: "nicht verbunden",
     ask_on: "Einschalten?", ask_off: "Ausschalten?", yes: "Ja", no: "Nein", is_now: "ist jetzt", is_already: "war schon",
-    all_off: "Alle Netze sind ausgeschaltet", too_old: "Diese Frage gilt nicht mehr", only_shown: "Vorschau: nichts geschaltet", failed: "Nicht gespeichert",
+    all_off: "Multi Network ist am Server ausgeschaltet", too_old: "Diese Frage gilt nicht mehr", only_shown: "Vorschau: nichts geschaltet", failed: "Nicht gespeichert",
+    width: "Breite", strips: "Karte in Streifen", site: "Standort", not_set: "nicht eingetragen",
 };
 
 impl Texts {
     fn of(l: Language) -> &'static Self { match l { Language::En => &EN, Language::De => &DE } }
+
+    /// Date and time to the second, in the zone of the settings.
+    fn time(&self, cfg: &WapConfig, at_ms: u64) -> String {
+        let zone = crate::pool_schedule::zone(&cfg.timezone).unwrap_or(jiff::tz::TimeZone::UTC);
+        let Ok(at) = jiff::Timestamp::from_millisecond(at_ms as i64) else { return "-".into() };
+        let format = if self.comma { "%d.%m.%Y %H:%M:%S" } else { "%Y-%m-%d %H:%M:%S" };
+        format!("{}{}", at.to_zoned(zone).strftime(format), if cfg.timezone.is_empty() { " UTC" } else { "" })
+    }
 
     /// "3 min", "5 h", "2 d": short, for a small display.
     fn age(&self, ms: u64) -> String {
@@ -265,8 +283,12 @@ struct Station { key: String, name: String, online: bool, at: Option<(f64, f64)>
 /// The stations of this server: connected ones, and those with a place in the settings. No terminals, no bridges.
 async fn stations(state: &AppState) -> Vec<Station> {
     let places = state.locations.read().map(|l| l.clone()).unwrap_or_default();
+    let fleet_places = crate::fleet_bulk::positions(state);
+    // A station can have logins of their own for telemetry and control; Fleet Control knows its Brew login.
+    let brew_logins: HashMap<String, String> = state.fleet.lock().unwrap_or_else(|e| e.into_inner()).stations().into_iter().filter_map(|s| Some((s.id, s.brew_login?))).collect();
+    let brew_login = |id: &String| brew_logins.get(id).unwrap_or(id).clone();
     let kinds = Kinds::of(state);
-    let known: HashSet<String> = state.telemetry.read().await.stations.values().map(|t| t.id.clone()).collect();
+    let known: HashSet<String> = state.telemetry.read().await.stations.values().map(|t| brew_login(&t.id)).collect();
     let mut out: BTreeMap<String, Station> = BTreeMap::new();
     for (key, p) in places.iter().filter(|(k, p)| p.icon.as_deref() != Some("terminal") && !kinds.no_station(k, None)) {
         let name = if p.name.trim().is_empty() { key.clone() } else { p.name.clone() };
@@ -293,9 +315,10 @@ async fn stations(state: &AppState) -> Vec<Station> {
             s.radios += radios.get(id).copied().unwrap_or(0);
         }
     }
+    for s in out.values_mut().filter(|s| s.at.is_none()) { s.at = fleet_places.get(&s.key).copied(); }
     // What the station says about itself comes first, as on the map.
     for t in state.telemetry.read().await.stations.values() {
-        let Some(s) = out.get_mut(&t.id) else { continue };
+        let Some(s) = out.get_mut(&brew_login(&t.id)) else { continue };
         if let Some(n) = t.site_name.as_ref().filter(|n| !n.trim().is_empty()) { s.name = n.clone(); }
         if let Some(at) = t.site_location.filter(|(a, o)| crate::fedroute::valid_position(*a, *o)) { s.at = Some(at); }
     }
@@ -360,20 +383,52 @@ fn page(status: StatusCode, title: &str, body: &str) -> Response {
     (status, [(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], html).into_response()
 }
 
+/// A picture has to fit into one answer of the station.
+#[cfg(test)]
+const PICTURE_MAX: usize = 541;
+/// For [`Kind::Pictures`]: name, content type, bytes.
+const PICTURES: [(&str, &str, &[u8]); 11] = [
+    ("sample.png", "image/png", include_bytes!("../assets/wap/sample.png")),
+    ("sample.gif", "image/gif", include_bytes!("../assets/wap/sample.gif")),
+    ("sample.jpg", "image/jpeg", include_bytes!("../assets/wap/sample.jpg")),
+    ("sample.wbmp", "image/vnd.wap.wbmp", include_bytes!("../assets/wap/sample.wbmp")),
+    ("width-120.png", "image/png", include_bytes!("../assets/wap/width-120.png")),
+    ("width-160.png", "image/png", include_bytes!("../assets/wap/width-160.png")),
+    ("width-200.png", "image/png", include_bytes!("../assets/wap/width-200.png")),
+    ("width-240.png", "image/png", include_bytes!("../assets/wap/width-240.png")),
+    ("strip-1.png", "image/png", include_bytes!("../assets/wap/strip-1.png")),
+    ("strip-2.png", "image/png", include_bytes!("../assets/wap/strip-2.png")),
+    ("strip-3.png", "image/png", include_bytes!("../assets/wap/strip-3.png")),
+];
+
 /// The lines of a page, with the way back to its list (`back`, below the menu) and to the menu.
-struct Lines<'a> { base: &'a str, t: &'static Texts, back: Option<&'a str>, out: String }
+struct Lines<'a> { base: &'a str, id: &'a str, t: &'static Texts, back: Option<&'a str>, out: String }
 
 impl Lines<'_> {
     fn text(&mut self, s: &str) { let _ = write!(self.out, "{}<br>", esc(s)); }
     fn link(&mut self, path: &str, name: &str, more: &str) {
         let _ = write!(self.out, "<a href=\"{}/{path}\">{}</a>{}{}<br>", self.base, esc(name), if more.is_empty() { "" } else { " " }, esc(more));
     }
+    /// The name of what the page shows, with a way to the one before and after it in the list.
+    fn head(&mut self, name: &str, keys: &[String], key: &str) {
+        let at = keys.iter().position(|k| k == key);
+        let way = |to: Option<&String>, sign: &str| to.map(|k| format!("<a href=\"{}/{}/{k}\">{sign}</a>", self.base, self.id)).unwrap_or_default();
+        let before = way(at.and_then(|i| keys.get(i.checked_sub(1)?)), "&lt;");
+        let after = way(at.and_then(|i| keys.get(i + 1)), "&gt;");
+        let _ = write!(self.out, "{}<br>", [before, esc(name), after].iter().filter(|s| !s.is_empty()).map(String::as_str).collect::<Vec<_>>().join(" "));
+    }
+    /// A picture of this entry. A station passes on what fits into one answer.
+    fn picture(&mut self, name: &str, file: &str) {
+        let label = if name.is_empty() { String::new() } else { format!("{name}<br>") };
+        let _ = write!(self.out, "{label}<img src=\"{}/{}/{file}\" alt=\"-\"><br>", self.base, self.id);
+    }
     /// Locator, latitude and longitude, each on a line of its own.
     fn place(&mut self, lat: f64, lon: f64) { for s in [locator(lat, lon), format!("{lat:.5}"), format!("{lon:.5}")] { self.text(&s); } }
     fn done(mut self, title: &str) -> Response {
         if self.out.is_empty() { self.text(self.t.none); }
-        if let Some(list) = self.back { self.link(list, self.t.back, ""); }
-        let _ = write!(self.out, "<a href=\"{}\">{}</a>", self.base, self.t.menu);
+        // From a list the menu is the way back.
+        let menu = if let Some(list) = self.back { self.link(list, self.t.back, ""); self.t.menu } else { self.t.back };
+        let _ = write!(self.out, "<a href=\"{}\">{menu}</a>", self.base);
         page(StatusCode::OK, title, &self.out)
     }
 }
@@ -397,14 +452,14 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
     let back = |status, text: &str| page(status, &cfg.title, &format!("{}<br><a href=\"{base}\">{}</a>", esc(text), t.menu));
     let Some(item) = cfg.items.iter().find(|i| i.id == id && !i.hidden) else { return back(StatusCode::NOT_FOUND, t.missing) };
     if !item.open_for(asker) { return back(StatusCode::FORBIDDEN, t.closed); }
-    let mut l = Lines { base, t, back: rest.map(|_| id), out: String::new() };
+    let mut l = Lines { base, id, t, back: rest.map(|_| id), out: String::new() };
     let now = crate::telemetry::now_ms();
     let title = item.title.as_str();
     match (item.kind, rest) {
         (Kind::Page, None) => {
             let own = &item.html;
             let whole = own.to_ascii_lowercase().contains("<html");
-            let back = format!("<br><a href=\"{base}\">{}</a>", t.menu);
+            let back = format!("<br><a href=\"{base}\">{}</a>", t.back);
             if !whole { return page(StatusCode::OK, title, &format!("{own}{back}")); }
             // The way back goes to the end of the page, in front of its closing tag.
             let at = own.to_ascii_lowercase().rfind("</body").unwrap_or(own.len());
@@ -417,13 +472,17 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
             l.done(title)
         }
         (Kind::Stations, Some(key)) => {
-            let Some(s) = stations(state).await.into_iter().find(|s| s.key == key) else { return back(StatusCode::NOT_FOUND, t.missing) };
-            l.text(&s.name);
+            let all = stations(state).await;
+            let Some(s) = all.iter().find(|s| s.key == key) else { return back(StatusCode::NOT_FOUND, t.missing) };
+            l.head(&s.name, &all.iter().map(|s| s.key.clone()).collect::<Vec<_>>(), key);
             if s.online { l.text(&format!("{}: {}", t.radios, s.radios)); } else { l.text(t.offline); }
-            if let Some(at) = s.at {
-                l.place(at.0, at.1);
-                if let Some(own) = own_place(state, asker).await { l.text(&format!("{}: {}", t.from_you, t.way(own, at))); }
-            }
+            let Some(at) = s.at else {
+                l.text(&format!("{}: {}", t.site, t.not_set));
+                return l.done(title);
+            };
+            l.text(&format!("{}:", t.site));
+            l.place(at.0, at.1);
+            if let Some(own) = own_place(state, asker).await { l.text(&format!("{}: {}", t.from_you, t.way(own, at))); }
             l.done(title)
         }
         (Kind::Radios, None) => {
@@ -431,8 +490,9 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
             l.done(title)
         }
         (Kind::Radios, Some(issi)) => {
-            let Some(r) = radios(state).await.into_iter().find(|r| r.issi.to_string() == issi) else { return back(StatusCode::NOT_FOUND, t.missing) };
-            l.text(&r.name);
+            let all = radios(state).await;
+            let Some(r) = all.iter().find(|r| r.issi.to_string() == issi) else { return back(StatusCode::NOT_FOUND, t.missing) };
+            l.head(&r.name, &all.iter().map(|r| r.issi.to_string()).collect::<Vec<_>>(), issi);
             l.text(&format!("{}: {}", t.station, r.station.as_deref().unwrap_or(t.other)));
             if !r.groups.is_empty() { l.text(&format!("{}: {}", t.groups, r.groups.iter().map(u32::to_string).collect::<Vec<_>>().join(", "))); }
             // The position has its own right.
@@ -452,14 +512,34 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
             l.done(title)
         }
         (Kind::Positions, Some(issi)) => {
-            let Some(f) = positions(state).await.into_iter().find(|f| f.issi.to_string() == issi) else { return back(StatusCode::NOT_FOUND, t.missing) };
-            l.text(&named(state, f.issi));
+            let all = positions(state).await;
+            let Some(f) = all.iter().find(|f| f.issi.to_string() == issi) else { return back(StatusCode::NOT_FOUND, t.missing) };
+            l.head(&named(state, f.issi), &all.iter().map(|f| f.issi.to_string()).collect::<Vec<_>>(), issi);
             if f.emergency { l.text("SOS"); }
-            l.text(&format!("{}: {}", t.age, t.age(now.saturating_sub(f.at_ms))));
+            l.text(&t.time(cfg, f.at_ms));
+            if now.saturating_sub(f.at_ms) >= 60_000 { l.text(&format!("{}: {}", t.age, t.age(now.saturating_sub(f.at_ms)))); }
             l.place(f.lat, f.lon);
             if let Some(own) = own_place(state, asker).await.filter(|_| !asker.issis.contains(&f.issi)) { l.text(&format!("{}: {}", t.from_you, t.way(own, (f.lat, f.lon)))); }
             l.done(title)
         }
+        (Kind::Pictures, None) => {
+            for (name, file) in [("PNG", "sample.png"), ("GIF", "sample.gif"), ("JPEG", "sample.jpg"), ("WBMP", "sample.wbmp")] { l.picture(name, file); }
+            l.link(&format!("{id}/width"), t.width, "");
+            l.link(&format!("{id}/strips"), t.strips, "");
+            l.done(title)
+        }
+        (Kind::Pictures, Some("width")) => {
+            for (name, file) in [("120", "width-120.png"), ("160", "width-160.png"), ("200", "width-200.png"), ("240", "width-240.png")] { l.picture(name, file); }
+            l.done(title)
+        }
+        (Kind::Pictures, Some("strips")) => {
+            for file in ["strip-1.png", "strip-2.png", "strip-3.png"] { l.picture("", file); }
+            l.done(title)
+        }
+        (Kind::Pictures, Some(file)) => match PICTURES.iter().find(|(name, ..)| *name == file) {
+            Some((_, kind, bytes)) => (StatusCode::OK, [(header::CONTENT_TYPE, *kind), (header::CACHE_CONTROL, "no-store")], *bytes).into_response(),
+            None => back(StatusCode::NOT_FOUND, t.missing),
+        },
         (Kind::Networks, rest) => networks(state, &cfg.title, item, base, t, rest.unwrap_or_default(), asker).await,
         _ => back(StatusCode::NOT_FOUND, t.missing),
     }
@@ -470,7 +550,7 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
 fn stamp() -> String { format!("{:x}", crate::telemetry::now_ms()) }
 
 /// A question that waits for its *Yes*.
-struct Ask { issi: u32, network: Option<String>, on: bool, since: Instant }
+struct Ask { issi: u32, network: String, on: bool, since: Instant }
 
 /// The open questions, by the last part of the address of *Yes*.
 #[derive(Default)]
@@ -495,31 +575,29 @@ impl Asks {
 }
 
 /// The switches of Multi Network: the list, `<slot>`, `<slot>/on`, `<slot>/off` (the question)
-/// and `yes/<key>` (the answer). Slot 0 is the main switch of all networks.
+/// and `yes/<key>` (the answer). The main switch is only on the dashboard.
 async fn networks(state: &Arc<AppState>, menu: &str, item: &WapItem, base: &str, t: &'static Texts, rest: &str, asker: &Asker) -> Response {
     let cfg = state.networks.read().map(|c| c.clone()).unwrap_or_default();
     let slots = state.netlinks.slots(&cfg);
     let word = |on| if on { t.on } else { t.off };
-    let name = |n: &Option<String>| n.clone().unwrap_or_else(|| t.all.into());
     let id = &item.id;
-    let slot_of = |n: &Option<String>| n.as_ref().map_or(Some(0), |n| slots.get(n).copied());
-    let is_on = |cfg: &crate::config::MultiNetworkConfig, n: &Option<String>| match n {
-        None => Some(cfg.enabled),
-        Some(n) => cfg.networks.iter().find(|x| &x.name == n).map(|x| x.enabled),
-    };
+    let is_on = |cfg: &crate::config::MultiNetworkConfig, n: &str| cfg.networks.iter().find(|x| x.name == n).map(|x| x.enabled);
+    // In the order of the dashboard.
+    let listed: Vec<(u8, &str)> = cfg.networks.iter().filter_map(|n| Some((slots.get(&n.name).copied()?, n.name.as_str()))).collect();
     // Every link is new, see `stamp`. The menu too: its link to this page is.
     let now = stamp();
     let link = |path: &str, name: &str| format!("<a href=\"{base}/{path}?{now}\">{}</a><br>", esc(name));
     let done = |status, mut out: String| {
-        let _ = write!(out, "<a href=\"{base}?{now}\">{}</a>", t.menu);
+        // From the list the menu is the way back, as in `Lines::done`.
+        let _ = write!(out, "<a href=\"{base}?{now}\">{}</a>", if rest.is_empty() { t.back } else { t.menu });
         page(status, menu, &out)
     };
     let missing = || done(StatusCode::NOT_FOUND, format!("{}<br>", t.missing));
     if rest.is_empty() {
         let mut out = format!("<b>{}</b><br>", esc(&item.title));
         if cfg.networks.is_empty() { let _ = write!(out, "{}<br>", t.none); return done(StatusCode::OK, out); }
-        let _ = write!(out, "{}", link(&format!("{id}/0"), t.all));
-        for n in &cfg.networks { if let Some(s) = slots.get(&n.name) { let _ = write!(out, "{}", link(&format!("{id}/{s}"), &n.name)); } }
+        if !cfg.enabled { let _ = write!(out, "{}<br>", t.all_off); }
+        for (s, n) in &listed { let _ = write!(out, "{}", link(&format!("{id}/{s}"), n)); }
         return done(StatusCode::OK, out);
     }
     let (first, second) = rest.split_once('/').unwrap_or((rest, ""));
@@ -527,17 +605,14 @@ async fn networks(state: &Arc<AppState>, menu: &str, item: &WapItem, base: &str,
         let Some(ask) = asker.issis.first().and_then(|i| state.wap_asks.take(second, *i)) else {
             return done(StatusCode::OK, format!("{}<br>{}", t.too_old, link(id, t.back)));
         };
-        let mut out = format!("{}<br>", esc(&name(&ask.network)));
+        let mut out = format!("{}<br>", esc(&ask.network));
         let Some(was) = is_on(&cfg, &ask.network) else { return missing() };
         if was == ask.on {
             let _ = write!(out, "{} {}<br>", t.is_already, word(ask.on));
         } else {
             let mut new = cfg.clone();
-            match &ask.network {
-                None => new.enabled = ask.on,
-                Some(n) => for x in new.networks.iter_mut().filter(|x| &x.name == n) { x.enabled = ask.on; },
-            }
-            tracing::warn!(issi = ask.issi, network = ask.network.as_deref().unwrap_or("(all)"), on = ask.on, "Multi Network switched by a radio (WAP)");
+            for x in new.networks.iter_mut().filter(|x| x.name == ask.network) { x.enabled = ask.on; }
+            tracing::warn!(issi = ask.issi, network = %ask.network, on = ask.on, "Multi Network switched by a radio (WAP)");
             if let Err(e) = crate::netlink::apply(state, new, &format!("WAP, ISSI {}", ask.issi)).await {
                 tracing::error!(error = %e, "Multi Network switch of a radio (WAP)");
                 let _ = write!(out, "{}<br>", t.failed);
@@ -546,24 +621,25 @@ async fn networks(state: &Arc<AppState>, menu: &str, item: &WapItem, base: &str,
             let set = state.networks.read().ok().and_then(|c| is_on(&c, &ask.network)).unwrap_or(was);
             let _ = write!(out, "{} {}<br>", t.is_now, word(set));
         }
-        if let Some(s) = slot_of(&ask.network) { let _ = write!(out, "{}", link(&format!("{id}/{s}"), t.status)); }
+        if let Some(s) = slots.get(&ask.network) { let _ = write!(out, "{}", link(&format!("{id}/{s}"), t.status)); }
         let _ = write!(out, "{}", link(id, t.back));
         return done(StatusCode::OK, out);
     }
     let Ok(slot) = first.parse::<u8>() else { return missing() };
-    let network = if slot == 0 { None } else {
-        match cfg.networks.iter().find(|n| slots.get(&n.name) == Some(&slot)) { Some(n) => Some(n.name.clone()), None => return missing() }
-    };
-    let Some(on) = is_on(&cfg, &network) else { return missing() };
-    let mut out = format!("<b>{}</b><br>", esc(&name(&network)));
+    let Some(at) = listed.iter().position(|(s, _)| *s == slot) else { return missing() };
+    let network = listed[at].1;
+    let Some(on) = is_on(&cfg, network) else { return missing() };
+    let mut out = format!("<b>{}</b><br>", esc(network));
     match second {
         "" => {
+            // A way to the network before and after it.
+            let way = |to: Option<&(u8, &str)>, sign| to.map(|(s, _)| link(&format!("{id}/{s}"), sign).replace("<br>", "")).unwrap_or_default();
+            let (before, after) = (way(at.checked_sub(1).and_then(|i| listed.get(i)), "<"), way(listed.get(at + 1), ">"));
+            out = format!("{} <b>{}</b> {}", before, esc(network), after).trim().to_owned() + "<br>";
             let _ = write!(out, "{}: {}", t.status, word(on));
-            if let Some(n) = network.as_ref().filter(|_| on && cfg.enabled) {
-                let _ = write!(out, ", {}", if crate::netlink::connected(state).contains(n) { t.up } else { t.down });
-            }
+            if on && cfg.enabled { let _ = write!(out, ", {}", if crate::netlink::connected(state).contains(network) { t.up } else { t.down }); }
             out.push_str("<br>");
-            if network.is_some() && !cfg.enabled { let _ = write!(out, "{}<br>", t.all_off); }
+            if !cfg.enabled { let _ = write!(out, "{}<br>", t.all_off); }
             for (to, on) in [("on", true), ("off", false)] {
                 let mut w = word(on).to_owned();
                 w[..1].make_ascii_uppercase();
@@ -577,7 +653,7 @@ async fn networks(state: &Arc<AppState>, menu: &str, item: &WapItem, base: &str,
             if asker.preview {
                 let _ = write!(out, "{}<br>", t.only_shown);
             } else if let Some(&issi) = asker.issis.first() {
-                let key = state.wap_asks.add(Ask { issi, network, on: want, since: Instant::now() });
+                let key = state.wap_asks.add(Ask { issi, network: network.to_owned(), on: want, since: Instant::now() });
                 let _ = write!(out, "{}", link(&format!("{id}/yes/{key}"), t.yes));
             }
             let _ = write!(out, "{}", link(&format!("{id}/{slot}"), t.no));

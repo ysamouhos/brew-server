@@ -592,12 +592,13 @@ lon = 23.7640
 # See docs/WAP.md.
 # [wap]
 # enabled = true
-# title = "Brew"
+# title = "Brew-Server"          # first line of the menu
 # language = "en"                # of the ready-made pages: en or de
+# timezone = "Europe/Vienna"     # of the times on them; without it UTC
 # [[wap.items]]                  # the menu, in this order
 # id = "stations"                # address: /brew/wap/stations
 # title = "Stations"
-# kind = "stations"              # stations, radios, positions, networks, page or link
+# kind = "stations"              # stations, radios, positions, networks, pictures, page or link
 # for_all = true
 # [[wap.items]]
 # id = "positions"

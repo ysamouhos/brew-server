@@ -64,7 +64,8 @@ async fn positions_stay_closed_until_the_radio_is_on_the_list() {
     assert_eq!(s, 200);
     assert!(list.contains("OE1TST</a> 7 min, 9,4 km O<br>"), "{list}");
     let (_, one) = get(&state, &c, &format!("positions/{FRIEND}"), &me()).await;
-    assert!(one.contains("OE1TST 2320973<br>Alter: 7 min<br>JN88ge<br>48.20820<br>16.50000<br>Von dir: 9,4 km O<br><a href=\"/brew/wap/positions\">Zurück</a><br><a href=\"/brew/wap\">Menü</a>"), "{one}");
+    let at = positions(&state).await.iter().find(|f| f.issi == FRIEND).unwrap().at_ms;
+    assert!(one.contains(&format!("OE1TST 2320973<br>{}<br>", DE.time(&c, at))) && one.contains(" UTC<br>Alter: 7 min<br>JN88ge<br>48.20820<br>16.50000<br>Von dir: 9,4 km O<br><a href=\"/brew/wap/positions\">Zurück</a><br><a href=\"/brew/wap\">Menü</a>"), "{one}");
     assert!(get(&state, &c, &format!("radios/{FRIEND}"), &me()).await.1.contains("/brew/wap/positions/2320973"));
     // Another radio and an unknown one stay out.
     assert_eq!(get(&state, &c, "positions", &Asker { issis: vec![FRIEND], ..Default::default() }).await.0, 403);
@@ -112,6 +113,7 @@ async fn a_listed_radio_switches_a_network_after_a_question() {
 
     let (_, menu) = get(&state, &c, "", &me()).await;
     let (_, list) = get(&state, &c, &link(&menu, "Netze"), &me()).await;
+    assert!(list.contains(">Zurück</a>") && !list.contains("Menü") && !list.contains("Alle Netze"), "{list}");
     let one = link(&list, "Tetra &lt;Pack&gt;");
     let (_, page) = get(&state, &c, &one, &me()).await;
     assert!(page.contains("Status: an, nicht verbunden<br>"), "{page}");
@@ -135,12 +137,15 @@ async fn a_listed_radio_switches_a_network_after_a_question() {
     state.networks.write().unwrap().networks[0].enabled = true;
     assert!(get(&state, &c, &yes, &me()).await.1.contains("gilt nicht mehr") && on(0));
 
-    // The main switch: the networks keep their own.
-    let (_, ask) = get(&state, &c, "net/0/off", &me()).await;
-    assert!(get(&state, &c, &link(&ask, "Ja"), &me()).await.1.contains("Alle Netze<br>ist jetzt aus<br>"));
-    assert!(!state.networks.read().unwrap().enabled && on(0) && on(1));
-    assert!(get(&state, &c, &one, &me()).await.1.contains("Alle Netze sind ausgeschaltet"));
-    for gone in ["net/9", "net/x", "net/1/maybe"] { assert_eq!(get(&state, &c, gone, &me()).await.0, 404, "{gone}"); }
+    // From one network to the next and back.
+    let (_, page) = get(&state, &c, &one, &me()).await;
+    let next = link(&page, "&gt;");
+    let (_, page) = get(&state, &c, &next, &me()).await;
+    assert!(link(&page, "&lt;").starts_with(one.split('?').next().unwrap()) && !page.contains("&gt;</a>"), "{page}");
+    // The main switch is not for radios, they only see it.
+    state.networks.write().unwrap().enabled = false;
+    for p in ["net", one.as_str()] { assert!(get(&state, &c, p, &me()).await.1.contains("am Server ausgeschaltet"), "{p}"); }
+    for gone in ["net/0", "net/0/on", "net/9", "net/x", "net/1/maybe"] { assert_eq!(get(&state, &c, gone, &me()).await.0, 404, "{gone}"); }
     let _ = std::fs::remove_file(file);
 }
 
@@ -202,6 +207,77 @@ async fn bridges_are_neither_stations_nor_radios() {
 }
 
 #[tokio::test]
+async fn test_pictures_fit_into_one_answer() {
+    let state = network().await;
+    let mut c = cfg();
+    let mut item = c.items[0].clone();
+    (item.id, item.kind, item.for_all, item.issis) = ("pics".into(), Kind::Pictures, false, vec![2320972]);
+    c.items.push(item);
+    let mut shown = 0;
+    for page in ["pics", "pics/width", "pics/strips"] {
+        let (status, html) = get(&state, &c, page, &me()).await;
+        assert_eq!(status, StatusCode::OK);
+        for src in html.split("<img src=\"/brew/wap/").skip(1).map(|s| s.split('"').next().unwrap()) {
+            let r = render(&state, &c, "/brew/wap", src, &me()).await;
+            assert_eq!(r.status(), StatusCode::OK, "{src}");
+            assert!(r.headers()["content-type"].to_str().unwrap().starts_with("image/"));
+            let bytes = axum::body::to_bytes(r.into_body(), 9999).await.unwrap();
+            assert!(!bytes.is_empty() && bytes.len() <= PICTURE_MAX, "{src}: {}", bytes.len());
+            shown += 1;
+        }
+    }
+    assert_eq!(shown, PICTURES.len());
+    assert_eq!(get(&state, &c, "pics/../x.png", &me()).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(render(&state, &c, "/brew/wap", "pics/sample.png", &Asker::default()).await.status(), StatusCode::FORBIDDEN);
+}
+
+#[test]
+fn times_are_in_the_zone_of_the_settings() {
+    let mut c = cfg();
+    let at = "2026-12-23T17:52:07Z".parse::<jiff::Timestamp>().unwrap().as_millisecond() as u64;
+    assert_eq!(DE.time(&c, at), "23.12.2026 17:52:07 UTC");
+    c.timezone = "Europe/Vienna".into();
+    assert_eq!((DE.time(&c, at), EN.time(&c, at)), ("23.12.2026 18:52:07".into(), "2026-12-23 18:52:07".into()));
+    assert!(c.validate().is_ok());
+    c.timezone = "Wien".into();
+    assert!(c.validate().unwrap_err().contains("time zone"));
+}
+
+#[tokio::test]
+async fn pages_lead_back_and_to_the_next_entry() {
+    let state = network().await;
+    let mut c = cfg();
+    c.items[2].for_all = true;
+    for list in ["stations", "radios", "positions"] {
+        let (_, html) = get(&state, &c, list, &me()).await;
+        assert!(html.contains("<br><a href=\"/brew/wap\">Zurück</a></body>"), "{html}");
+        let keys: Vec<&str> = html.split(&format!("/brew/wap/{list}/")).skip(1).map(|s| s.split('"').next().unwrap()).collect();
+        assert_eq!(keys.len(), 2, "{html}");
+        let (first, last) = (get(&state, &c, &format!("{list}/{}", keys[0]), &me()).await.1, get(&state, &c, &format!("{list}/{}", keys[1]), &me()).await.1);
+        assert!(first.contains(&format!(" <a href=\"/brew/wap/{list}/{}\">&gt;</a><br>", keys[1])) && !first.contains(">&lt;</a>"), "{first}");
+        assert!(last.contains(&format!("<body><a href=\"/brew/wap/{list}/{}\">&lt;</a> ", keys[0])) && !last.contains(">&gt;</a>"), "{last}");
+    }
+}
+
+#[tokio::test]
+async fn a_station_shows_its_place() {
+    let state = network().await;
+    let c = cfg();
+    let show = |login: &'static str| { let (state, c) = (state.clone(), c.clone()); async move { get(&state, &c, &format!("stations/{login}"), &me()).await.1 } };
+    assert!(show("100001").await.contains("Standort:<br>JN88eg<br>48.27670<br>16.33360<br>Von dir: "), "{}", show("100001").await);
+    state.locations.write().unwrap().clear();
+    assert!(show("100001").await.contains("Standort: nicht eingetragen<br>"));
+    // It reports its place with a telemetry login of its own.
+    let mut bts = crate::telemetry::TelemetryBts::new("tele-1".into(), None);
+    bts.site_location = Some((48.1, 16.2));
+    state.telemetry.write().await.stations.insert("tele-1".into(), bts);
+    assert!(show("100001").await.contains("nicht eingetragen"));
+    let hello: crate::fleet::Hello = serde_json::from_value(serde_json::json!({"protocol": 1, "version": "v1", "brew_login": "100001", "mcc": 232, "mnc": 20, "fleet_control": true, "capabilities": ["fleet-v1"]})).unwrap();
+    state.fleet.lock().unwrap().hello("tele-1", &hello, 1, &|_| None);
+    assert!(show("100001").await.contains("Standort:<br>JN88cc<br>48.10000<br>16.20000<br>"), "{}", show("100001").await);
+}
+
+#[tokio::test]
 async fn own_pages_and_links_join_the_menu() {
     let state = network().await;
     let mut c = cfg();
@@ -209,8 +285,8 @@ async fn own_pages_and_links_join_the_menu() {
     c.items = vec![item("info", Kind::Page, "Runde <a href=\"plan\">Plan</a>", ""), item("plan", Kind::Page, "<HTML><body>Ä</body></HTML>", ""), item("orf", Kind::Link, "", "https://orf.at/?a=1&b=2")];
     c.validate().unwrap();
     assert!(get(&state, &c, "", &me()).await.1.contains("<a href=\"https://orf.at/?a=1&amp;b=2\">orf</a>"));
-    assert!(get(&state, &c, "info", &me()).await.1.contains("<body>Runde <a href=\"plan\">Plan</a><br><a href=\"/brew/wap\">Menü</a></body>"));
-    assert_eq!(get(&state, &c, "plan", &me()).await.1, "<HTML><body>Ä<br><a href=\"/brew/wap\">Menü</a></body></HTML>");
+    assert!(get(&state, &c, "info", &me()).await.1.contains("<body>Runde <a href=\"plan\">Plan</a><br><a href=\"/brew/wap\">Zurück</a></body>"));
+    assert_eq!(get(&state, &c, "plan", &me()).await.1, "<HTML><body>Ä<br><a href=\"/brew/wap\">Zurück</a></body></HTML>");
 }
 
 #[test]
