@@ -230,6 +230,7 @@ a.tile{color:inherit;cursor:pointer}
 .sdsgrid{display:grid;gap:18px;grid-template-columns:minmax(0,1fr)}.sdsgrid>.card{margin:0}
 @media (min-width:1280px){.sdsgrid.two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 .wpg{display:grid;gap:16px;align-items:start}.wpi{display:flex;align-items:center;gap:10px;padding:10px 18px;border-top:1px solid var(--border);flex-wrap:wrap}.wpi.off{opacity:.55}.wpic{display:grid;place-items:center;color:var(--accent)}.wpt{flex:1;min-width:120px;overflow-wrap:anywhere}.wpt .sub{display:block}.wpb{display:flex;gap:6px}
+.wps img{display:block;max-width:100%;image-rendering:pixelated} .wps img+br{display:none}
 .wps{margin:6px auto 14px;width:min(240px,100%);min-height:180px;max-height:300px;overflow:auto;padding:10px;border:10px solid #2b2f36;border-radius:14px;background:#eef3f8;color:#10151c;font:14px/1.45 system-ui,sans-serif;overflow-wrap:anywhere}.sb .wps{margin:6px 0 0;min-height:90px}.wps button{all:unset;color:#1446b8;text-decoration:underline;cursor:pointer}.wps button:focus-visible{outline:2px solid #1446b8}
 .wpk{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:8px;margin-top:5px}.wpk button{display:grid;justify-items:center;gap:4px;padding:10px 4px;border:1px solid var(--border);border-radius:10px;background:none;color:inherit;font:inherit;font-size:12.5px;cursor:pointer}.wpk button[aria-checked=true]{border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
 @media(min-width:1000px){.wpg{grid-template-columns:minmax(0,1.7fr) minmax(300px,1fr)}}
@@ -3288,7 +3289,7 @@ function wpText(html){
     if(c.nodeType===3)out+=esc(c.nodeValue.replace(/\s+/g,' '));
     else if(c.nodeType===1){const t=c.tagName;if(/^(SCRIPT|STYLE|HEAD|TEMPLATE|NOSCRIPT)$/.test(t))continue;
       if(t==='BR'){out+='<br>';continue;}
-      if(t==='IMG'){const l=c.getAttribute('alt');if(a){if(l)out+=esc(l);}else if((c.getAttribute('src')||'').startsWith('/'))out+='<span class="mut">[picture]</span>';continue;}
+      if(t==='IMG'){const l=c.getAttribute('alt');if(a){if(l)out+=esc(l);}else{const s=c.getAttribute('src')||'';if(/^data:image\/(png|gif|jpeg);base64,/.test(s))out+=`<img src="${esc(s)}" alt="${esc(l||'')}">`;else if(/^(\/|data:image\/)/.test(s))out+='<span class="mut">[picture]</span>';}continue;}
       const blk=/^(P|DIV|H[1-6]|UL|OL|LI|TR|TABLE|SECTION|ARTICLE|HEADER|FOOTER|HR|PRE)$/.test(t);if(blk)br();
       if(t==='A'&&!a&&c.getAttribute('href')){out+=`<button type="button" data-h="${esc(c.getAttribute('href'))}" onclick="wpFollow(this.dataset.h)">`;walk(c,true);out+='</button>';}
       else walk(c,a);
@@ -3323,8 +3324,9 @@ function wpSettings(){
   $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">WAP settings</h3></div><div class="sb">
    <div><label class="l" for="wps-l">Language of the ready-made pages</label><select class="f" id="wps-l" style="width:100%">${[['en','English'],['de','Deutsch']].map(([k,l])=>`<option value="${k}" ${c.language===k?'selected':''}>${l}</option>`).join('')}</select><div class="mut" style="font-size:12px;margin-top:4px">The names in the menu stay as you wrote them.</div></div>
    <div><label class="l" for="wps-z">Time zone of the times</label><input class="f" id="wps-z" value="${esc(c.timezone||wpZone())}" placeholder="Europe/Vienna" autocomplete="off" spellcheck="false" style="width:100%"></div>
+   <label style="display:flex;gap:12px;align-items:flex-start"><button type="button" class="tog" role="switch" id="wps-m" aria-label="Map" aria-checked="${c.map!==false}" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button><span><b>Map</b><div class="mut" style="font-size:12.5px">Below the place of a radio or a station. This server loads it from OpenStreetMap, which sees the area that is asked for.</div></span></label>
    <div class="msg" id="sheet-msg" style="padding:0"></div></div>
-   <div class="acts"><button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="const c=wpCfg();c.language=v('wps-l');c.timezone=v('wps-z');c.zoned=true;wpSave(c,'Saved.')">Save</button></div>`;
+   <div class="acts"><button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="const c=wpCfg();c.map=$('wps-m').getAttribute('aria-checked')==='true';c.language=v('wps-l');c.timezone=v('wps-z');c.zoned=true;wpSave(c,'Saved.')">Save</button></div>`;
   $('scrim').classList.add('on');
 }
 function wpEdit(k){

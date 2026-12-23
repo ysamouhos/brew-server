@@ -51,6 +51,7 @@ mod sms_center;
 mod state;
 mod status_msg;
 mod wap;
+mod wap_map;
 mod store;
 mod telemetry;
 mod transcode;

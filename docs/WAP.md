@@ -45,6 +45,14 @@ are written to the config file.
 | Link | another web site; the station loads it without the Brew login |
 
 `<` and `>` next to a name lead to the entry before and after it in the list.
+*Map* below a position and below the location of a station shows the area around
+it, *Streets* a closer one. The server loads the map from OpenStreetMap, draws
+it in black and white and cuts it into 1 to 5 PNG pictures of at most 541
+octets, because a radio gets no more in one answer. OpenStreetMap sees which
+area is asked for, not for whom. The server keeps the map for a week in memory.
+The switch is *Map* in the settings of the page. The station needs Bost
+FlowStation v0.8.23 or newer.
+
 The location of a station is the one it reports, else the one on **Accounts**,
 else the one in its config in Fleet Control.
 
@@ -93,6 +101,7 @@ enabled = true
 title = "Brew-Server"         # first line of the menu
 language = "en"               # of the ready-made pages: en or de
 timezone = "Europe/Vienna"    # of the times on them; without it UTC
+map = true                    # map below a place, from OpenStreetMap
 
 [[wap.items]]
 id = "positions"              # address: /brew/wap/positions

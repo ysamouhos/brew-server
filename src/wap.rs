@@ -46,6 +46,7 @@ const ISSIS_MAX: usize = 5_000;
 const ASK_FOR: Duration = Duration::from_secs(300);
 
 /// `[wap]`. `language`: of the ready-made pages, `en` or `de`. `timezone`: of the times on them, empty = UTC.
+/// `map`: a map below the place of a radio or a station, loaded from OpenStreetMap.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WapConfig {
@@ -54,6 +55,7 @@ pub struct WapConfig {
     pub language: Language,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub timezone: String,
+    pub map: bool,
     pub items: Vec<WapItem>,
 }
 
@@ -111,6 +113,7 @@ impl Default for WapConfig {
             title: "Brew-Server".into(),
             language: Language::En,
             timezone: String::new(),
+            map: true,
             // Where somebody is right now is nobody's business until it is opened.
             items: vec![item("stations", "Stations", Kind::Stations, true), item("radios", "Radios", Kind::Radios, true), item("positions", "Positions", Kind::Positions, false)],
         }
@@ -186,6 +189,7 @@ struct Texts {
     ask_on: &'static str, ask_off: &'static str, yes: &'static str, no: &'static str, is_now: &'static str, is_already: &'static str,
     all_off: &'static str, too_old: &'static str, only_shown: &'static str, failed: &'static str,
     width: &'static str, strips: &'static str, site: &'static str, not_set: &'static str,
+    map: &'static str, area: &'static str, streets: &'static str, no_map: &'static str,
 }
 
 const EN: Texts = Texts {
@@ -196,6 +200,7 @@ const EN: Texts = Texts {
     ask_on: "Switch on?", ask_off: "Switch off?", yes: "Yes", no: "No", is_now: "is now", is_already: "was already",
     all_off: "Multi Network is switched off on the server", too_old: "This question is no longer valid", only_shown: "Preview: nothing was switched", failed: "Not saved",
     width: "Width", strips: "Map in strips", site: "Location", not_set: "not set",
+    map: "Map", area: "Area", streets: "Streets", no_map: "The map cannot be loaded right now",
 };
 const DE: Texts = Texts {
     none: "Nichts vorhanden", offline: "offline", radios: "Funkgeräte", station: "Station", groups: "Gruppen", position: "Position",
@@ -205,6 +210,7 @@ const DE: Texts = Texts {
     ask_on: "Einschalten?", ask_off: "Ausschalten?", yes: "Ja", no: "Nein", is_now: "ist jetzt", is_already: "war schon",
     all_off: "Multi Network ist am Server ausgeschaltet", too_old: "Diese Frage gilt nicht mehr", only_shown: "Vorschau: nichts geschaltet", failed: "Nicht gespeichert",
     width: "Breite", strips: "Karte in Streifen", site: "Standort", not_set: "nicht eingetragen",
+    map: "Karte", area: "Gebiet", streets: "Straßen", no_map: "Karte gerade nicht erreichbar",
 };
 
 impl Texts {
@@ -424,6 +430,24 @@ impl Lines<'_> {
     }
     /// Locator, latitude and longitude, each on a line of its own.
     fn place(&mut self, lat: f64, lon: f64) { for s in [locator(lat, lon), format!("{lat:.5}"), format!("{lon:.5}")] { self.text(&s); } }
+    /// The page with the map of a place at zoom `z`, and the way to the other zoom.
+    async fn map(mut self, state: &AppState, name: &str, at: (f64, f64), z: u8, title: &str) -> Response {
+        use crate::wap_map::{View, AREA, STREETS};
+        self.text(name);
+        let view = View::at(at.0, at.1, z);
+        let strips = match view { Some(v) => state.wap_maps.strips(v).await, None => None };
+        if let (Some(v), Some(strips)) = (view, strips) {
+            for n in 0..strips.len() { self.picture("", &v.file(n)); }
+            self.text("© OpenStreetMap");
+        } else {
+            self.text(self.t.no_map);
+        }
+        let place = self.back.unwrap_or(self.id);
+        let (to, name) = if z == AREA { ("streets", self.t.streets) } else { ("map", self.t.area) };
+        debug_assert!([AREA, STREETS].contains(&z));
+        self.link(&format!("{place}/{to}"), name, "");
+        self.done(title)
+    }
     fn done(mut self, title: &str) -> Response {
         if self.out.is_empty() { self.text(self.t.none); }
         // From a list the menu is the way back.
@@ -452,7 +476,14 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
     let back = |status, text: &str| page(status, &cfg.title, &format!("{}<br><a href=\"{base}\">{}</a>", esc(text), t.menu));
     let Some(item) = cfg.items.iter().find(|i| i.id == id && !i.hidden) else { return back(StatusCode::NOT_FOUND, t.missing) };
     if !item.open_for(asker) { return back(StatusCode::FORBIDDEN, t.closed); }
-    let mut l = Lines { base, id, t, back: rest.map(|_| id), out: String::new() };
+    // `<key>/map` and `<key>/streets`: the maps of a place, with the place as the way back.
+    let (rest, map) = match rest.and_then(|r| r.rsplit_once('/')) {
+        Some((key, "map")) if cfg.map => (Some(key), Some(crate::wap_map::AREA)),
+        Some((key, "streets")) if cfg.map => (Some(key), Some(crate::wap_map::STREETS)),
+        _ => (rest, None),
+    };
+    let place = format!("{id}/{}", rest.unwrap_or_default());
+    let mut l = Lines { base, id, t, back: rest.map(|_| if map.is_some() { place.as_str() } else { id }), out: String::new() };
     let now = crate::telemetry::now_ms();
     let title = item.title.as_str();
     match (item.kind, rest) {
@@ -471,9 +502,20 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
             for s in stations(state).await { l.link(&format!("{id}/{}", s.key), &s.name, if s.online { "" } else { t.offline }); }
             l.done(title)
         }
+        (Kind::Stations | Kind::Positions, Some(file)) if cfg.map && file.starts_with("map-") => {
+            let strip = match crate::wap_map::View::parse(file) {
+                Some((view, n)) => state.wap_maps.strips(view).await.and_then(|s| s.get(n).cloned()),
+                None => None,
+            };
+            match strip {
+                Some(png) => (StatusCode::OK, [(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "no-store")], png).into_response(),
+                None => back(StatusCode::NOT_FOUND, t.missing),
+            }
+        }
         (Kind::Stations, Some(key)) => {
             let all = stations(state).await;
             let Some(s) = all.iter().find(|s| s.key == key) else { return back(StatusCode::NOT_FOUND, t.missing) };
+            if let (Some(z), Some(at)) = (map, s.at) { return l.map(state, &s.name, at, z, title).await; }
             l.head(&s.name, &all.iter().map(|s| s.key.clone()).collect::<Vec<_>>(), key);
             if s.online { l.text(&format!("{}: {}", t.radios, s.radios)); } else { l.text(t.offline); }
             let Some(at) = s.at else {
@@ -483,6 +525,7 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
             l.text(&format!("{}:", t.site));
             l.place(at.0, at.1);
             if let Some(own) = own_place(state, asker).await { l.text(&format!("{}: {}", t.from_you, t.way(own, at))); }
+            if cfg.map { l.link(&format!("{place}/map"), t.map, ""); }
             l.done(title)
         }
         (Kind::Radios, None) => {
@@ -514,12 +557,14 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
         (Kind::Positions, Some(issi)) => {
             let all = positions(state).await;
             let Some(f) = all.iter().find(|f| f.issi.to_string() == issi) else { return back(StatusCode::NOT_FOUND, t.missing) };
+            if let Some(z) = map { return l.map(state, &named(state, f.issi), (f.lat, f.lon), z, title).await; }
             l.head(&named(state, f.issi), &all.iter().map(|f| f.issi.to_string()).collect::<Vec<_>>(), issi);
             if f.emergency { l.text("SOS"); }
             l.text(&t.time(cfg, f.at_ms));
             if now.saturating_sub(f.at_ms) >= 60_000 { l.text(&format!("{}: {}", t.age, t.age(now.saturating_sub(f.at_ms)))); }
             l.place(f.lat, f.lon);
             if let Some(own) = own_place(state, asker).await.filter(|_| !asker.issis.contains(&f.issi)) { l.text(&format!("{}: {}", t.from_you, t.way(own, (f.lat, f.lon)))); }
+            if cfg.map { l.link(&format!("{place}/map"), t.map, ""); }
             l.done(title)
         }
         (Kind::Pictures, None) => {
@@ -729,6 +774,8 @@ pub struct PreviewRequest {
     pub issi: u32,
 }
 
+const MAX_PREVIEW_PICTURES: usize = 16;
+
 /// `POST /api/wap/preview` (admins): a page as the station would get it.
 pub async fn api_preview(State(state): State<Arc<AppState>>, Json(mut req): Json<PreviewRequest>) -> Response {
     req.config.tidy();
@@ -739,7 +786,19 @@ pub async fn api_preview(State(state): State<Arc<AppState>>, Json(mut req): Json
     let who = Asker { issis: (req.issi != 0).then_some(req.issi).into_iter().collect(), preview: true };
     let res = render(&state, &req.config, &base, path, &who).await;
     let status = res.status().as_u16();
-    let html = axum::body::to_bytes(res.into_body(), 4 * 1024 * 1024).await.map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let mut html = axum::body::to_bytes(res.into_body(), 4 * 1024 * 1024).await.map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    // The browser has no login for the pictures: they come with the page.
+    let start = format!("src=\"{base}/");
+    let files: std::collections::BTreeSet<String> = html.split(start.as_str()).skip(1).filter_map(|p| p.split_once('"')).map(|(f, _)| f.to_owned()).take(MAX_PREVIEW_PICTURES).collect();
+    for file in files {
+        let res = render(&state, &req.config, &base, &file, &who).await;
+        let kind = res.headers().get(header::CONTENT_TYPE).and_then(|k| k.to_str().ok()).unwrap_or_default().to_owned();
+        if !kind.starts_with("image/") { continue; }
+        let Ok(bytes) = axum::body::to_bytes(res.into_body(), 64 * 1024).await else { continue };
+        use base64::Engine;
+        let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        html = html.replace(&format!("{start}{file}\""), &format!("src=\"data:{kind};base64,{data}\""));
+    }
     // As JSON: the page is never a document of the dashboard's own origin.
     Json(serde_json::json!({"status": status, "html": html})).into_response()
 }

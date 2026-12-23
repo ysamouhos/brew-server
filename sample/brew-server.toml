@@ -595,6 +595,7 @@ lon = 23.7640
 # title = "Brew-Server"          # first line of the menu
 # language = "en"                # of the ready-made pages: en or de
 # timezone = "Europe/Vienna"     # of the times on them; without it UTC
+# map = true                     # map below a place, loaded from OpenStreetMap
 # [[wap.items]]                  # the menu, in this order
 # id = "stations"                # address: /brew/wap/stations
 # title = "Stations"

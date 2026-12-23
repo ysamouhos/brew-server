@@ -65,7 +65,7 @@ async fn positions_stay_closed_until_the_radio_is_on_the_list() {
     assert!(list.contains("OE1TST</a> 7 min, 9,4 km O<br>"), "{list}");
     let (_, one) = get(&state, &c, &format!("positions/{FRIEND}"), &me()).await;
     let at = positions(&state).await.iter().find(|f| f.issi == FRIEND).unwrap().at_ms;
-    assert!(one.contains(&format!("OE1TST 2320973<br>{}<br>", DE.time(&c, at))) && one.contains(" UTC<br>Alter: 7 min<br>JN88ge<br>48.20820<br>16.50000<br>Von dir: 9,4 km O<br><a href=\"/brew/wap/positions\">Zurück</a><br><a href=\"/brew/wap\">Menü</a>"), "{one}");
+    assert!(one.contains(&format!("OE1TST 2320973<br>{}<br>", DE.time(&c, at))) && one.contains(" UTC<br>Alter: 7 min<br>JN88ge<br>48.20820<br>16.50000<br>Von dir: 9,4 km O<br><a href=\"/brew/wap/positions/2320973/map\">Karte</a><br><a href=\"/brew/wap/positions\">Zurück</a><br><a href=\"/brew/wap\">Menü</a>"), "{one}");
     assert!(get(&state, &c, &format!("radios/{FRIEND}"), &me()).await.1.contains("/brew/wap/positions/2320973"));
     // Another radio and an unknown one stay out.
     assert_eq!(get(&state, &c, "positions", &Asker { issis: vec![FRIEND], ..Default::default() }).await.0, 403);
@@ -385,4 +385,46 @@ async fn the_preview_shows_unsaved_settings_as_one_radio() {
     let v = body(ask(ME, vec![ME]).await).await;
     assert!(v["status"] == 200 && v["html"].as_str().unwrap().contains("OE1TST"), "{v}");
     assert_eq!(state.wap.read().unwrap().language, Language::En, "nothing was saved");
+}
+
+#[tokio::test]
+async fn a_place_has_a_map_in_strips() {
+    use crate::wap_map::{View, AREA, STREETS, STRIP_OCTETS};
+    let state = network().await;
+    let mut c = cfg();
+    c.items[2].issis = vec![ME];
+    let area = View::at(48.2082, 16.5, AREA).unwrap();
+    state.wap_maps.fill(area, |x, y| if (x * 7919 + y * 104_729 + x * y * 31) % 97 < 9 { 60 } else { 230 });
+    state.wap_maps.fail(View::at(48.2082, 16.5, STREETS).unwrap());
+
+    let page = get(&state, &c, "positions/2320973/map", &me()).await.1;
+    let files: Vec<&str> = page.split("src=\"/brew/wap/").skip(1).map(|p| p.split('"').next().unwrap()).collect();
+    assert!(files.len() > 1 && page.contains("OE1TST 2320973<br><img ") && page.contains("© OpenStreetMap<br>"), "{page}");
+    assert!(page.contains("<a href=\"/brew/wap/positions/2320973/streets\">Straßen</a><br><a href=\"/brew/wap/positions/2320973\">Zurück</a><br><a href=\"/brew/wap\">Menü</a>"), "{page}");
+    for f in &files {
+        let res = render(&state, &c, "/brew/wap", f, &me()).await;
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "image/png");
+        assert!(axum::body::to_bytes(res.into_body(), 9999).await.unwrap().len() <= STRIP_OCTETS);
+    }
+    assert_eq!(get(&state, &c, &format!("positions/{}", area.file(99)), &me()).await.0, 404);
+
+    // Without OpenStreetMap the page says so and leads on.
+    let page = get(&state, &c, "positions/2320973/streets", &me()).await.1;
+    assert!(page.contains("Karte gerade nicht erreichbar<br>") && page.contains("/map\">Gebiet</a>") && !page.contains("<img"), "{page}");
+
+    // The strips have the right of the positions.
+    let other = Asker { issis: vec![FRIEND], ..Default::default() };
+    for path in [files[0], "positions/2320973/map"] { assert_eq!(get(&state, &c, path, &other).await.0, 403); }
+
+    // The dashboard gets the pictures with the page.
+    let req = PreviewRequest { config: c.clone(), path: "positions/2320973/map".into(), issi: ME };
+    let shown = axum::body::to_bytes(api_preview(State(state.clone()), Json(req)).await.into_body(), 1 << 20).await.unwrap();
+    let shown: serde_json::Value = serde_json::from_slice(&shown).unwrap();
+    let shown = shown["html"].as_str().unwrap();
+    assert_eq!(shown.matches("src=\"data:image/png;base64,").count(), files.len(), "{}", &shown[..900.min(shown.len())]);
+
+    // Switched off there is neither a link nor a picture.
+    c.map = false;
+    assert!(!get(&state, &c, "positions/2320973", &me()).await.1.contains("Karte"));
+    for path in [files[0], "positions/2320973/map"] { assert_eq!(get(&state, &c, path, &me()).await.0, 404); }
 }

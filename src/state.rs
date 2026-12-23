@@ -419,6 +419,8 @@ pub struct AppState {
     pub wap: std::sync::RwLock<crate::wap::WapConfig>,
     /// Questions of the WAP pages that wait for their answer.
     pub wap_asks: crate::wap::Asks,
+    /// Map pictures of the WAP pages.
+    pub wap_maps: crate::wap_map::Maps,
     pub status: std::sync::Mutex<crate::status_msg::Book>,
     /// `[link_announce]` as it is right now (see `link_announce`).
     pub link_announce: std::sync::RwLock<crate::link_announce::LinkAnnounceConfig>,
@@ -776,6 +778,7 @@ impl AppState {
                 status_cfg: std::sync::RwLock::new(status_cfg),
                 wap: std::sync::RwLock::new(wap),
                 wap_asks: Default::default(),
+                wap_maps: Default::default(),
                 status: std::sync::Mutex::new(status),
                 link_announce: std::sync::RwLock::new(link_announce),
                 tracks: std::sync::Mutex::new(tracks),
