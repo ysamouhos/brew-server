@@ -7,7 +7,9 @@ const ME: u32 = 2320972;
 const FRIEND: u32 = 2320973;
 
 /// Two stations; ME and FRIEND on the first, both with a position.
-async fn network() -> Arc<AppState> {
+async fn network() -> Arc<AppState> { network_at("test.toml".into()).await }
+
+async fn network_at(file: std::path::PathBuf) -> Arc<AppState> {
     let mut c = crate::config::Config::default();
     c.storage.enabled = false;
     c.sms_center.enabled = false;
@@ -17,7 +19,7 @@ async fn network() -> Arc<AppState> {
     c.bts_locations.insert("100001".into(), BtsLocationConfig { name: "Kahlenberg <A>".into(), lat: 48.2767, lon: 16.3336, icon: None });
     c.bts_locations.insert("100002".into(), BtsLocationConfig { name: "Bisamberg".into(), lat: 48.3300, lon: 16.3800, icon: None });
     c.issi_names.insert(FRIEND.to_string(), "OE1TST".into());
-    let state = Arc::new(AppState::new(c, "test.toml".into()).0);
+    let state = Arc::new(AppState::new(c, file).0);
     let id = uuid::Uuid::new_v4();
     {
         let mut inner = state.inner.write().await;
@@ -37,7 +39,7 @@ async fn network() -> Arc<AppState> {
 }
 
 fn cfg() -> WapConfig { WapConfig { language: Language::De, ..Default::default() } }
-fn me() -> Asker { Asker { issis: vec![ME] } }
+fn me() -> Asker { Asker { issis: vec![ME], ..Default::default() } }
 
 async fn get(state: &Arc<AppState>, cfg: &WapConfig, path: &str, who: &Asker) -> (u16, String) {
     let r = render(state, cfg, "/brew/wap", path, who).await;
@@ -62,10 +64,10 @@ async fn positions_stay_closed_until_the_radio_is_on_the_list() {
     assert_eq!(s, 200);
     assert!(list.contains("OE1TST</a> 7 min, 9,4 km O<br>"), "{list}");
     let (_, one) = get(&state, &c, &format!("positions/{FRIEND}"), &me()).await;
-    assert!(one.contains("OE1TST 2320973<br>Alter: 7 min<br>JN88ge 48.20820 16.50000<br>Von dir: 9,4 km O<br>"), "{one}");
+    assert!(one.contains("OE1TST 2320973<br>Alter: 7 min<br>JN88ge<br>48.20820<br>16.50000<br>Von dir: 9,4 km O<br><a href=\"/brew/wap/positions\">Zurück</a><br><a href=\"/brew/wap\">Menü</a>"), "{one}");
     assert!(get(&state, &c, &format!("radios/{FRIEND}"), &me()).await.1.contains("/brew/wap/positions/2320973"));
     // Another radio and an unknown one stay out.
-    assert_eq!(get(&state, &c, "positions", &Asker { issis: vec![FRIEND] }).await.0, 403);
+    assert_eq!(get(&state, &c, "positions", &Asker { issis: vec![FRIEND], ..Default::default() }).await.0, 403);
     assert_eq!(get(&state, &c, "positions", &Asker::default()).await.0, 403);
     c.items[2].hidden = true;
     assert_eq!(get(&state, &c, "positions", &me()).await.0, 404);
@@ -82,6 +84,121 @@ async fn stations_and_radios_are_listed_with_their_details() {
     let (_, r) = get(&state, &cfg(), &format!("radios/{FRIEND}"), &me()).await;
     assert!(r.contains("OE1TST 2320973<br>Station: Kahlenberg &lt;A&gt;<br>Gruppen: 91<br>"), "{r}");
     for gone in ["stations/7", "radios/7", "nothing", "stations/100001/x"] { assert_eq!(get(&state, &cfg(), gone, &me()).await.0, 404, "{gone}"); }
+}
+
+/// The address behind the link `name`, below the menu and without its stamp.
+fn link(html: &str, name: &str) -> String {
+    let at = html.find(&format!("\">{name}</a>")).unwrap_or_else(|| panic!("no {name} in {html}"));
+    let (path, stamp) = html[..at].rsplit("<a href=\"/brew/wap").next().unwrap().split_once('?').unwrap();
+    assert!(!stamp.is_empty());
+    path.trim_matches('/').to_owned()
+}
+
+fn with_networks(state: &AppState) -> WapConfig {
+    let net = |name: &str| crate::config::NetworkConfig { name: name.into(), enabled: true, remote_host: "127.0.0.1:9".into(), username: "1".into(), password: "pw".into(), ..Default::default() };
+    *state.networks.write().unwrap() = crate::config::MultiNetworkConfig { networks: vec![net("Tetra <Pack>"), net("Beta")], ..Default::default() };
+    let mut c = cfg();
+    c.items.push(WapItem { id: "net".into(), title: "Netze".into(), kind: Kind::Networks, for_all: false, issis: vec![ME], hidden: false, html: String::new(), url: String::new() });
+    c.validate().unwrap();
+    c
+}
+
+#[tokio::test]
+async fn a_listed_radio_switches_a_network_after_a_question() {
+    let file = std::env::temp_dir().join(format!("wap-net-{}.toml", uuid::Uuid::new_v4()));
+    let state = network_at(file.clone()).await;
+    let c = with_networks(&state);
+    let on = |i: usize| state.networks.read().unwrap().networks[i].enabled;
+
+    let (_, menu) = get(&state, &c, "", &me()).await;
+    let (_, list) = get(&state, &c, &link(&menu, "Netze"), &me()).await;
+    let one = link(&list, "Tetra &lt;Pack&gt;");
+    let (_, page) = get(&state, &c, &one, &me()).await;
+    assert!(page.contains("Status: an, nicht verbunden<br>"), "{page}");
+    let (_, ask) = get(&state, &c, &link(&page, "Aus"), &me()).await;
+    assert!(ask.contains("Tetra &lt;Pack&gt;</b><br>Ausschalten?<br>") && on(0), "the question alone switches nothing: {ask}");
+    assert_eq!(link(&ask, "Nein"), one);
+    let yes = link(&ask, "Ja");
+
+    // Somebody else cannot answer it, and it stays open for the radio that was asked.
+    let mut both = c.clone();
+    both.items[3].issis.push(FRIEND);
+    assert!(get(&state, &both, &yes, &Asker { issis: vec![FRIEND], ..Default::default() }).await.1.contains("gilt nicht mehr") && on(0));
+    let (_, done) = get(&state, &c, &yes, &me()).await;
+    assert!(done.contains("ist jetzt aus<br>"), "{done}");
+    assert_eq!((on(0), on(1)), (false, true), "only this network");
+    assert_eq!(state.networks.read().unwrap().networks[0].password, "pw", "its settings stay");
+    assert!(!crate::config::Config::parse(&std::fs::read_to_string(&file).unwrap()).unwrap().multi_network.networks[0].enabled, "written to the config file");
+    assert!(get(&state, &c, &link(&done, "Status"), &me()).await.1.contains("Status: aus<br>"));
+
+    // The same address again, e.g. from the history of the radio, does nothing.
+    state.networks.write().unwrap().networks[0].enabled = true;
+    assert!(get(&state, &c, &yes, &me()).await.1.contains("gilt nicht mehr") && on(0));
+
+    // The main switch: the networks keep their own.
+    let (_, ask) = get(&state, &c, "net/0/off", &me()).await;
+    assert!(get(&state, &c, &link(&ask, "Ja"), &me()).await.1.contains("Alle Netze<br>ist jetzt aus<br>"));
+    assert!(!state.networks.read().unwrap().enabled && on(0) && on(1));
+    assert!(get(&state, &c, &one, &me()).await.1.contains("Alle Netze sind ausgeschaltet"));
+    for gone in ["net/9", "net/x", "net/1/maybe"] { assert_eq!(get(&state, &c, gone, &me()).await.0, 404, "{gone}"); }
+    let _ = std::fs::remove_file(file);
+}
+
+#[tokio::test]
+async fn networks_are_never_switched_by_others_or_from_the_preview() {
+    let state = network().await;
+    let mut c = with_networks(&state);
+    for who in [Asker::default(), Asker { issis: vec![FRIEND], ..Default::default() }] {
+        assert!(!get(&state, &c, "", &who).await.1.contains("Netze"));
+        for path in ["net", "net/1", "net/1/off", "net/yes/x"] { assert_eq!(get(&state, &c, path, &who).await.0, 403, "{path}"); }
+    }
+    let (_, ask) = get(&state, &c, "net/1/off", &Asker { preview: true, ..me() }).await;
+    assert!(ask.contains("nichts geschaltet") && !ask.contains("/yes/"), "{ask}");
+    c.items[3].for_all = true;
+    assert!(c.validate().is_err(), "not for all");
+    assert_eq!(get(&state, &c, "net", &Asker { issis: vec![FRIEND], ..Default::default() }).await.0, 403, "not even with a hand-written file");
+}
+
+#[tokio::test]
+async fn bridges_are_neither_stations_nor_radios() {
+    let state = network().await;
+    let mut c = cfg();
+    c.items[2].for_all = true;
+    let (link, own_net, app) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    {
+        let mut inner = state.inner.write().await;
+        for (id, mode, login, issi) in [(link, ClientMode::Basestation, "123100", 2358203), (own_net, ClientMode::Network, "Tetra", 9001000), (app, ClientMode::Terminal, "2320100", 2320100)] {
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            std::mem::forget(rx);
+            inner.clients.insert(id, Client { tx, mode, version: Default::default(), version_announced: true, remote_addr: None, connected_at_ms: 0, username: Some(login.into()) });
+            inner.subscribers.insert(issi, Subscriber { client_id: id, groups: [1].into(), mode, route: Default::default() });
+        }
+    }
+    let now = crate::telemetry::now_ms();
+    for issi in [2358203, 2320100] { state.telemetry.write().await.record_sds_position(issi, 47.0, 15.0, now, String::new()); }
+    let page = |path: &'static str| { let (state, c) = (state.clone(), c.clone()); async move { get(&state, &c, path, &me()).await.1 } };
+
+    assert!(page("stations").await.contains("123100"), "logs in like a station");
+    state.inner.write().await.client_agents.insert(link, "brew-server/2.0.12".into());
+    assert!(!page("stations").await.contains("123100"), "the link of another server is none");
+    state.inner.write().await.client_agents.clear();
+
+    state.issi_kinds.write().unwrap().insert("123100".into(), "bridge".into());
+    assert!(!page("stations").await.contains("123100"), "set to Bridge");
+    let radios = page("radios").await;
+    assert!(!radios.contains("2358203") && !radios.contains("9001000"), "{radios}");
+    assert!(radios.contains("2320100") && radios.contains(&FRIEND.to_string()), "apps and radios stay: {radios}");
+    let positions = page("positions").await;
+    assert!(!positions.contains("2358203") && positions.contains("2320100") && positions.contains("OE1TST"), "{positions}");
+
+    // A single number set to Bridge, on a real station.
+    state.issi_kinds.write().unwrap().insert(FRIEND.to_string(), "bridge".into());
+    for p in ["radios", "positions"] { assert!(!page(p).await.contains(&FRIEND.to_string()), "{p}"); }
+    assert!(page("stations/100001").await.contains("Funkgeräte: 1<br>"), "not counted either");
+
+    // The name of an app's login is not an offline station.
+    state.locations.write().unwrap().insert("2320555".into(), BtsLocationConfig { name: "App".into(), lat: 0.0, lon: 0.0, icon: None });
+    assert!(!page("stations").await.contains("App"));
 }
 
 #[tokio::test]

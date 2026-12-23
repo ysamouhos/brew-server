@@ -2,6 +2,18 @@
 
 All notable changes to brew-server, newest first.
 
+Version 2.0.13 (WAP: Multi Network from a radio) changes:
+
+- **Multi Network from a radio:** new WAP menu entry *Multi Network*: all
+  networks by name with their status, and on and off with a question before it.
+  *All networks* is the main switch. Only for listed ISSIs, and the server log
+  names the radio that switched.
+- **Back** on every page below a list, next to *Menu*.
+- **No bridges:** stations, radios and positions show only real stations,
+  radios and terminals. Left out are logins and numbers of the type *Bridge*
+  (Stations & Cells, Directory) and links of other brew-servers.
+- **Positions** on three lines: locator, latitude, longitude.
+
 Version 2.0.12 (WAP pages for the radios) changes:
 
 - **WAP pages:** radios with a WAP browser can open a menu of this server:

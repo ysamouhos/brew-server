@@ -14,9 +14,13 @@
 //! the menu and gets 403 for its address.
 //!
 //! The menu is a list of entries: ready-made pages (stations, radios,
-//! positions), own pages (HTML typed or uploaded on the dashboard) and links
+//! positions, and the switches of Multi Network), own pages (HTML typed or uploaded on the dashboard) and links
 //! to other web sites. Edited live on the dashboard's WAP page and written to
 //! the config file without a restart.
+//!
+//! Switching a network needs a listed ISSI, a question that is answered with
+//! *Yes*, and works once per question: a page that a station or a radio loads
+//! again never switches anything a second time.
 
 use crate::dashboard::html_escape as esc;
 use crate::state::{AppState, ClientMode};
@@ -27,7 +31,8 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// The radio a page is loaded for, set by the Basestation.
 pub const X_BREW_ISSI: &str = "X-Brew-Issi";
@@ -37,6 +42,8 @@ pub const HTML_MAX: usize = 32 * 1024;
 const TITLE_MAX: usize = 30;
 const URL_MAX: usize = 300;
 const ISSIS_MAX: usize = 5_000;
+/// How long the question before switching a network can be answered.
+const ASK_FOR: Duration = Duration::from_secs(300);
 
 /// `[wap]`. `language`: of the ready-made pages, `en` or `de`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +69,8 @@ pub enum Kind {
     Stations,
     Radios,
     Positions,
+    /// Multi Network on and off; never open for all.
+    Networks,
     /// `html`
     Page,
     /// `url`
@@ -132,6 +141,7 @@ impl WapConfig {
             if !seen.insert(i.id.as_str()) { return Err(format!("address \"{}\" is used twice", i.id)); }
             if !text(&i.title) { return Err(format!("{}: the name needs 1 to {TITLE_MAX} characters", i.id)); }
             if i.issis.len() > ISSIS_MAX || i.issis.iter().any(|n| !(1..=0xFF_FFFF).contains(n)) { return Err(format!("{}: ISSIs are 1 to 16777215, at most {ISSIS_MAX}", i.title)); }
+            if i.kind == Kind::Networks && i.for_all { return Err(format!("{}: switching networks is only for listed ISSIs", i.title)); }
             if i.html.len() > HTML_MAX { return Err(format!("{}: the page is larger than {} KB", i.title, HTML_MAX / 1024)); }
             if i.kind == Kind::Link {
                 let host = i.url.strip_prefix("https://").or_else(|| i.url.strip_prefix("http://")).unwrap_or_default();
@@ -150,30 +160,41 @@ impl WapConfig {
 pub struct Asker {
     /// The numbers the radio is known by (a visitor has its home ISSI too); empty: unknown.
     pub issis: Vec<u32>,
+    /// Only looked at on the dashboard: nothing is switched.
+    pub preview: bool,
 }
 
 impl WapItem {
     fn open_for(&self, asker: &Asker) -> bool {
-        !self.hidden && (self.for_all || asker.issis.iter().any(|i| self.issis.binary_search(i).is_ok() || self.issis.contains(i)))
+        !self.hidden && (self.for_all && self.kind != Kind::Networks || asker.issis.iter().any(|i| self.issis.binary_search(i).is_ok() || self.issis.contains(i)))
     }
 }
 
 /// The fixed texts of the ready-made pages.
 struct Texts {
     none: &'static str, offline: &'static str, radios: &'static str, station: &'static str, groups: &'static str, position: &'static str,
-    other: &'static str, menu: &'static str, age: &'static str, from_you: &'static str, now: &'static str, closed: &'static str, missing: &'static str,
+    other: &'static str, menu: &'static str, back: &'static str, age: &'static str, from_you: &'static str, now: &'static str, closed: &'static str, missing: &'static str,
     points: [&'static str; 8], comma: bool,
+    all: &'static str, status: &'static str, on: &'static str, off: &'static str, up: &'static str, down: &'static str,
+    ask_on: &'static str, ask_off: &'static str, yes: &'static str, no: &'static str, is_now: &'static str, is_already: &'static str,
+    all_off: &'static str, too_old: &'static str, only_shown: &'static str, failed: &'static str,
 }
 
 const EN: Texts = Texts {
     none: "Nothing to show", offline: "offline", radios: "Radios", station: "Station", groups: "Groups", position: "Position",
-    other: "other server", menu: "Menu", age: "Age", from_you: "From you", now: "now", closed: "Not open for this radio", missing: "Page not found",
+    other: "other server", menu: "Menu", back: "Back", age: "Age", from_you: "From you", now: "now", closed: "Not open for this radio", missing: "Page not found",
     points: ["N", "NE", "E", "SE", "S", "SW", "W", "NW"], comma: false,
+    all: "All networks", status: "Status", on: "on", off: "off", up: "connected", down: "not connected",
+    ask_on: "Switch on?", ask_off: "Switch off?", yes: "Yes", no: "No", is_now: "is now", is_already: "was already",
+    all_off: "All networks are switched off", too_old: "This question is no longer valid", only_shown: "Preview: nothing was switched", failed: "Not saved",
 };
 const DE: Texts = Texts {
     none: "Nichts vorhanden", offline: "offline", radios: "Funkgeräte", station: "Station", groups: "Gruppen", position: "Position",
-    other: "anderer Server", menu: "Menü", age: "Alter", from_you: "Von dir", now: "jetzt", closed: "Für dieses Funkgerät nicht freigegeben", missing: "Seite nicht gefunden",
+    other: "anderer Server", menu: "Menü", back: "Zurück", age: "Alter", from_you: "Von dir", now: "jetzt", closed: "Für dieses Funkgerät nicht freigegeben", missing: "Seite nicht gefunden",
     points: ["N", "NO", "O", "SO", "S", "SW", "W", "NW"], comma: true,
+    all: "Alle Netze", status: "Status", on: "an", off: "aus", up: "verbunden", down: "nicht verbunden",
+    ask_on: "Einschalten?", ask_off: "Ausschalten?", yes: "Ja", no: "Nein", is_now: "ist jetzt", is_already: "war schon",
+    all_off: "Alle Netze sind ausgeschaltet", too_old: "Diese Frage gilt nicht mehr", only_shown: "Vorschau: nichts geschaltet", failed: "Nicht gespeichert",
 };
 
 impl Texts {
@@ -216,25 +237,54 @@ fn locator(lat: f64, lon: f64) -> String {
     [c(b'A', x / 20.0), c(b'A', y / 10.0), c(b'0', x % 20.0 / 2.0), c(b'0', y % 10.0), c(b'a', x % 2.0 * 12.0), c(b'a', y % 1.0 * 24.0)].iter().collect()
 }
 
+/// The types set for logins and numbers (`[issi_kinds]`), to tell radios and stations from bridges.
+struct Kinds(BTreeMap<String, String>);
+
+impl Kinds {
+    fn of(state: &AppState) -> Self { Self(state.issi_kinds.read().map(|k| k.clone()).unwrap_or_default()) }
+    fn is(&self, number: &str, kind: &str) -> bool { self.0.get(number).is_some_and(|k| k == kind) }
+
+    /// A login that is no station although it logs in like one: set to Terminal or Bridge, or the
+    /// link of another brew-server.
+    fn no_station(&self, login: &str, agent: Option<&String>) -> bool {
+        self.0.contains_key(login) || agent.is_some_and(|a| a.starts_with("brew-server/"))
+    }
+
+    /// A number that is a bridge, or is registered over the login of one.
+    fn bridge(&self, inner: &crate::state::Inner, issi: u32) -> bool {
+        let number = issi.to_string();
+        if self.is(&number, "bridge") { return true; }
+        if self.is(&number, "terminal") { return false; }
+        let client = inner.subscribers.get(&issi).filter(|s| s.route.path.is_empty()).and_then(|s| inner.clients.get(&s.client_id));
+        client.is_some_and(|c| c.mode == ClientMode::Network || c.username.as_ref().is_some_and(|u| self.is(u, "bridge")))
+    }
+}
+
 struct Station { key: String, name: String, online: bool, at: Option<(f64, f64)>, radios: usize }
 
-/// The stations of this server: connected ones, and those with a place in the settings.
+/// The stations of this server: connected ones, and those with a place in the settings. No terminals, no bridges.
 async fn stations(state: &AppState) -> Vec<Station> {
     let places = state.locations.read().map(|l| l.clone()).unwrap_or_default();
+    let kinds = Kinds::of(state);
+    let known: HashSet<String> = state.telemetry.read().await.stations.values().map(|t| t.id.clone()).collect();
     let mut out: BTreeMap<String, Station> = BTreeMap::new();
-    for (key, p) in places.iter().filter(|(_, p)| p.icon.as_deref() != Some("terminal")) {
+    for (key, p) in places.iter().filter(|(k, p)| p.icon.as_deref() != Some("terminal") && !kinds.no_station(k, None)) {
         let name = if p.name.trim().is_empty() { key.clone() } else { p.name.clone() };
         let at = Some((p.lat, p.lon)).filter(|(a, o)| crate::fedroute::valid_position(*a, *o));
+        // Any login can have a name there. Without a place only a station seen in the telemetry is one for sure.
+        if at.is_none() && !known.contains(key) { continue; }
         out.insert(key.clone(), Station { key: key.clone(), name, online: false, at, radios: 0 });
     }
     {
         let inner = state.inner.read().await;
         let mut radios: HashMap<_, usize> = HashMap::new();
-        for s in inner.subscribers.values().filter(|s| s.route.path.is_empty()) { *radios.entry(s.client_id).or_default() += 1; }
+        for (&issi, s) in inner.subscribers.iter().filter(|(_, s)| s.route.path.is_empty()) {
+            if !kinds.bridge(&inner, issi) { *radios.entry(s.client_id).or_default() += 1; }
+        }
         for (id, c) in &inner.clients {
             let Some(login) = c.username.as_ref() else { continue };
-            if c.mode != ClientMode::Basestation {
-                // An app with a place of its own is not a station.
+            if c.mode != ClientMode::Basestation || kinds.no_station(login, inner.client_agents.get(id)) {
+                // An app or a bridge with a place of its own is not a station.
                 out.remove(login);
                 continue;
             }
@@ -265,13 +315,14 @@ fn named(state: &AppState, issi: u32) -> String {
     name_of(state, issi).map_or_else(|| issi.to_string(), |n| format!("{n} {issi}"))
 }
 
-/// The radios registered now, under their home ISSI.
+/// The radios and terminals registered now, under their home ISSI. No bridges.
 async fn radios(state: &Arc<AppState>) -> Vec<Radio> {
     let homes = crate::map_track::visitor_homes(state).await;
     let names: HashMap<String, String> = stations(state).await.into_iter().map(|s| (s.key, s.name)).collect();
+    let kinds = Kinds::of(state);
     let mut out: Vec<Radio> = {
         let inner = state.inner.read().await;
-        inner.subscribers.iter().map(|(&issi, s)| {
+        inner.subscribers.iter().filter(|(&issi, _)| !kinds.bridge(&inner, issi)).map(|(&issi, s)| {
             let issi = homes.get(&issi).copied().unwrap_or(issi);
             let login = inner.clients.get(&s.client_id).and_then(|c| c.username.clone()).filter(|_| s.route.path.is_empty());
             let mut groups: Vec<u32> = s.groups.iter().copied().collect();
@@ -284,18 +335,22 @@ async fn radios(state: &Arc<AppState>) -> Vec<Radio> {
     out
 }
 
-/// The newest position of each radio under its home ISSI, newest first, without those the map hides.
+/// The newest position of each radio under its home ISSI, newest first, without bridges and those the map hides.
 async fn positions(state: &Arc<AppState>) -> Vec<crate::telemetry::PositionFix> {
     let homes = crate::map_track::visitor_homes(state).await;
     let home = |i: u32| homes.get(&i).copied().unwrap_or(i);
     let hide = state.map_cfg.read().map(|c| c.hide_offline_after_h).unwrap_or_default();
     let now = crate::telemetry::now_ms();
-    let online: HashSet<u32> = state.inner.read().await.subscribers.keys().map(|i| home(*i)).collect();
+    let kinds = Kinds::of(state);
+    let (online, bridges): (HashSet<u32>, HashSet<u32>) = {
+        let inner = state.inner.read().await;
+        (inner.subscribers.keys().map(|i| home(*i)).collect(), inner.subscribers.keys().filter(|i| kinds.bridge(&inner, **i)).map(|i| home(*i)).collect())
+    };
     let mut seen = HashSet::new();
     let mut fixes = crate::dashboard::collect_positions(state).await;
     fixes.retain_mut(|f| {
         f.issi = home(f.issi);
-        !crate::map_track::hidden_offline(online.contains(&f.issi), f.emergency, Some(f), hide, now) && seen.insert(f.issi)
+        !bridges.contains(&f.issi) && !kinds.is(&f.issi.to_string(), "bridge") && !crate::map_track::hidden_offline(online.contains(&f.issi), f.emergency, Some(f), hide, now) && seen.insert(f.issi)
     });
     fixes
 }
@@ -305,16 +360,19 @@ fn page(status: StatusCode, title: &str, body: &str) -> Response {
     (status, [(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], html).into_response()
 }
 
-/// `<title, entries as "text" or link>`, with the way back to the menu.
-struct Lines<'a> { base: &'a str, t: &'static Texts, out: String }
+/// The lines of a page, with the way back to its list (`back`, below the menu) and to the menu.
+struct Lines<'a> { base: &'a str, t: &'static Texts, back: Option<&'a str>, out: String }
 
 impl Lines<'_> {
     fn text(&mut self, s: &str) { let _ = write!(self.out, "{}<br>", esc(s)); }
     fn link(&mut self, path: &str, name: &str, more: &str) {
         let _ = write!(self.out, "<a href=\"{}/{path}\">{}</a>{}{}<br>", self.base, esc(name), if more.is_empty() { "" } else { " " }, esc(more));
     }
+    /// Locator, latitude and longitude, each on a line of its own.
+    fn place(&mut self, lat: f64, lon: f64) { for s in [locator(lat, lon), format!("{lat:.5}"), format!("{lon:.5}")] { self.text(&s); } }
     fn done(mut self, title: &str) -> Response {
         if self.out.is_empty() { self.text(self.t.none); }
+        if let Some(list) = self.back { self.link(list, self.t.back, ""); }
         let _ = write!(self.out, "<a href=\"{}\">{}</a>", self.base, self.t.menu);
         page(StatusCode::OK, title, &self.out)
     }
@@ -327,7 +385,11 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
     if id.is_empty() {
         let mut out = format!("<b>{}</b><br>", esc(&cfg.title));
         for i in cfg.items.iter().filter(|i| i.open_for(asker)) {
-            let to = if i.kind == Kind::Link { esc(&i.url) } else { format!("{base}/{}", i.id) };
+            let to = match i.kind {
+                Kind::Link => esc(&i.url),
+                Kind::Networks => format!("{base}/{}?{}", i.id, stamp()),
+                _ => format!("{base}/{}", i.id),
+            };
             let _ = write!(out, "<a href=\"{to}\">{}</a><br>", esc(&i.title));
         }
         return page(StatusCode::OK, &cfg.title, &out);
@@ -335,7 +397,7 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
     let back = |status, text: &str| page(status, &cfg.title, &format!("{}<br><a href=\"{base}\">{}</a>", esc(text), t.menu));
     let Some(item) = cfg.items.iter().find(|i| i.id == id && !i.hidden) else { return back(StatusCode::NOT_FOUND, t.missing) };
     if !item.open_for(asker) { return back(StatusCode::FORBIDDEN, t.closed); }
-    let mut l = Lines { base, t, out: String::new() };
+    let mut l = Lines { base, t, back: rest.map(|_| id), out: String::new() };
     let now = crate::telemetry::now_ms();
     let title = item.title.as_str();
     match (item.kind, rest) {
@@ -359,7 +421,7 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
             l.text(&s.name);
             if s.online { l.text(&format!("{}: {}", t.radios, s.radios)); } else { l.text(t.offline); }
             if let Some(at) = s.at {
-                l.text(&format!("{} {:.4} {:.4}", locator(at.0, at.1), at.0, at.1));
+                l.place(at.0, at.1);
                 if let Some(own) = own_place(state, asker).await { l.text(&format!("{}: {}", t.from_you, t.way(own, at))); }
             }
             l.done(title)
@@ -394,12 +456,135 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
             l.text(&named(state, f.issi));
             if f.emergency { l.text("SOS"); }
             l.text(&format!("{}: {}", t.age, t.age(now.saturating_sub(f.at_ms))));
-            l.text(&format!("{} {:.5} {:.5}", locator(f.lat, f.lon), f.lat, f.lon));
+            l.place(f.lat, f.lon);
             if let Some(own) = own_place(state, asker).await.filter(|_| !asker.issis.contains(&f.issi)) { l.text(&format!("{}: {}", t.from_you, t.way(own, (f.lat, f.lon)))); }
             l.done(title)
         }
+        (Kind::Networks, rest) => networks(state, &cfg.title, item, base, t, rest.unwrap_or_default(), asker).await,
         _ => back(StatusCode::NOT_FOUND, t.missing),
     }
+}
+
+/// Makes an address new. Stations keep a page for a moment, and a state that
+/// has just been switched must not come from there.
+fn stamp() -> String { format!("{:x}", crate::telemetry::now_ms()) }
+
+/// A question that waits for its *Yes*.
+struct Ask { issi: u32, network: Option<String>, on: bool, since: Instant }
+
+/// The open questions, by the last part of the address of *Yes*.
+#[derive(Default)]
+pub struct Asks(Mutex<HashMap<String, Ask>>);
+
+impl Asks {
+    fn add(&self, ask: Ask) -> String {
+        let key = uuid::Uuid::new_v4().simple().to_string()[..12].to_owned();
+        let mut open = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        open.retain(|_, a| a.since.elapsed() < ASK_FOR);
+        open.insert(key.clone(), ask);
+        key
+    }
+
+    /// Takes the question of `issi` out: it is answered once.
+    fn take(&self, key: &str, issi: u32) -> Option<Ask> {
+        let mut open = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        open.retain(|_, a| a.since.elapsed() < ASK_FOR);
+        if open.get(key)?.issi != issi { return None; }
+        open.remove(key)
+    }
+}
+
+/// The switches of Multi Network: the list, `<slot>`, `<slot>/on`, `<slot>/off` (the question)
+/// and `yes/<key>` (the answer). Slot 0 is the main switch of all networks.
+async fn networks(state: &Arc<AppState>, menu: &str, item: &WapItem, base: &str, t: &'static Texts, rest: &str, asker: &Asker) -> Response {
+    let cfg = state.networks.read().map(|c| c.clone()).unwrap_or_default();
+    let slots = state.netlinks.slots(&cfg);
+    let word = |on| if on { t.on } else { t.off };
+    let name = |n: &Option<String>| n.clone().unwrap_or_else(|| t.all.into());
+    let id = &item.id;
+    let slot_of = |n: &Option<String>| n.as_ref().map_or(Some(0), |n| slots.get(n).copied());
+    let is_on = |cfg: &crate::config::MultiNetworkConfig, n: &Option<String>| match n {
+        None => Some(cfg.enabled),
+        Some(n) => cfg.networks.iter().find(|x| &x.name == n).map(|x| x.enabled),
+    };
+    // Every link is new, see `stamp`. The menu too: its link to this page is.
+    let now = stamp();
+    let link = |path: &str, name: &str| format!("<a href=\"{base}/{path}?{now}\">{}</a><br>", esc(name));
+    let done = |status, mut out: String| {
+        let _ = write!(out, "<a href=\"{base}?{now}\">{}</a>", t.menu);
+        page(status, menu, &out)
+    };
+    let missing = || done(StatusCode::NOT_FOUND, format!("{}<br>", t.missing));
+    if rest.is_empty() {
+        let mut out = format!("<b>{}</b><br>", esc(&item.title));
+        if cfg.networks.is_empty() { let _ = write!(out, "{}<br>", t.none); return done(StatusCode::OK, out); }
+        let _ = write!(out, "{}", link(&format!("{id}/0"), t.all));
+        for n in &cfg.networks { if let Some(s) = slots.get(&n.name) { let _ = write!(out, "{}", link(&format!("{id}/{s}"), &n.name)); } }
+        return done(StatusCode::OK, out);
+    }
+    let (first, second) = rest.split_once('/').unwrap_or((rest, ""));
+    if first == "yes" {
+        let Some(ask) = asker.issis.first().and_then(|i| state.wap_asks.take(second, *i)) else {
+            return done(StatusCode::OK, format!("{}<br>{}", t.too_old, link(id, t.back)));
+        };
+        let mut out = format!("{}<br>", esc(&name(&ask.network)));
+        let Some(was) = is_on(&cfg, &ask.network) else { return missing() };
+        if was == ask.on {
+            let _ = write!(out, "{} {}<br>", t.is_already, word(ask.on));
+        } else {
+            let mut new = cfg.clone();
+            match &ask.network {
+                None => new.enabled = ask.on,
+                Some(n) => for x in new.networks.iter_mut().filter(|x| &x.name == n) { x.enabled = ask.on; },
+            }
+            tracing::warn!(issi = ask.issi, network = ask.network.as_deref().unwrap_or("(all)"), on = ask.on, "Multi Network switched by a radio (WAP)");
+            if let Err(e) = crate::netlink::apply(state, new, &format!("WAP, ISSI {}", ask.issi)).await {
+                tracing::error!(error = %e, "Multi Network switch of a radio (WAP)");
+                let _ = write!(out, "{}<br>", t.failed);
+            }
+            // What is really set, also after an error.
+            let set = state.networks.read().ok().and_then(|c| is_on(&c, &ask.network)).unwrap_or(was);
+            let _ = write!(out, "{} {}<br>", t.is_now, word(set));
+        }
+        if let Some(s) = slot_of(&ask.network) { let _ = write!(out, "{}", link(&format!("{id}/{s}"), t.status)); }
+        let _ = write!(out, "{}", link(id, t.back));
+        return done(StatusCode::OK, out);
+    }
+    let Ok(slot) = first.parse::<u8>() else { return missing() };
+    let network = if slot == 0 { None } else {
+        match cfg.networks.iter().find(|n| slots.get(&n.name) == Some(&slot)) { Some(n) => Some(n.name.clone()), None => return missing() }
+    };
+    let Some(on) = is_on(&cfg, &network) else { return missing() };
+    let mut out = format!("<b>{}</b><br>", esc(&name(&network)));
+    match second {
+        "" => {
+            let _ = write!(out, "{}: {}", t.status, word(on));
+            if let Some(n) = network.as_ref().filter(|_| on && cfg.enabled) {
+                let _ = write!(out, ", {}", if crate::netlink::connected(state).contains(n) { t.up } else { t.down });
+            }
+            out.push_str("<br>");
+            if network.is_some() && !cfg.enabled { let _ = write!(out, "{}<br>", t.all_off); }
+            for (to, on) in [("on", true), ("off", false)] {
+                let mut w = word(on).to_owned();
+                w[..1].make_ascii_uppercase();
+                let _ = write!(out, "{}", link(&format!("{id}/{slot}/{to}"), &w));
+            }
+            let _ = write!(out, "{}", link(id, t.back));
+        }
+        "on" | "off" => {
+            let want = second == "on";
+            let _ = write!(out, "{}<br>", if want { t.ask_on } else { t.ask_off });
+            if asker.preview {
+                let _ = write!(out, "{}<br>", t.only_shown);
+            } else if let Some(&issi) = asker.issis.first() {
+                let key = state.wap_asks.add(Ask { issi, network, on: want, since: Instant::now() });
+                let _ = write!(out, "{}", link(&format!("{id}/yes/{key}"), t.yes));
+            }
+            let _ = write!(out, "{}", link(&format!("{id}/{slot}"), t.no));
+        }
+        _ => return missing(),
+    }
+    done(StatusCode::OK, out)
 }
 
 /// Where the asking radio is itself, when it has sent a position.
@@ -418,7 +603,7 @@ async fn asker(state: &AppState, login: &str, issi: Option<u32>) -> Asker {
     if !here { return Asker::default(); }
     let mut issis = vec![issi];
     issis.extend(crate::map_track::visitor_homes(state).await.get(&issi).copied().filter(|h| *h != issi));
-    Asker { issis }
+    Asker { issis, preview: false }
 }
 
 /// `GET /brew/wap` and everything below it.
@@ -474,8 +659,9 @@ pub async fn api_preview(State(state): State<Arc<AppState>>, Json(mut req): Json
     if let Err(e) = req.config.validate() { return (StatusCode::BAD_REQUEST, e).into_response(); }
     let base = base(&state);
     let path = req.path.strip_prefix(base.as_str()).unwrap_or(&req.path).trim_matches('/').to_owned();
-    let who = Asker { issis: (req.issi != 0).then_some(req.issi).into_iter().collect() };
-    let res = render(&state, &req.config, &base, &path, &who).await;
+    let path = path.split('?').next().unwrap_or_default().trim_matches('/');
+    let who = Asker { issis: (req.issi != 0).then_some(req.issi).into_iter().collect(), preview: true };
+    let res = render(&state, &req.config, &base, path, &who).await;
     let status = res.status().as_u16();
     let html = axum::body::to_bytes(res.into_body(), 4 * 1024 * 1024).await.map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
     // As JSON: the page is never a document of the dashboard's own origin.

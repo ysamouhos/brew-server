@@ -36,13 +36,36 @@ are written to the config file.
 | Entry | Shows |
 | --- | --- |
 | Stations | every station with the number of its radios, or offline; with its location also distance and direction |
-| Radios | registered radios with call sign, station and groups |
+| Radios | registered radios and terminals with call sign, station and groups |
 | Positions | last GPS position with its age, and distance and direction from the asking radio |
+| Multi Network | the links to other networks, to switch them on and off (see below) |
 | Own page | HTML that you type or upload, at most 32 KB; text and links arrive on the radio |
 | Link | another web site; the station loads it without the Brew login |
 
+Bridges are left out everywhere: logins and numbers of the type *Bridge* (set on
+**Stations & Cells** or in the **Directory**), what is registered over such a
+login, and links of other brew-servers. A login of the type *Terminal* is not
+listed as a station, its radios are shown.
+
+A station that is offline is listed when it has a location in the settings or
+was seen in the telemetry since the server started.
+
 **On the radio** next to the menu shows the pages as a radio sees them. Enter
 its ISSI under *Seen by* to check its rights.
+
+## Switching networks from a radio
+
+An entry of the kind *Multi Network* lists *All networks* (the main switch) and
+every network by name. Each one shows its status with *On* and *Off*. The change
+is made after the question is answered with *Yes*, applies at once and is
+written to the config file, as on the *Multi Network* page.
+
+- Only listed ISSIs can use it. It cannot be opened for all radios.
+- Each question works once and for five minutes, only for the radio that was
+  asked. Loading a page again never switches anything.
+- *Off* closes the link to that network for everybody on this server.
+- The server log names the ISSI, the network and the new state.
+- In the preview on the dashboard nothing is switched.
 
 ## Who sees what
 
@@ -66,7 +89,7 @@ language = "en"               # of the ready-made pages: en or de
 [[wap.items]]
 id = "positions"              # address: /brew/wap/positions
 title = "Positions"
-kind = "positions"            # stations, radios, positions, page (html) or link (url)
+kind = "positions"            # stations, radios, positions, networks, page (html) or link (url)
 for_all = false
 issis = [1234567]
 ```

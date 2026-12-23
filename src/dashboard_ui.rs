@@ -3258,7 +3258,7 @@ function sipSaved(){setMsg('sip-msg','ok','Saved. The server restarts to apply i
 
 R.sms=()=>{return smsMessages();};
 // ---------------------------------------------------------------- WAP pages (admins)
-const WPK={stations:['Stations','bts'],radios:['Radios','radios'],positions:['Positions','pin'],page:['Own page','file'],link:['Link','globe']};
+const WPK={stations:['Stations','bts'],radios:['Radios','radios'],positions:['Positions','pin'],networks:['Multi Network','power'],page:['Own page','file'],link:['Link','globe']};
 const wpCfg=()=>JSON.parse(JSON.stringify(D.wap.config));
 const wpWho=i=>i.for_all?'<span class="chip ok">All radios</span>':i.issis&&i.issis.length?`<span class="chip i" title="${i.issis.slice(0,40).map(n=>esc(nameOf(n)||n)).join(', ')}">${i.issis.length} radio${i.issis.length===1?'':'s'}</span>`:'<span class="chip w">Nobody yet</span>';
 R.wap=()=>{
@@ -3335,17 +3335,18 @@ function wpEdit(k){
     <span class="l" style="display:block;margin-top:12px">On the radio</span><div class="wps" id="wpe-scr"></div></div>
    <div id="wpe-link"><label class="l" for="wpe-u">Address of the web site</label><input class="f" id="wpe-u" value="${esc(i.url||'')}" placeholder="https://…" autocomplete="off" spellcheck="false" style="width:100%"><div class="mut" style="font-size:12px;margin-top:4px">The station loads it over its own internet connection, without its login.</div></div>
    <div><span class="l" style="display:block">Who sees it</span><div class="seg" role="radiogroup" id="wpe-a" style="margin-top:5px"><button type="button" role="radio" data-v="1" onclick="UI.wpe.all=true;wpEditSync()">All radios</button><button type="button" role="radio" data-v="0" onclick="UI.wpe.all=false;wpEditSync()">Only these</button></div>
-    <div id="wpe-r" style="margin-top:10px">${cfBox('wapr')}</div></div>
+    <div id="wpe-r" style="margin-top:10px">${cfBox('wapr')}<div id="wpe-n" style="font-size:12px;color:var(--text2);margin-top:6px">These radios can switch the links to other networks on and off.</div></div></div>
    <label style="display:flex;gap:10px;align-items:center"><button type="button" class="tog" role="switch" id="wpe-v" aria-checked="${!i.hidden}" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button> <span>Shown in the menu</span></label>
    <div class="msg" id="sheet-msg" style="padding:0"></div></div>
    <div class="acts">${k<0?'':`<button class="btn danger" onclick="wpDel(${k})">Delete</button><span class="sp"></span>`}<button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="wpEditSave()">Save</button></div>`;
   $('scrim').classList.add('on');wpEditSync();if(k<0)setTimeout(()=>$('wpe-t').focus(),30);
 }
 function wpEditSync(){
-  const e=UI.wpe;
+  const e=UI.wpe,net=e.kind==='networks';if(net)e.all=false;
   document.querySelectorAll('#wpe-k button').forEach(b=>b.setAttribute('aria-checked',b.dataset.v===e.kind));
   document.querySelectorAll('#wpe-a button').forEach(b=>b.setAttribute('aria-pressed',(b.dataset.v==='1')===e.all));
-  $('wpe-page').hidden=e.kind!=='page';$('wpe-link').hidden=e.kind!=='link';$('wpe-r').hidden=e.all;
+  $('wpe-page').hidden=e.kind!=='page';$('wpe-link').hidden=e.kind!=='link';$('wpe-r').hidden=e.all;$('wpe-n').hidden=!net;
+  document.querySelector('#wpe-a [data-v="1"]').disabled=net;
   const t=$('wpe-t');if(!t.value.trim()&&!['page','link'].includes(e.kind))t.value=WPK[e.kind][0];
   if(e.kind==='page')wpEditShow();
 }
@@ -4657,7 +4658,7 @@ mod tests {
         for name in ["R.wap=()=>{", "const WPK={", "function wpText(", "async function wpShow(", "async function wpSave(", "function wpMove(", "function wpEdit(", "function wpEditSave("] {
             assert_eq!(PAGE_HTML.matches(name).count(), 1, "{name} once");
         }
-        for kind in ["stations:[", "radios:[", "positions:[", "page:[", "link:["] { assert!(PAGE_HTML.contains(kind), "{kind}"); }
+        for kind in ["stations:[", "radios:[", "positions:[", "networks:[", "page:[", "link:["] { assert!(PAGE_HTML.contains(kind), "{kind}"); }
         assert!(PAGE_HTML.contains("postJ('/api/wap/settings',cfg)") && PAGE_HTML.contains("postJ('/api/wap/preview',{config:"), "preview before saving");
     }
 

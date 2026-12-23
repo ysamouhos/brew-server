@@ -597,13 +597,18 @@ lon = 23.7640
 # [[wap.items]]                  # the menu, in this order
 # id = "stations"                # address: /brew/wap/stations
 # title = "Stations"
-# kind = "stations"              # stations, radios, positions, page or link
+# kind = "stations"              # stations, radios, positions, networks, page or link
 # for_all = true
 # [[wap.items]]
 # id = "positions"
 # title = "Positions"
 # kind = "positions"
 # for_all = false                # only the listed ISSIs
+# issis = [1234567]
+# [[wap.items]]
+# id = "multi-network"
+# title = "Multi Network"
+# kind = "networks"              # switches the links to other networks; never for all
 # issis = [1234567]
 # [[wap.items]]
 # id = "net"
