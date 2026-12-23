@@ -1,17 +1,20 @@
-//! Maps for radios (WAP): a piece of the OpenStreetMap around a place, in black
-//! and white and cut into strips.
+//! Maps for radios (WAP): a piece of the OpenStreetMap around a place in few
+//! colours ([`Look`]), cut into strips.
 //!
 //! A station passes on what fits into one answer ([`STRIP_OCTETS`]), so a map
-//! is several pictures below each other. Black and white keeps a map to about
-//! 2 to 5 of them; four colours need two to three times as many.
+//! is several pictures below each other: about 2 to 5 in black and white, 4 to
+//! 11 in the other looks. Fixed colours keep the names black and the pictures small.
 //!
-//! The address of a strip holds the zoom and the point in the middle. All strips
-//! of a page therefore show the same map, also when the radio moves on meanwhile.
+//! The address of a strip holds the zoom, the point in the middle and the look.
+//! All strips of a page therefore show the same map, also when the radio moves on
+//! or the setting changes meanwhile.
 
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
 
 /// Zoom of the two maps of a place: the area and the streets.
 pub const AREA: u8 = 12;
@@ -25,12 +28,68 @@ pub const STRIP_OCTETS: usize = 541;
 const TILE: usize = 256;
 /// OpenStreetMap asks to keep tiles for at least a week.
 const KEEP_TILE: Duration = Duration::from_secs(7 * 24 * 3600);
-const MAX_TILES: usize = 200;
+const MAX_TILES: usize = 100;
 const MAX_DRAWN: usize = 40;
 /// A station waits 6 s for a page.
 const LOAD: Duration = Duration::from_secs(4);
 /// A tile that could not be loaded is not asked for again at once.
 const KEEP_FAILURE: Duration = Duration::from_secs(20);
+
+type Rgb = [u8; 3];
+
+/// How a map is drawn: more colours need more strips and so more time on air.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Look {
+    BlackWhite,
+    #[default]
+    Grey,
+    #[serde(rename = "colours-4")]
+    Colours4,
+    #[serde(rename = "colours-8")]
+    Colours8,
+}
+
+impl Look {
+    const ALL: [Self; 4] = [Self::BlackWhite, Self::Grey, Self::Colours4, Self::Colours8];
+
+    /// Its number in the address of a strip.
+    fn number(self) -> usize { Self::ALL.iter().position(|l| *l == self).unwrap_or_default() + 1 }
+
+    /// The colours of the values 0, 1, ...; empty: shades from black to white.
+    fn palette(self) -> &'static [Rgb] {
+        match self {
+            Self::BlackWhite | Self::Grey => &[],
+            // Names and lines, built-up areas and water, green, everything else.
+            Self::Colours4 => &[[0, 0, 0], [205, 203, 198], [170, 215, 150], [255, 255, 255]],
+            // Names, lines, built-up areas, everything else, green, wood, water, the mark.
+            Self::Colours8 => &[[0, 0, 0], [120, 120, 120], [200, 196, 190], [255, 255, 255], [200, 232, 180], [140, 196, 130], [140, 195, 225], [210, 0, 0]],
+        }
+    }
+
+    fn depth(self) -> png::BitDepth {
+        match self { Self::BlackWhite => png::BitDepth::One, Self::Grey | Self::Colours4 => png::BitDepth::Two, Self::Colours8 => png::BitDepth::Four }
+    }
+
+    fn white(self) -> u8 { if self == Self::BlackWhite { 1 } else { 3 } }
+    fn mark(self) -> u8 { if self == Self::Colours8 { 7 } else { 0 } }
+
+    /// The value for a colour of the map. Black and white goes by the surroundings instead.
+    fn value(self, c: Rgb) -> u8 {
+        let light = light(c);
+        if self == Self::Grey { return match light { 0..=109 => 0, 110..=174 => 1, 175..=214 => 2, _ => 3 }; }
+        let [r, g, b] = c.map(i32::from);
+        let grey = r.max(g).max(b) - r.min(g).min(b) < 60;
+        let value = if light < 120 { 0 }
+            else if light > 150 && b >= r + 35 && b >= g { 6 }
+            else if light < 165 && grey { 1 }
+            else if g >= r + 8 && g >= b + 8 { if light < 205 { 5 } else { 4 } }
+            else if light < 222 { 2 } else { 3 };
+        if self == Self::Colours8 { value } else { [0, 0, 1, 3, 3, 2, 1][value as usize] }
+    }
+}
+
+fn light(c: Rgb) -> u32 { (c[0] as u32 * 299 + c[1] as u32 * 587 + c[2] as u32 * 114) / 1000 }
 
 /// A map: zoom and its middle in pixels of the world at this zoom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -51,14 +110,15 @@ impl View {
         ([AREA, STREETS].contains(&self.z) && (self.x as u64) < world && (self.y as u64) < world).then_some(self)
     }
 
-    /// `map-<zoom>-<x>-<y>-<strip>.png`
-    pub fn file(&self, strip: usize) -> String { format!("map-{}-{}-{}-{strip}.png", self.z, self.x, self.y) }
+    /// `map-<zoom>-<x>-<y>-<look>-<strip>.png`
+    pub fn file(&self, look: Look, strip: usize) -> String { format!("map-{}-{}-{}-{}-{strip}.png", self.z, self.x, self.y, look.number()) }
 
-    pub fn parse(file: &str) -> Option<(Self, usize)> {
+    pub fn parse(file: &str) -> Option<(Self, Look, usize)> {
         let mut p = file.strip_prefix("map-")?.strip_suffix(".png")?.split('-');
         let view = Self { z: p.next()?.parse().ok()?, x: p.next()?.parse().ok()?, y: p.next()?.parse().ok()? }.checked()?;
+        let look = *Look::ALL.get(p.next()?.parse::<usize>().ok()?.checked_sub(1)?)?;
         let strip = p.next()?.parse().ok()?;
-        p.next().is_none().then_some((view, strip))
+        p.next().is_none().then_some((view, look, strip))
     }
 
     /// Left and top edge; can lie outside the world.
@@ -78,44 +138,44 @@ impl View {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct TileId { z: u8, x: u32, y: u32 }
 
-/// Brightness of the 256 x 256 pixels of a tile.
-type Pixels = Arc<Vec<u8>>;
+/// The 256 x 256 pixels of a tile.
+type Pixels = Arc<Vec<Rgb>>;
 type Strips = Arc<Vec<Vec<u8>>>;
 
 /// Loaded tiles and drawn maps, in memory only.
 #[derive(Default)]
 pub struct Maps {
     tiles: Mutex<HashMap<TileId, (Instant, Option<Pixels>)>>,
-    drawn: Mutex<HashMap<View, (Instant, Strips)>>,
+    drawn: Mutex<HashMap<(View, Look), (Instant, Strips)>>,
     /// One map after the other, so two radios do not load the same tiles twice.
     turn: tokio::sync::Mutex<()>,
 }
 
 impl Maps {
     /// The strips of a map from top to bottom; `None` when it cannot be loaded.
-    pub async fn strips(&self, view: View) -> Option<Strips> {
-        tokio::time::timeout(LOAD, self.load(view)).await.unwrap_or_else(|_| {
+    pub async fn strips(&self, view: View, look: Look) -> Option<Strips> {
+        tokio::time::timeout(LOAD, self.load(view, look)).await.unwrap_or_else(|_| {
             tracing::warn!("map for a radio: OpenStreetMap does not answer in time");
             None
         })
     }
 
-    async fn load(&self, view: View) -> Option<Strips> {
-        if let Some(s) = self.known(view) { return Some(s); }
+    async fn load(&self, view: View, look: Look) -> Option<Strips> {
+        if let Some(s) = self.known(view, look) { return Some(s); }
         let _turn = self.turn.lock().await;
-        if let Some(s) = self.known(view) { return Some(s); }
+        if let Some(s) = self.known(view, look) { return Some(s); }
         let ids = view.tiles();
         let tiles: Vec<Option<Pixels>> = futures_util::future::join_all(ids.iter().map(|id| self.tile(*id))).await;
         let tiles: HashMap<TileId, Pixels> = ids.into_iter().zip(tiles).map(|(id, p)| Some((id, p?))).collect::<Option<_>>()?;
-        let strips = Arc::new(cut(&draw(view, &tiles))?);
+        let strips = Arc::new(cut(&draw(view, look, &tiles), look)?);
         let mut drawn = self.drawn.lock().unwrap_or_else(|e| e.into_inner());
         make_room(&mut drawn, MAX_DRAWN, |(at, _)| *at);
-        drawn.insert(view, (Instant::now(), strips.clone()));
+        drawn.insert((view, look), (Instant::now(), strips.clone()));
         Some(strips)
     }
 
-    fn known(&self, view: View) -> Option<Strips> {
-        self.drawn.lock().unwrap_or_else(|e| e.into_inner()).get(&view).filter(|(at, _)| at.elapsed() < KEEP_TILE).map(|(_, s)| s.clone())
+    fn known(&self, view: View, look: Look) -> Option<Strips> {
+        self.drawn.lock().unwrap_or_else(|e| e.into_inner()).get(&(view, look)).filter(|(at, _)| at.elapsed() < KEEP_TILE).map(|(_, s)| s.clone())
     }
 
     async fn tile(&self, id: TileId) -> Option<Pixels> {
@@ -124,7 +184,7 @@ impl Maps {
             if at.elapsed() < if pixels.is_some() { KEEP_TILE } else { KEEP_FAILURE } { return pixels; }
         }
         let url = format!("https://tile.openstreetmap.org/{}/{}/{}.png", id.z, id.x, id.y);
-        let pixels = match crate::callsign_db::http_get(&url).await.and_then(|b| brightness(&b)) {
+        let pixels = match crate::callsign_db::http_get(&url).await.and_then(|b| colours(&b)) {
             Ok(p) => Some(Arc::new(p)),
             Err(e) => {
                 tracing::warn!(error = %e, "map for a radio: tile not loaded");
@@ -143,7 +203,7 @@ impl Maps {
 
     /// Every tile a map needs, without the network.
     #[cfg(test)]
-    pub fn fill(&self, view: View, pixel: impl Fn(usize, usize) -> u8) {
+    pub fn fill(&self, view: View, pixel: impl Fn(usize, usize) -> Rgb) {
         for id in view.tiles() { self.keep(id, Some(Arc::new((0..TILE * TILE).map(|i| pixel(i % TILE, i / TILE)).collect()))); }
     }
 
@@ -159,7 +219,7 @@ fn make_room<K: Clone + Eq + std::hash::Hash, V>(map: &mut HashMap<K, V>, max: u
     }
 }
 
-fn brightness(png: &[u8]) -> anyhow::Result<Vec<u8>> {
+fn colours(png: &[u8]) -> anyhow::Result<Vec<Rgb>> {
     let mut decoder = png::Decoder::new(Cursor::new(png));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info()?;
@@ -167,23 +227,37 @@ fn brightness(png: &[u8]) -> anyhow::Result<Vec<u8>> {
     let mut buf = vec![0; reader.output_buffer_size().ok_or_else(|| anyhow::anyhow!("not a map tile"))?];
     let info = reader.next_frame(&mut buf)?;
     let n = info.color_type.samples();
-    let light = |p: &[u8]| if n < 3 { p[0] } else { ((p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000) as u8 };
-    Ok(buf[..info.buffer_size()].chunks_exact(n).map(light).collect())
+    Ok(buf[..info.buffer_size()].chunks_exact(n).map(|p| if n < 3 { [p[0]; 3] } else { [p[0], p[1], p[2]] }).collect())
 }
 
-/// The map in black (`true`) and white with a mark in the middle.
-fn draw(view: View, tiles: &HashMap<TileId, Pixels>) -> Vec<bool> {
+/// The map in the values of the look, with a mark in the middle.
+fn draw(view: View, look: Look, tiles: &HashMap<TileId, Pixels>) -> Vec<u8> {
     let ((left, top), t, n) = (view.corner(), TILE as i64, 1i64 << view.z);
-    let light: Vec<u32> = (0..WIDTH * HEIGHT).map(|i| {
+    let colours: Vec<Rgb> = (0..WIDTH * HEIGHT).map(|i| {
         let (x, y) = (left + (i % WIDTH) as i64, top + (i / WIDTH) as i64);
         let id = TileId { z: view.z, x: x.div_euclid(t).rem_euclid(n) as u32, y: y.div_euclid(t).max(0) as u32 };
-        if y < 0 { return 255; }
-        tiles.get(&id).map_or(255, |p| p[(y.rem_euclid(t) * t + x.rem_euclid(t)) as usize] as u32)
+        if y < 0 { return [255; 3]; }
+        tiles.get(&id).map_or([255; 3], |p| p[(y.rem_euclid(t) * t + x.rem_euclid(t)) as usize])
     }).collect();
-    // Black is what is darker than its surroundings: lines and names stay, large areas become white.
+    let mut map = if look == Look::BlackWhite { lines(&colours) } else { without_specks(colours.iter().map(|c| look.value(*c)).collect()) };
+    // The mark: a dot in a ring, with a white gap.
+    for (i, value) in map.iter_mut().enumerate() {
+        let (dx, dy) = ((i % WIDTH) as i32 - WIDTH as i32 / 2, (i / WIDTH) as i32 - HEIGHT as i32 / 2);
+        match dx * dx + dy * dy {
+            0..=6 | 31..=48 => *value = look.mark(),
+            7..=30 | 49..=64 => *value = look.white(),
+            _ => {}
+        }
+    }
+    map
+}
+
+/// Black is what is darker than its surroundings: lines and names stay, large areas become white.
+fn lines(colours: &[Rgb]) -> Vec<u8> {
     const AROUND: usize = 10;
     const DARKER: u32 = 16;
     const BLACK: u32 = 90;
+    let light: Vec<u32> = colours.iter().map(|c| light(*c)).collect();
     let mut sums = vec![0u32; (WIDTH + 1) * (HEIGHT + 1)];
     for y in 0..HEIGHT { for x in 0..WIDTH {
         sums[(y + 1) * (WIDTH + 1) + x + 1] = light[y * WIDTH + x] + sums[y * (WIDTH + 1) + x + 1] + sums[(y + 1) * (WIDTH + 1) + x] - sums[y * (WIDTH + 1) + x];
@@ -193,26 +267,27 @@ fn draw(view: View, tiles: &HashMap<TileId, Pixels>) -> Vec<bool> {
         let at = |x: usize, y: usize| sums[y * (WIDTH + 1) + x];
         (at(x1, y1) + at(x0, y0) - at(x0, y1) - at(x1, y0)) / ((x1 - x0) * (y1 - y0)) as u32
     };
-    (0..WIDTH * HEIGHT).map(|i| {
+    (0..WIDTH * HEIGHT).map(|i| u8::from(!(light[i] < BLACK || light[i] + DARKER <= mean(i % WIDTH, i / WIDTH)))).collect()
+}
+
+/// A single pixel of its own takes the value most of its neighbours have. It costs
+/// octets and shows nothing. Black ones stay, they belong to names.
+fn without_specks(map: Vec<u8>) -> Vec<u8> {
+    (0..map.len()).map(|i| {
         let (x, y) = (i % WIDTH, i / WIDTH);
-        // The mark: a dot in a ring, with a white gap.
-        let (dx, dy) = (x as i32 - WIDTH as i32 / 2, y as i32 - HEIGHT as i32 / 2);
-        match dx * dx + dy * dy {
-            0..=6 => true,
-            7..=30 => false,
-            31..=48 => true,
-            49..=64 => false,
-            _ => light[i] < BLACK || light[i] + DARKER <= mean(x, y),
-        }
+        let around = [(x > 0).then(|| i - 1), (x + 1 < WIDTH).then(|| i + 1), (y > 0).then(|| i - WIDTH), (y + 1 < HEIGHT).then(|| i + WIDTH)].map(|n| n.map(|n| map[n]));
+        if map[i] == 0 || around.contains(&Some(map[i])) { return map[i]; }
+        let count = |v: u8| around.iter().filter(|n| **n == Some(v)).count();
+        around.iter().flatten().copied().filter(|v| *v != 0).max_by_key(|v| (count(*v), *v)).unwrap_or(map[i])
     }).collect()
 }
 
 /// As few strips as possible, each at most [`STRIP_OCTETS`].
-fn cut(map: &[bool]) -> Option<Vec<Vec<u8>>> {
+fn cut(map: &[u8], look: Look) -> Option<Vec<Vec<u8>>> {
     let mut out = Vec::new();
     let mut top = 0;
     while top < HEIGHT {
-        let fits = |rows: usize| strip(&map[top * WIDTH..(top + rows) * WIDTH]).ok().filter(|b| b.len() <= STRIP_OCTETS);
+        let fits = |rows: usize| strip(&map[top * WIDTH..(top + rows) * WIDTH], look).ok().filter(|b| b.len() <= STRIP_OCTETS);
         // More rows are hardly ever smaller: halve the range.
         let (mut low, mut high, mut best) = (1, HEIGHT - top, None);
         while low <= high {
@@ -229,12 +304,18 @@ fn cut(map: &[bool]) -> Option<Vec<Vec<u8>>> {
     Some(out)
 }
 
-fn strip(rows: &[bool]) -> Result<Vec<u8>, png::EncodingError> {
-    let packed: Vec<u8> = rows.chunks(WIDTH).flat_map(|r| r.chunks(8).map(|c| c.iter().enumerate().fold(0u8, |b, (i, black)| b | (u8::from(!black) << (7 - i))))).collect();
+fn strip(rows: &[u8], look: Look) -> Result<Vec<u8>, png::EncodingError> {
+    let bits = look.depth() as usize;
+    let packed: Vec<u8> = rows.chunks(WIDTH).flat_map(|r| r.chunks(8 / bits).map(|c| c.iter().enumerate().fold(0u8, |b, (i, v)| b | (v << (8 - bits * (i + 1)))))).collect();
     let mut out = Vec::new();
     let mut e = png::Encoder::new(&mut out, WIDTH as u32, (rows.len() / WIDTH) as u32);
-    e.set_color(png::ColorType::Grayscale);
-    e.set_depth(png::BitDepth::One);
+    if look.palette().is_empty() {
+        e.set_color(png::ColorType::Grayscale);
+    } else {
+        e.set_color(png::ColorType::Indexed);
+        e.set_palette(look.palette().concat());
+    }
+    e.set_depth(look.depth());
     e.set_compression(png::Compression::High);
     e.set_filter(png::Filter::NoFilter);
     let mut w = e.write_header()?;
@@ -247,14 +328,14 @@ fn strip(rows: &[bool]) -> Result<Vec<u8>, png::EncodingError> {
 mod tests {
     use super::*;
 
-    /// Width, height and the pixels (`true` = black) of a strip.
-    fn read(png: &[u8]) -> (usize, usize, Vec<bool>) {
+    /// Width, height and the pixels of a strip.
+    fn read(png: &[u8]) -> (usize, usize, Vec<Rgb>) {
         let mut d = png::Decoder::new(Cursor::new(png));
         d.set_transformations(png::Transformations::normalize_to_color8());
         let mut r = d.read_info().unwrap();
         let mut buf = vec![0; r.output_buffer_size().unwrap()];
         let i = r.next_frame(&mut buf).unwrap();
-        (i.width as usize, i.height as usize, buf[..i.buffer_size()].iter().map(|v| *v < 128).collect())
+        (i.width as usize, i.height as usize, buf[..i.buffer_size()].chunks_exact(i.color_type.samples()).map(|p| if p.len() < 3 { [p[0]; 3] } else { [p[0], p[1], p[2]] }).collect())
     }
 
     #[test]
@@ -262,8 +343,8 @@ mod tests {
         // Tile 12/2234/1420 covers the centre of Vienna.
         let v = View::at(48.2082, 16.3738, AREA).unwrap();
         assert_eq!((v.x as usize / TILE, v.y as usize / TILE), (2234, 1420));
-        assert_eq!(View::parse(&v.file(3)), Some((v, 3)));
-        for bad in ["map-12-1-1.png", "map-12-1-1-1-1.png", "map-3-1-1-1.png", "map-12-1048576-1-1.png", "map-12--1-1-1.png", "width-120.png"] { assert_eq!(View::parse(bad), None, "{bad}"); }
+        for look in Look::ALL { assert_eq!(View::parse(&v.file(look, 3)), Some((v, look, 3))); }
+        for bad in ["map-12-1-1-1.png", "map-12-1-1-1-1-1.png", "map-3-1-1-1-1.png", "map-12-1048576-1-1-1.png", "map-12--1-1-1-1.png", "map-12-1-1-0-1.png", "map-12-1-1-5-1.png", "width-120.png"] { assert_eq!(View::parse(bad), None, "{bad}"); }
         for (lat, lon) in [(86.0, 0.0), (f64::NAN, 0.0), (0.0, 181.0)] { assert_eq!(View::at(lat, lon, AREA), None); }
         // At the edge of the world the map goes on on the other side.
         let edge = View::at(0.0, 180.0, AREA).unwrap().tiles();
@@ -275,30 +356,60 @@ mod tests {
     async fn strips_fit_into_one_answer_and_join_to_the_map() {
         let maps = Maps::default();
         let v = View::at(48.2, 16.4, STREETS).unwrap();
-        // Lines on a grey area that changes: the lines stay, the area does not.
-        maps.fill(v, |x, y| if (x * 7 + y * 3) % 37 == 0 || (x ^ y) % 29 == 0 { 110 } else { 200 });
-        let strips = maps.strips(v).await.unwrap();
-        assert!(strips.len() > 1 && strips.iter().all(|s| s.len() <= STRIP_OCTETS), "{:?}", strips.iter().map(Vec::len).collect::<Vec<_>>());
-        let parts: Vec<_> = strips.iter().map(|s| read(s)).collect();
-        assert!(parts.iter().all(|p| p.0 == WIDTH) && parts.iter().map(|p| p.1).sum::<usize>() == HEIGHT);
-        let all: Vec<bool> = parts.into_iter().flat_map(|p| p.2).collect();
+        // Wood, water, streets and names, irregular as on a real map.
+        let pixel = |x: usize, y: usize| match (x * 7919 + y * 104_729 + x * y * 31) % 97 { 0..=8 => [60; 3], _ => match (x / 9 + y / 7) % 4 { 0 => [173, 209, 158], 1 => [170, 211, 223], 2 => [217, 208, 201], _ => [255; 3] } };
+        maps.fill(v, pixel);
         let tiles = v.tiles().into_iter().map(|t| (t, maps.tiles.lock().unwrap()[&t].1.clone().unwrap())).collect();
-        assert_eq!(all, draw(v, &tiles));
-        assert!(all[HEIGHT / 2 * WIDTH + WIDTH / 2] && !all[HEIGHT / 2 * WIDTH + WIDTH / 2 + 4], "the mark in the middle");
-        let dark = all.iter().filter(|b| **b).count();
-        assert!(dark > WIDTH * HEIGHT / 40 && dark < WIDTH * HEIGHT / 5, "{dark}");
+        for look in Look::ALL {
+            let strips = maps.strips(v, look).await.unwrap();
+            assert!(strips.len() > 1 && strips.iter().all(|s| s.len() <= STRIP_OCTETS), "{look:?} {:?}", strips.iter().map(Vec::len).collect::<Vec<_>>());
+            let parts: Vec<_> = strips.iter().map(|s| read(s)).collect();
+            assert!(parts.iter().all(|p| p.0 == WIDTH) && parts.iter().map(|p| p.1).sum::<usize>() == HEIGHT);
+            let all: Vec<Rgb> = parts.into_iter().flat_map(|p| p.2).collect();
+            let shades = [0, 85, 170, 255].map(|v| [v; 3]);
+            let colour = |v: u8| match look { Look::BlackWhite => [v * 255; 3], Look::Grey => shades[v as usize], _ => look.palette()[v as usize] };
+            assert_eq!(all, draw(v, look, &tiles).into_iter().map(colour).collect::<Vec<_>>(), "{look:?}");
+            let middle = HEIGHT / 2 * WIDTH + WIDTH / 2;
+            assert_eq!((all[middle], all[middle + 4]), (if look == Look::Colours8 { [210, 0, 0] } else { [0; 3] }, [255; 3]), "the mark in the middle");
+        }
+    }
+
+    #[test]
+    fn colours_of_the_map_find_their_value() {
+        // Name, railway, houses, street, meadow, wood, water.
+        let map = [[30, 30, 30], [140, 140, 140], [217, 208, 201], [255, 255, 255], [205, 235, 176], [173, 209, 158], [170, 211, 223]];
+        assert_eq!(map.map(|c| Look::Colours8.value(c)), [0, 1, 2, 3, 4, 5, 6]);
+        assert_eq!(map.map(|c| Look::Colours4.value(c)), [0, 0, 1, 3, 3, 2, 1]);
+        assert_eq!(map.map(|c| Look::Grey.value(c)), [0, 1, 2, 3, 3, 2, 2]);
+    }
+
+    #[test]
+    fn specks_go_and_names_stay() {
+        let mut map = vec![3u8; WIDTH * HEIGHT];
+        for (i, v) in [(0, 2), (5 * WIDTH + 5, 2), (9 * WIDTH + 9, 0), (20 * WIDTH + 20, 1), (20 * WIDTH + 21, 1), (WIDTH * HEIGHT - 1, 2)] { map[i] = v; }
+        let after = without_specks(map);
+        assert_eq!(after.iter().enumerate().filter(|(_, v)| **v != 3).map(|(i, v)| (i, *v)).collect::<Vec<_>>(), [(9 * WIDTH + 9, 0), (20 * WIDTH + 20, 1), (20 * WIDTH + 21, 1)]);
+    }
+
+    #[tokio::test]
+    async fn a_drawn_map_has_no_specks() {
+        let maps = Maps::default();
+        let v = View::at(48.2, 16.4, STREETS).unwrap();
+        maps.fill(v, |x, y| if x % 20 == 0 && y % 20 == 0 { [217, 208, 201] } else { [255; 3] });
+        let pixels: Vec<Rgb> = maps.strips(v, Look::Grey).await.unwrap().iter().flat_map(|s| read(s).2).collect();
+        assert!(pixels.iter().all(|c| [[0; 3], [255; 3]].contains(c)));
     }
 
     #[tokio::test]
     async fn a_large_dark_area_becomes_white() {
         let maps = Maps::default();
         let v = View::at(48.2, 16.4, STREETS).unwrap();
-        maps.fill(v, |_, _| 120);
-        let strips = maps.strips(v).await.unwrap();
+        maps.fill(v, |_, _| [120; 3]);
+        let strips = maps.strips(v, Look::BlackWhite).await.unwrap();
         assert_eq!(strips.len(), 1);
-        assert!(read(&strips[0]).2.iter().filter(|b| **b).count() < 100, "only the mark is black");
+        assert!(read(&strips[0]).2.iter().filter(|c| **c == [0; 3]).count() < 100, "only the mark is black");
         maps.fail(View::at(10.0, 10.0, AREA).unwrap());
-        assert!(maps.strips(View::at(10.0, 10.0, AREA).unwrap()).await.is_none());
+        assert!(maps.strips(View::at(10.0, 10.0, AREA).unwrap(), Look::Grey).await.is_none());
     }
 
     #[test]
@@ -308,10 +419,10 @@ mod tests {
             let mut e = png::Encoder::new(&mut out, 256, 256);
             e.set_color(color);
             e.write_header().unwrap().write_image_data(&vec![200; TILE * TILE * bytes]).unwrap();
-            assert_eq!(brightness(&out).unwrap(), vec![200; TILE * TILE], "{color:?}");
+            assert_eq!(colours(&out).unwrap(), vec![[200; 3]; TILE * TILE], "{color:?}");
         }
-        assert!(brightness(b"<html>blocked</html>").is_err());
-        assert!(brightness(include_bytes!("../assets/wap/width-120.png")).is_err(), "another size");
+        assert!(colours(b"<html>blocked</html>").is_err());
+        assert!(colours(include_bytes!("../assets/wap/width-120.png")).is_err(), "another size");
     }
 
     #[test]

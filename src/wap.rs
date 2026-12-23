@@ -46,7 +46,7 @@ const ISSIS_MAX: usize = 5_000;
 const ASK_FOR: Duration = Duration::from_secs(300);
 
 /// `[wap]`. `language`: of the ready-made pages, `en` or `de`. `timezone`: of the times on them, empty = UTC.
-/// `map`: a map below the place of a radio or a station, loaded from OpenStreetMap.
+/// `map`: a map below the place of a radio or a station, loaded from OpenStreetMap. `map_look`: `black-white`, `grey`, `colours-4` or `colours-8`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WapConfig {
@@ -56,6 +56,7 @@ pub struct WapConfig {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub timezone: String,
     pub map: bool,
+    pub map_look: crate::wap_map::Look,
     pub items: Vec<WapItem>,
 }
 
@@ -114,6 +115,7 @@ impl Default for WapConfig {
             language: Language::En,
             timezone: String::new(),
             map: true,
+            map_look: Default::default(),
             // Where somebody is right now is nobody's business until it is opened.
             items: vec![item("stations", "Stations", Kind::Stations, true), item("radios", "Radios", Kind::Radios, true), item("positions", "Positions", Kind::Positions, false)],
         }
@@ -431,13 +433,13 @@ impl Lines<'_> {
     /// Locator, latitude and longitude, each on a line of its own.
     fn place(&mut self, lat: f64, lon: f64) { for s in [locator(lat, lon), format!("{lat:.5}"), format!("{lon:.5}")] { self.text(&s); } }
     /// The page with the map of a place at zoom `z`, and the way to the other zoom.
-    async fn map(mut self, state: &AppState, name: &str, at: (f64, f64), z: u8, title: &str) -> Response {
+    async fn map(mut self, state: &AppState, look: crate::wap_map::Look, name: &str, at: (f64, f64), z: u8, title: &str) -> Response {
         use crate::wap_map::{View, AREA, STREETS};
         self.text(name);
         let view = View::at(at.0, at.1, z);
-        let strips = match view { Some(v) => state.wap_maps.strips(v).await, None => None };
+        let strips = match view { Some(v) => state.wap_maps.strips(v, look).await, None => None };
         if let (Some(v), Some(strips)) = (view, strips) {
-            for n in 0..strips.len() { self.picture("", &v.file(n)); }
+            for n in 0..strips.len() { self.picture("", &v.file(look, n)); }
             self.text("© OpenStreetMap");
         } else {
             self.text(self.t.no_map);
@@ -446,7 +448,9 @@ impl Lines<'_> {
         let (to, name) = if z == AREA { ("streets", self.t.streets) } else { ("map", self.t.area) };
         debug_assert!([AREA, STREETS].contains(&z));
         self.link(&format!("{place}/{to}"), name, "");
-        self.done(title)
+        // Without the menu: the page of up to seven strips stays in one piece on its way through a station.
+        let _ = write!(self.out, "<a href=\"{}/{place}\">{}</a>", self.base, self.t.back);
+        page(StatusCode::OK, title, &self.out)
     }
     fn done(mut self, title: &str) -> Response {
         if self.out.is_empty() { self.text(self.t.none); }
@@ -504,7 +508,7 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
         }
         (Kind::Stations | Kind::Positions, Some(file)) if cfg.map && file.starts_with("map-") => {
             let strip = match crate::wap_map::View::parse(file) {
-                Some((view, n)) => state.wap_maps.strips(view).await.and_then(|s| s.get(n).cloned()),
+                Some((view, look, n)) => state.wap_maps.strips(view, look).await.and_then(|s| s.get(n).cloned()),
                 None => None,
             };
             match strip {
@@ -515,7 +519,7 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
         (Kind::Stations, Some(key)) => {
             let all = stations(state).await;
             let Some(s) = all.iter().find(|s| s.key == key) else { return back(StatusCode::NOT_FOUND, t.missing) };
-            if let (Some(z), Some(at)) = (map, s.at) { return l.map(state, &s.name, at, z, title).await; }
+            if let (Some(z), Some(at)) = (map, s.at) { return l.map(state, cfg.map_look, &s.name, at, z, title).await; }
             l.head(&s.name, &all.iter().map(|s| s.key.clone()).collect::<Vec<_>>(), key);
             if s.online { l.text(&format!("{}: {}", t.radios, s.radios)); } else { l.text(t.offline); }
             let Some(at) = s.at else {
@@ -557,7 +561,7 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
         (Kind::Positions, Some(issi)) => {
             let all = positions(state).await;
             let Some(f) = all.iter().find(|f| f.issi.to_string() == issi) else { return back(StatusCode::NOT_FOUND, t.missing) };
-            if let Some(z) = map { return l.map(state, &named(state, f.issi), (f.lat, f.lon), z, title).await; }
+            if let Some(z) = map { return l.map(state, cfg.map_look, &named(state, f.issi), (f.lat, f.lon), z, title).await; }
             l.head(&named(state, f.issi), &all.iter().map(|f| f.issi.to_string()).collect::<Vec<_>>(), issi);
             if f.emergency { l.text("SOS"); }
             l.text(&t.time(cfg, f.at_ms));
@@ -774,7 +778,7 @@ pub struct PreviewRequest {
     pub issi: u32,
 }
 
-const MAX_PREVIEW_PICTURES: usize = 16;
+const MAX_PREVIEW_PICTURES: usize = 24;
 
 /// `POST /api/wap/preview` (admins): a page as the station would get it.
 pub async fn api_preview(State(state): State<Arc<AppState>>, Json(mut req): Json<PreviewRequest>) -> Response {

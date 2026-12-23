@@ -387,26 +387,45 @@ async fn the_preview_shows_unsaved_settings_as_one_radio() {
     assert_eq!(state.wap.read().unwrap().language, Language::En, "nothing was saved");
 }
 
+#[test]
+fn the_look_of_the_map_has_a_name_in_the_config() {
+    use crate::wap_map::Look;
+    let read = |s: &str| toml::from_str::<WapConfig>(s).map(|c| c.map_look);
+    assert_eq!(read("").unwrap(), Look::Grey);
+    for (name, look) in [("black-white", Look::BlackWhite), ("grey", Look::Grey), ("colours-4", Look::Colours4), ("colours-8", Look::Colours8)] {
+        assert_eq!(read(&format!("map_look = \"{name}\"")).unwrap(), look);
+        assert_eq!(serde_json::to_value(look).unwrap(), name);
+    }
+    assert!(read("map_look = \"pink\"").is_err());
+}
+
 #[tokio::test]
 async fn a_place_has_a_map_in_strips() {
-    use crate::wap_map::{View, AREA, STREETS, STRIP_OCTETS};
+    use crate::wap_map::{Look, View, AREA, STREETS, STRIP_OCTETS};
     let state = network().await;
     let mut c = cfg();
     c.items[2].issis = vec![ME];
     let area = View::at(48.2082, 16.5, AREA).unwrap();
-    state.wap_maps.fill(area, |x, y| if (x * 7919 + y * 104_729 + x * y * 31) % 97 < 9 { 60 } else { 230 });
+    state.wap_maps.fill(area, |x, y| if (x * 7919 + y * 104_729 + x * y * 31) % 97 < 9 { [60; 3] } else { [230; 3] });
     state.wap_maps.fail(View::at(48.2082, 16.5, STREETS).unwrap());
 
     let page = get(&state, &c, "positions/2320973/map", &me()).await.1;
     let files: Vec<&str> = page.split("src=\"/brew/wap/").skip(1).map(|p| p.split('"').next().unwrap()).collect();
     assert!(files.len() > 1 && page.contains("OE1TST 2320973<br><img ") && page.contains("© OpenStreetMap<br>"), "{page}");
-    assert!(page.contains("<a href=\"/brew/wap/positions/2320973/streets\">Straßen</a><br><a href=\"/brew/wap/positions/2320973\">Zurück</a><br><a href=\"/brew/wap\">Menü</a>"), "{page}");
+    assert!(page.contains("<a href=\"/brew/wap/positions/2320973/streets\">Straßen</a><br><a href=\"/brew/wap/positions/2320973\">Zurück</a>") && !page.contains("Menü"), "{page}");
     for f in &files {
         let res = render(&state, &c, "/brew/wap", f, &me()).await;
         assert_eq!(res.headers()[header::CONTENT_TYPE], "image/png");
         assert!(axum::body::to_bytes(res.into_body(), 9999).await.unwrap().len() <= STRIP_OCTETS);
     }
-    assert_eq!(get(&state, &c, &format!("positions/{}", area.file(99)), &me()).await.0, 404);
+    assert_eq!(get(&state, &c, &format!("positions/{}", area.file(Look::Grey, 99)), &me()).await.0, 404);
+
+    // Every look has its own pictures, and those of a page shown before stay.
+    c.map_look = Look::BlackWhite;
+    let other = get(&state, &c, "positions/2320973/map", &me()).await.1;
+    assert!(other.contains(&area.file(Look::BlackWhite, 0)) && !other.contains(files[0]) && page.contains(&area.file(Look::Grey, 0)), "{other}");
+    assert_eq!(render(&state, &c, "/brew/wap", files[0], &me()).await.status(), 200);
+    c.map_look = Look::Grey;
 
     // Without OpenStreetMap the page says so and leads on.
     let page = get(&state, &c, "positions/2320973/streets", &me()).await.1;

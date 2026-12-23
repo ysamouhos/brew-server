@@ -47,11 +47,22 @@ are written to the config file.
 `<` and `>` next to a name lead to the entry before and after it in the list.
 *Map* below a position and below the location of a station shows the area around
 it, *Streets* a closer one. The server loads the map from OpenStreetMap, draws
-it in black and white and cuts it into 1 to 5 PNG pictures of at most 541
-octets, because a radio gets no more in one answer. OpenStreetMap sees which
-area is asked for, not for whom. The server keeps the map for a week in memory.
-The switch is *Map* in the settings of the page. The station needs Bost
-FlowStation v0.8.23 or newer.
+it in few colours and cuts it into PNG pictures of at most 541 octets, because a
+radio gets no more in one answer. OpenStreetMap sees which area is asked for,
+not for whom. The server keeps the map for a week in memory. The switch is *Map*
+in the settings of the page. The station needs Bost FlowStation v0.8.23 or newer.
+
+*Look of the map* in the same settings, for all radios. More pictures take
+longer on air:
+
+| Look | `map_look` | Pictures |
+| --- | --- | --- |
+| Black and white | `black-white` | 1 to 5 |
+| Shades of grey (default) | `grey` | about 4 to 10 |
+| 4 colours: black, grey, green, white | `colours-4` | about 3 to 9 |
+| 8 colours, with water and a red mark | `colours-8` | about 5 to 11 |
+
+With eight or more pictures the links are on a second page (`>>`).
 
 The location of a station is the one it reports, else the one on **Accounts**,
 else the one in its config in Fleet Control.
@@ -102,6 +113,7 @@ title = "Brew-Server"         # first line of the menu
 language = "en"               # of the ready-made pages: en or de
 timezone = "Europe/Vienna"    # of the times on them; without it UTC
 map = true                    # map below a place, from OpenStreetMap
+map_look = "grey"             # black-white, grey, colours-4 or colours-8
 
 [[wap.items]]
 id = "positions"              # address: /brew/wap/positions

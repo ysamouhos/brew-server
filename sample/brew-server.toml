@@ -596,6 +596,7 @@ lon = 23.7640
 # language = "en"                # of the ready-made pages: en or de
 # timezone = "Europe/Vienna"     # of the times on them; without it UTC
 # map = true                     # map below a place, loaded from OpenStreetMap
+# map_look = "grey"              # black-white, grey, colours-4 or colours-8; more colours load longer
 # [[wap.items]]                  # the menu, in this order
 # id = "stations"                # address: /brew/wap/stations
 # title = "Stations"
