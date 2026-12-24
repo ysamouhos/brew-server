@@ -46,23 +46,27 @@ are written to the config file.
 
 `<` and `>` next to a name lead to the entry before and after it in the list.
 *Map* below a position and below the location of a station shows the area around
-it, *Streets* a closer one. The server loads the map from OpenStreetMap, draws
-it in few colours and cuts it into PNG pictures of at most 541 octets, because a
-radio gets no more in one answer. OpenStreetMap sees which area is asked for,
-not for whom. The server keeps the map for a week in memory. The switch is *Map*
-in the settings of the page. The station needs Bost FlowStation v0.8.23 or newer.
+it. Above the map are its three zooms: *Wide* (about 5 km), *Mid* (streets,
+about 650 m) and *Near* (single houses, about 170 m). The server loads the map
+from OpenStreetMap, draws it in few colours and cuts it into PNG pictures of at
+most 541 octets, because a radio gets no more in one answer. OpenStreetMap sees
+which area is asked for, not for whom. The server keeps the map for a week in
+memory. The switch is *Map* in the settings of the page. The station needs Bost
+FlowStation v0.8.23 or newer.
+
+The map is 208 pixels wide and up to 128 high. It arrives in at most 8 pictures;
+where there is a lot to draw, as in a city, it gets lower instead. What does not
+fit on the page of the map (*Back*) is on a second one (`>>`).
 
 *Look of the map* in the same settings, for all radios. More pictures take
 longer on air:
 
 | Look | `map_look` | Pictures |
 | --- | --- | --- |
-| Black and white | `black-white` | 1 to 5 |
-| Shades of grey (default) | `grey` | about 4 to 10 |
-| 4 colours: black, grey, green, white | `colours-4` | about 3 to 9 |
-| 8 colours, with water and a red mark | `colours-8` | about 5 to 11 |
-
-With eight or more pictures the links are on a second page (`>>`).
+| Black and white | `black-white` | 1 to 7 |
+| Shades of grey (default) | `grey` | about 3 to 8 |
+| 4 colours: black, grey, green, white | `colours-4` | about 3 to 8 |
+| 8 colours, with water and a red mark | `colours-8` | about 3 to 8 |
 
 The location of a station is the one it reports, else the one on **Accounts**,
 else the one in its config in Fleet Control.
@@ -77,6 +81,14 @@ was seen in the telemetry since the server started.
 
 **On the radio** next to the menu shows the pages as a radio sees them. Enter
 its ISSI under *Seen by* to check its rights.
+
+## Language
+
+The pages are in English or German: *Language on the radio* in the settings. At the
+end of the menu each radio can choose the other one (*Deutsch* or *English*). The
+server keeps the choice per ISSI in the file `<storage>.wap-languages`. Standard
+names in the menu, such as *Positions*, are translated; a name of your own, own
+pages and links stay as they are.
 
 ## Switching networks from a radio
 
@@ -110,7 +122,7 @@ is closed for a radio is missing in its menu, and its address answers with 403.
 [wap]
 enabled = true
 title = "Brew-Server"         # first line of the menu
-language = "en"               # of the ready-made pages: en or de
+language = "en"               # of the pages: en or de; a radio can choose the other one
 timezone = "Europe/Vienna"    # of the times on them; without it UTC
 map = true                    # map below a place, from OpenStreetMap
 map_look = "grey"             # black-white, grey, colours-4 or colours-8

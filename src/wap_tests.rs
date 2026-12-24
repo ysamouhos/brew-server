@@ -401,18 +401,18 @@ fn the_look_of_the_map_has_a_name_in_the_config() {
 
 #[tokio::test]
 async fn a_place_has_a_map_in_strips() {
-    use crate::wap_map::{Look, View, AREA, STREETS, STRIP_OCTETS};
+    use crate::wap_map::{Look, View, MAX_STRIPS, MID, STRIP_OCTETS, WIDE};
     let state = network().await;
     let mut c = cfg();
     c.items[2].issis = vec![ME];
-    let area = View::at(48.2082, 16.5, AREA).unwrap();
+    let area = View::at(48.2082, 16.5, WIDE).unwrap();
     state.wap_maps.fill(area, |x, y| if (x * 7919 + y * 104_729 + x * y * 31) % 97 < 9 { [60; 3] } else { [230; 3] });
-    state.wap_maps.fail(View::at(48.2082, 16.5, STREETS).unwrap());
+    state.wap_maps.fail(View::at(48.2082, 16.5, MID).unwrap());
 
     let page = get(&state, &c, "positions/2320973/map", &me()).await.1;
     let files: Vec<&str> = page.split("src=\"/brew/wap/").skip(1).map(|p| p.split('"').next().unwrap()).collect();
-    assert!(files.len() > 1 && page.contains("OE1TST 2320973<br><img ") && page.contains("© OpenStreetMap<br>"), "{page}");
-    assert!(page.contains("<a href=\"/brew/wap/positions/2320973/streets\">Straßen</a><br><a href=\"/brew/wap/positions/2320973\">Zurück</a>") && !page.contains("Menü"), "{page}");
+    assert!((2..=MAX_STRIPS).contains(&files.len()) && page.contains("OE1TST 2320973<br>Weit <a href=\"/brew/wap/positions/2320973/mid\">Mittel</a> <a href=\"/brew/wap/positions/2320973/near\">Nah</a><br><img ") && page.contains("© OpenStreetMap<br>"), "{page}");
+    assert!(page.contains("© OpenStreetMap<br><a href=\"/brew/wap/positions/2320973\">Zurück</a>") && !page.contains("Menü"), "{page}");
     for f in &files {
         let res = render(&state, &c, "/brew/wap", f, &me()).await;
         assert_eq!(res.headers()[header::CONTENT_TYPE], "image/png");
@@ -428,8 +428,12 @@ async fn a_place_has_a_map_in_strips() {
     c.map_look = Look::Grey;
 
     // Without OpenStreetMap the page says so and leads on.
-    let page = get(&state, &c, "positions/2320973/streets", &me()).await.1;
-    assert!(page.contains("Karte gerade nicht erreichbar<br>") && page.contains("/map\">Gebiet</a>") && !page.contains("<img"), "{page}");
+    let page = get(&state, &c, "positions/2320973/mid", &me()).await.1;
+    assert!(page.contains("Karte gerade nicht erreichbar<br>") && page.contains("/map\">Weit</a> Mittel <a ") && !page.contains("<img"), "{page}");
+
+    // A long name does not push the last strip off the page.
+    state.issi_names.write().unwrap().insert(FRIEND.to_string(), "Ä".repeat(30));
+    assert!(get(&state, &c, "positions/2320973/map", &me()).await.1.contains(&format!("<body>{}<br>Weit ", "Ä".repeat(10))));
 
     // The strips have the right of the positions.
     let other = Asker { issis: vec![FRIEND], ..Default::default() };
@@ -446,4 +450,48 @@ async fn a_place_has_a_map_in_strips() {
     c.map = false;
     assert!(!get(&state, &c, "positions/2320973", &me()).await.1.contains("Karte"));
     for path in [files[0], "positions/2320973/map"] { assert_eq!(get(&state, &c, path, &me()).await.0, 404); }
+}
+
+#[tokio::test]
+async fn a_radio_chooses_its_language_and_keeps_it() {
+    let state = network().await;
+    let mut c = WapConfig::default();
+    c.items[2].title = "Wo?".into();
+    c.items[2].issis = vec![ME];
+
+    let menu = get(&state, &c, "", &me()).await.1;
+    assert!(menu.contains(">Radios</a>") && menu.ends_with("<a href=\"/brew/wap/_de\">Deutsch</a><br></body></html>"), "{menu}");
+
+    // The menu in the other language; a name of one's own stays, and every address keeps the language.
+    let menu = get(&state, &c, "_de", &me()).await.1;
+    for part in ["<a href=\"/brew/wap/_de/radios\">Funkgeräte</a>", "/_de/positions\">Wo?</a>", "<a href=\"/brew/wap/_en\">English</a>"] { assert!(menu.contains(part), "{part}: {menu}"); }
+    let page = get(&state, &c, "_de/radios", &me()).await.1;
+    assert!(page.contains("<title>Funkgeräte</title>") && page.contains("href=\"/brew/wap/_de\">Zurück</a>"), "{page}");
+
+    // Kept for this radio only, also from the start page of the station.
+    let start = get(&state, &c, "", &me()).await.1;
+    assert!(start.contains("/_de/stations\">Stationen</a>"), "{start}");
+    let friend = Asker { issis: vec![FRIEND], ..Default::default() };
+    assert!(get(&state, &c, "", &friend).await.1.contains("/brew/wap/stations\">Stations</a>"));
+    assert!(get(&state, &c, "_en", &me()).await.1.contains("/_en/stations\">Stations</a>"));
+    assert!(get(&state, &c, "", &me()).await.1.contains("Deutsch"));
+
+    // An unknown radio can use it but nothing is kept, and a look on the dashboard changes nothing.
+    for who in [Asker::default(), Asker { issis: vec![FRIEND], preview: true }] {
+        assert!(get(&state, &c, "_de", &who).await.1.contains("Stationen"));
+        assert!(get(&state, &c, "", &who).await.1.contains("Stations</a>"));
+    }
+    assert!(get(&state, &c, "", &friend).await.1.contains("Stations</a>"));
+}
+
+#[test]
+fn chosen_languages_survive_a_restart() {
+    let storage = std::env::temp_dir().join(format!("wap-languages-{}", uuid::Uuid::new_v4()));
+    let file = std::path::PathBuf::from(format!("{}.wap-languages", storage.display()));
+    Languages::load(Some(&storage)).choose(ME, Language::De);
+    let again = Languages::load(Some(&storage));
+    assert_eq!((again.of(ME), again.of(FRIEND)), (Some(Language::De), None));
+    std::fs::write(&file, "{").unwrap();
+    assert_eq!(Languages::load(Some(&storage)).of(ME), None, "a broken file is no obstacle");
+    std::fs::remove_file(file).unwrap();
 }

@@ -2,8 +2,8 @@
 //! colours ([`Look`]), cut into strips.
 //!
 //! A station passes on what fits into one answer ([`STRIP_OCTETS`]), so a map
-//! is several pictures below each other: about 2 to 5 in black and white, 4 to
-//! 11 in the other looks. Fixed colours keep the names black and the pictures small.
+//! is several pictures below each other, at most [`MAX_STRIPS`]. Where that is not
+//! enough, the map gets lower. Fixed colours keep the names black and the pictures small.
 //!
 //! The address of a strip holds the zoom, the point in the middle and the look.
 //! All strips of a page therefore show the same map, also when the radio moves on
@@ -16,12 +16,17 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-/// Zoom of the two maps of a place: the area and the streets.
-pub const AREA: u8 = 12;
-pub const STREETS: u8 = 15;
+/// Zoom of the three maps of a place: the area, the streets, the houses.
+pub const WIDE: u8 = 12;
+pub const MID: u8 = 15;
+pub const NEAR: u8 = 17;
 
-pub const WIDTH: usize = 160;
-pub const HEIGHT: usize = 120;
+/// A display of 240 pixels has about 215 left next to its scroll bar.
+pub const WIDTH: usize = 208;
+/// At most; see [`MAX_STRIPS`].
+pub const HEIGHT: usize = 128;
+/// So many fit on one page of a station, below the name and the other zooms.
+pub const MAX_STRIPS: usize = 8;
 /// The largest answer a station can give to a radio.
 pub const STRIP_OCTETS: usize = 541;
 
@@ -107,7 +112,7 @@ impl View {
 
     fn checked(self) -> Option<Self> {
         let world = (1u64 << self.z) * TILE as u64;
-        ([AREA, STREETS].contains(&self.z) && (self.x as u64) < world && (self.y as u64) < world).then_some(self)
+        ([WIDE, MID, NEAR].contains(&self.z) && (self.x as u64) < world && (self.y as u64) < world).then_some(self)
     }
 
     /// `map-<zoom>-<x>-<y>-<look>-<strip>.png`
@@ -167,7 +172,7 @@ impl Maps {
         let ids = view.tiles();
         let tiles: Vec<Option<Pixels>> = futures_util::future::join_all(ids.iter().map(|id| self.tile(*id))).await;
         let tiles: HashMap<TileId, Pixels> = ids.into_iter().zip(tiles).map(|(id, p)| Some((id, p?))).collect::<Option<_>>()?;
-        let strips = Arc::new(cut(&draw(view, look, &tiles), look)?);
+        let strips = Arc::new(fit(&draw(view, look, &tiles), look)?);
         let mut drawn = self.drawn.lock().unwrap_or_else(|e| e.into_inner());
         make_room(&mut drawn, MAX_DRAWN, |(at, _)| *at);
         drawn.insert((view, look), (Instant::now(), strips.clone()));
@@ -282,14 +287,20 @@ fn without_specks(map: Vec<u8>) -> Vec<u8> {
     }).collect()
 }
 
+/// The map around its middle, as high as [`MAX_STRIPS`] allow.
+fn fit(map: &[u8], look: Look) -> Option<Vec<Vec<u8>>> {
+    (0..HEIGHT / 2 - 8).step_by(4).find_map(|off| cut(&map[off * WIDTH..(HEIGHT - off) * WIDTH], look).filter(|s| s.len() <= MAX_STRIPS))
+}
+
 /// As few strips as possible, each at most [`STRIP_OCTETS`].
 fn cut(map: &[u8], look: Look) -> Option<Vec<Vec<u8>>> {
+    let height = map.len() / WIDTH;
     let mut out = Vec::new();
     let mut top = 0;
-    while top < HEIGHT {
+    while top < height {
         let fits = |rows: usize| strip(&map[top * WIDTH..(top + rows) * WIDTH], look).ok().filter(|b| b.len() <= STRIP_OCTETS);
         // More rows are hardly ever smaller: halve the range.
-        let (mut low, mut high, mut best) = (1, HEIGHT - top, None);
+        let (mut low, mut high, mut best) = (1, height - top, None);
         while low <= high {
             let rows = (low + high) / 2;
             match fits(rows) {
@@ -341,21 +352,21 @@ mod tests {
     #[test]
     fn a_view_finds_its_place_and_its_address() {
         // Tile 12/2234/1420 covers the centre of Vienna.
-        let v = View::at(48.2082, 16.3738, AREA).unwrap();
+        let v = View::at(48.2082, 16.3738, WIDE).unwrap();
         assert_eq!((v.x as usize / TILE, v.y as usize / TILE), (2234, 1420));
         for look in Look::ALL { assert_eq!(View::parse(&v.file(look, 3)), Some((v, look, 3))); }
         for bad in ["map-12-1-1-1.png", "map-12-1-1-1-1-1.png", "map-3-1-1-1-1.png", "map-12-1048576-1-1-1.png", "map-12--1-1-1-1.png", "map-12-1-1-0-1.png", "map-12-1-1-5-1.png", "width-120.png"] { assert_eq!(View::parse(bad), None, "{bad}"); }
-        for (lat, lon) in [(86.0, 0.0), (f64::NAN, 0.0), (0.0, 181.0)] { assert_eq!(View::at(lat, lon, AREA), None); }
+        for (lat, lon) in [(86.0, 0.0), (f64::NAN, 0.0), (0.0, 181.0)] { assert_eq!(View::at(lat, lon, WIDE), None); }
         // At the edge of the world the map goes on on the other side.
-        let edge = View::at(0.0, 180.0, AREA).unwrap().tiles();
+        let edge = View::at(0.0, 180.0, WIDE).unwrap().tiles();
         assert!(edge.iter().any(|t| t.x == 0) && edge.iter().any(|t| t.x == 4095), "{edge:?}");
-        assert!(View::at(85.0, 0.0, AREA).unwrap().tiles().iter().all(|t| t.y < 4096));
+        assert!(View::at(85.0, 0.0, WIDE).unwrap().tiles().iter().all(|t| t.y < 4096));
     }
 
     #[tokio::test]
     async fn strips_fit_into_one_answer_and_join_to_the_map() {
         let maps = Maps::default();
-        let v = View::at(48.2, 16.4, STREETS).unwrap();
+        let v = View::at(48.2, 16.4, MID).unwrap();
         // Wood, water, streets and names, irregular as on a real map.
         let pixel = |x: usize, y: usize| match (x * 7919 + y * 104_729 + x * y * 31) % 97 { 0..=8 => [60; 3], _ => match (x / 9 + y / 7) % 4 { 0 => [173, 209, 158], 1 => [170, 211, 223], 2 => [217, 208, 201], _ => [255; 3] } };
         maps.fill(v, pixel);
@@ -364,12 +375,15 @@ mod tests {
             let strips = maps.strips(v, look).await.unwrap();
             assert!(strips.len() > 1 && strips.iter().all(|s| s.len() <= STRIP_OCTETS), "{look:?} {:?}", strips.iter().map(Vec::len).collect::<Vec<_>>());
             let parts: Vec<_> = strips.iter().map(|s| read(s)).collect();
-            assert!(parts.iter().all(|p| p.0 == WIDTH) && parts.iter().map(|p| p.1).sum::<usize>() == HEIGHT);
+            let height = parts.iter().map(|p| p.1).sum::<usize>();
+            assert!(parts.iter().all(|p| p.0 == WIDTH) && strips.len() <= MAX_STRIPS && height <= HEIGHT && height % 8 == 0, "{look:?} {} {height}", strips.len());
             let all: Vec<Rgb> = parts.into_iter().flat_map(|p| p.2).collect();
             let shades = [0, 85, 170, 255].map(|v| [v; 3]);
             let colour = |v: u8| match look { Look::BlackWhite => [v * 255; 3], Look::Grey => shades[v as usize], _ => look.palette()[v as usize] };
-            assert_eq!(all, draw(v, look, &tiles).into_iter().map(colour).collect::<Vec<_>>(), "{look:?}");
-            let middle = HEIGHT / 2 * WIDTH + WIDTH / 2;
+            let whole: Vec<Rgb> = draw(v, look, &tiles).into_iter().map(colour).collect();
+            let off = (HEIGHT - height) / 2 * WIDTH;
+            assert_eq!(all, whole[off..whole.len() - off], "{look:?}: the same above and below the middle");
+            let middle = height / 2 * WIDTH + WIDTH / 2;
             assert_eq!((all[middle], all[middle + 4]), (if look == Look::Colours8 { [210, 0, 0] } else { [0; 3] }, [255; 3]), "the mark in the middle");
         }
     }
@@ -394,22 +408,30 @@ mod tests {
     #[tokio::test]
     async fn a_drawn_map_has_no_specks() {
         let maps = Maps::default();
-        let v = View::at(48.2, 16.4, STREETS).unwrap();
+        let v = View::at(48.2, 16.4, MID).unwrap();
         maps.fill(v, |x, y| if x % 20 == 0 && y % 20 == 0 { [217, 208, 201] } else { [255; 3] });
         let pixels: Vec<Rgb> = maps.strips(v, Look::Grey).await.unwrap().iter().flat_map(|s| read(s).2).collect();
         assert!(pixels.iter().all(|c| [[0; 3], [255; 3]].contains(c)));
     }
 
     #[tokio::test]
+    async fn a_map_with_little_on_it_keeps_its_height() {
+        let maps = Maps::default();
+        let v = View::at(48.2, 16.4, NEAR).unwrap();
+        maps.fill(v, |x, _| if x % 64 < 8 { [255; 3] } else { [217, 208, 201] });
+        for look in Look::ALL { assert_eq!(maps.strips(v, look).await.unwrap().iter().map(|s| read(s).1).sum::<usize>(), HEIGHT); }
+    }
+
+    #[tokio::test]
     async fn a_large_dark_area_becomes_white() {
         let maps = Maps::default();
-        let v = View::at(48.2, 16.4, STREETS).unwrap();
+        let v = View::at(48.2, 16.4, MID).unwrap();
         maps.fill(v, |_, _| [120; 3]);
         let strips = maps.strips(v, Look::BlackWhite).await.unwrap();
         assert_eq!(strips.len(), 1);
         assert!(read(&strips[0]).2.iter().filter(|c| **c == [0; 3]).count() < 100, "only the mark is black");
-        maps.fail(View::at(10.0, 10.0, AREA).unwrap());
-        assert!(maps.strips(View::at(10.0, 10.0, AREA).unwrap(), Look::Grey).await.is_none());
+        maps.fail(View::at(10.0, 10.0, WIDE).unwrap());
+        assert!(maps.strips(View::at(10.0, 10.0, WIDE).unwrap(), Look::Grey).await.is_none());
     }
 
     #[test]

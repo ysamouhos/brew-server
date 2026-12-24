@@ -421,6 +421,8 @@ pub struct AppState {
     pub wap_asks: crate::wap::Asks,
     /// Map pictures of the WAP pages.
     pub wap_maps: crate::wap_map::Maps,
+    /// Languages chosen on the radios.
+    pub wap_languages: crate::wap::Languages,
     pub status: std::sync::Mutex<crate::status_msg::Book>,
     /// `[link_announce]` as it is right now (see `link_announce`).
     pub link_announce: std::sync::RwLock<crate::link_announce::LinkAnnounceConfig>,
@@ -735,6 +737,7 @@ impl AppState {
         let wap = config.wap.clone();
         let status = crate::status_msg::Book::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()));
         let link_announce = config.link_announce.clone();
+        let wap_languages = crate::wap::Languages::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()));
         let tracks = crate::map_track::Tracks::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()), map_cfg.track_points as usize);
         let parrot = crate::parrot::Parrot::new(config.parrot);
         let coverage = crate::coverage::Coverage::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()));
@@ -779,6 +782,7 @@ impl AppState {
                 wap: std::sync::RwLock::new(wap),
                 wap_asks: Default::default(),
                 wap_maps: Default::default(),
+                wap_languages,
                 status: std::sync::Mutex::new(status),
                 link_announce: std::sync::RwLock::new(link_announce),
                 tracks: std::sync::Mutex::new(tracks),

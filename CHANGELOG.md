@@ -5,13 +5,17 @@ All notable changes to brew-server, newest first.
 Version 2.0.15 (WAP: map below a position) changes:
 
 - **Map on the radio:** *Map* below the position of a radio and the location of
-  a station, with a second one closer up (*Streets*). It arrives in a few small
-  pictures. *Look of the map* in the settings of the WAP page: black and white
-  (fastest), shades of grey, 4 or 8 colours. The map comes from OpenStreetMap,
-  which sees the area that is asked for; switch: *Map* in the settings of the
-  WAP page. Who may see a position may see its map. Needs Bost FlowStation
-  v0.8.23 or newer and a radio that draws PNG pictures.
+  a station, in three zooms: *Wide*, *Mid* and *Near* (single houses). It
+  arrives in at most 8 small pictures. *Look of the map* in the settings of the
+  WAP page: black and white (fastest), shades of grey, 4 or 8 colours. The map
+  comes from OpenStreetMap, which sees the area that is asked for; switch: *Map*
+  in the settings of the WAP page. Who may see a position may see its map. Needs
+  Bost FlowStation v0.8.23 or newer and a radio that draws PNG pictures.
+- **English or German on the radio:** at the end of the menu each radio can
+  choose the other language; the server keeps it. Standard names in the menu are
+  translated too.
 - **Preview with pictures** on the WAP page.
+- Fixed: after typing an own page, the field *Title on the radio* showed a number.
 
 Version 2.0.14 (WAP: browsing, time, picture test) changes:
 

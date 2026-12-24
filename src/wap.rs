@@ -18,6 +18,11 @@
 //! to other web sites. Edited live on the dashboard's WAP page and written to
 //! the config file without a restart.
 //!
+//! The pages are in the language of the settings until a radio chooses the
+//! other one at the end of the menu. The choice is kept per radio ([`Languages`])
+//! and stands in the addresses (`/brew/wap/_de/...`), because a station keeps a
+//! page for a moment.
+//!
 //! Switching a network needs a listed ISSI, a question that is answered with
 //! *Yes*, and works once per question: a page that a station or a radio loads
 //! again never switches anything a second time.
@@ -31,6 +36,7 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -45,7 +51,7 @@ const ISSIS_MAX: usize = 5_000;
 /// How long the question before switching a network can be answered.
 const ASK_FOR: Duration = Duration::from_secs(300);
 
-/// `[wap]`. `language`: of the ready-made pages, `en` or `de`. `timezone`: of the times on them, empty = UTC.
+/// `[wap]`. `language`: of the pages, `en` or `de`; a radio can choose the other one. `timezone`: of the times on them, empty = UTC.
 /// `map`: a map below the place of a radio or a station, loaded from OpenStreetMap. `map_look`: `black-white`, `grey`, `colours-4` or `colours-8`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -66,6 +72,47 @@ pub enum Language {
     #[default]
     En,
     De,
+}
+
+impl Language {
+    /// First part of an address in this language. No entry can have it: `_` is not allowed there.
+    fn part(self) -> &'static str { match self { Self::En => "_en", Self::De => "_de" } }
+    fn name(self) -> &'static str { match self { Self::En => "English", Self::De => "Deutsch" } }
+    fn other(self) -> Self { match self { Self::En => Self::De, Self::De => Self::En } }
+    /// Splits it off a path.
+    fn split(path: &str) -> (Option<Self>, &str) {
+        let (first, rest) = path.split_once('/').unwrap_or((path, ""));
+        [Self::En, Self::De].into_iter().find(|l| l.part() == first).map_or((None, path), |l| (Some(l), rest))
+    }
+}
+
+/// The language each radio has chosen, in the file `<storage>.wap-languages`.
+#[derive(Default)]
+pub struct Languages { path: Option<PathBuf>, chosen: Mutex<BTreeMap<u32, Language>> }
+
+impl Languages {
+    /// Without `storage` everything stays in memory.
+    pub fn load(storage: Option<&Path>) -> Self {
+        let path = storage.map(|p| { let mut s = p.as_os_str().to_owned(); s.push(".wap-languages"); PathBuf::from(s) });
+        let chosen = path.as_deref().and_then(|p| std::fs::read(p).ok())
+            .and_then(|b| serde_json::from_slice(&b).map_err(|e| tracing::warn!(error = %e, "file of the WAP languages unreadable, starting empty")).ok())
+            .unwrap_or_default();
+        Self { path, chosen: Mutex::new(chosen) }
+    }
+
+    fn of(&self, issi: u32) -> Option<Language> { self.chosen.lock().unwrap_or_else(|e| e.into_inner()).get(&issi).copied() }
+
+    fn choose(&self, issi: u32, language: Language) {
+        let mut chosen = self.chosen.lock().unwrap_or_else(|e| e.into_inner());
+        if chosen.insert(issi, language) == Some(language) { return; }
+        let Some(path) = &self.path else { return };
+        let Ok(bytes) = serde_json::to_vec(&*chosen) else { return };
+        let mut tmp = path.clone().into_os_string();
+        tmp.push(".tmp");
+        if let Err(e) = std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, path)) {
+            tracing::warn!(error = %e, path = %path.display(), "cannot write the file of the WAP languages");
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,6 +224,19 @@ pub struct Asker {
 }
 
 impl WapItem {
+    /// Its name on the radio. A standard name comes in the language of the page, any other as it was written.
+    fn name(&self, language: Language) -> &str {
+        let (en, de) = match self.kind {
+            Kind::Stations => ("Stations", "Stationen"),
+            Kind::Radios => ("Radios", "Funkgeräte"),
+            Kind::Positions => ("Positions", "Positionen"),
+            Kind::Pictures => ("Picture test", "Bildtest"),
+            Kind::Networks | Kind::Page | Kind::Link => return &self.title,
+        };
+        if ![en, de].contains(&self.title.as_str()) { return &self.title; }
+        match language { Language::En => en, Language::De => de }
+    }
+
     fn open_for(&self, asker: &Asker) -> bool {
         !self.hidden && (self.for_all && self.kind != Kind::Networks || asker.issis.iter().any(|i| self.issis.binary_search(i).is_ok() || self.issis.contains(i)))
     }
@@ -191,7 +251,7 @@ struct Texts {
     ask_on: &'static str, ask_off: &'static str, yes: &'static str, no: &'static str, is_now: &'static str, is_already: &'static str,
     all_off: &'static str, too_old: &'static str, only_shown: &'static str, failed: &'static str,
     width: &'static str, strips: &'static str, site: &'static str, not_set: &'static str,
-    map: &'static str, area: &'static str, streets: &'static str, no_map: &'static str,
+    map: &'static str, wide: &'static str, mid: &'static str, near: &'static str, no_map: &'static str,
 }
 
 const EN: Texts = Texts {
@@ -202,7 +262,7 @@ const EN: Texts = Texts {
     ask_on: "Switch on?", ask_off: "Switch off?", yes: "Yes", no: "No", is_now: "is now", is_already: "was already",
     all_off: "Multi Network is switched off on the server", too_old: "This question is no longer valid", only_shown: "Preview: nothing was switched", failed: "Not saved",
     width: "Width", strips: "Map in strips", site: "Location", not_set: "not set",
-    map: "Map", area: "Area", streets: "Streets", no_map: "The map cannot be loaded right now",
+    map: "Map", wide: "Wide", mid: "Mid", near: "Near", no_map: "The map cannot be loaded right now",
 };
 const DE: Texts = Texts {
     none: "Nichts vorhanden", offline: "offline", radios: "Funkgeräte", station: "Station", groups: "Gruppen", position: "Position",
@@ -212,7 +272,7 @@ const DE: Texts = Texts {
     ask_on: "Einschalten?", ask_off: "Ausschalten?", yes: "Ja", no: "Nein", is_now: "ist jetzt", is_already: "war schon",
     all_off: "Multi Network ist am Server ausgeschaltet", too_old: "Diese Frage gilt nicht mehr", only_shown: "Vorschau: nichts geschaltet", failed: "Nicht gespeichert",
     width: "Breite", strips: "Karte in Streifen", site: "Standort", not_set: "nicht eingetragen",
-    map: "Karte", area: "Gebiet", streets: "Straßen", no_map: "Karte gerade nicht erreichbar",
+    map: "Karte", wide: "Weit", mid: "Mittel", near: "Nah", no_map: "Karte gerade nicht erreichbar",
 };
 
 impl Texts {
@@ -409,6 +469,11 @@ const PICTURES: [(&str, &str, &[u8]); 11] = [
     ("strip-3.png", "image/png", include_bytes!("../assets/wap/strip-3.png")),
 ];
 
+/// The maps of a place: last part of the address and zoom.
+const ZOOMS: [(&str, u8); 3] = [("map", crate::wap_map::WIDE), ("mid", crate::wap_map::MID), ("near", crate::wap_map::NEAR)];
+/// Octets of a name above a map.
+const NAME_MAX: usize = 20;
+
 /// The lines of a page, with the way back to its list (`back`, below the menu) and to the menu.
 struct Lines<'a> { base: &'a str, id: &'a str, t: &'static Texts, back: Option<&'a str>, out: String }
 
@@ -432,10 +497,20 @@ impl Lines<'_> {
     }
     /// Locator, latitude and longitude, each on a line of its own.
     fn place(&mut self, lat: f64, lon: f64) { for s in [locator(lat, lon), format!("{lat:.5}"), format!("{lon:.5}")] { self.text(&s); } }
-    /// The page with the map of a place at zoom `z`, and the way to the other zoom.
+    /// The page with the map of a place at zoom `z`, and the ways to the other zooms. These are
+    /// above the map: what does not fit on one page of a station goes to a second one.
     async fn map(mut self, state: &AppState, look: crate::wap_map::Look, name: &str, at: (f64, f64), z: u8, title: &str) -> Response {
-        use crate::wap_map::{View, AREA, STREETS};
-        self.text(name);
+        use crate::wap_map::View;
+        let place = self.back.unwrap_or(self.id);
+        // Short enough for all strips to stay on the page.
+        let mut short = String::new();
+        for c in name.chars() { if short.len() + c.len_utf8() > NAME_MAX { break; } short.push(c); }
+        self.text(short.trim_end());
+        let zooms: Vec<String> = ZOOMS.iter().map(|(to, zoom)| {
+            let name = match *to { "map" => self.t.wide, "mid" => self.t.mid, _ => self.t.near };
+            if *zoom == z { name.to_owned() } else { format!("<a href=\"{}/{place}/{to}\">{name}</a>", self.base) }
+        }).collect();
+        let _ = write!(self.out, "{}<br>", zooms.join(" "));
         let view = View::at(at.0, at.1, z);
         let strips = match view { Some(v) => state.wap_maps.strips(v, look).await, None => None };
         if let (Some(v), Some(strips)) = (view, strips) {
@@ -444,11 +519,6 @@ impl Lines<'_> {
         } else {
             self.text(self.t.no_map);
         }
-        let place = self.back.unwrap_or(self.id);
-        let (to, name) = if z == AREA { ("streets", self.t.streets) } else { ("map", self.t.area) };
-        debug_assert!([AREA, STREETS].contains(&z));
-        self.link(&format!("{place}/{to}"), name, "");
-        // Without the menu: the page of up to seven strips stays in one piece on its way through a station.
         let _ = write!(self.out, "<a href=\"{}/{place}\">{}</a>", self.base, self.t.back);
         page(StatusCode::OK, title, &self.out)
     }
@@ -463,7 +533,15 @@ impl Lines<'_> {
 
 /// The page at `path` (below `/brew/wap`, without slashes around it) for `asker`; `base` is the address of the menu.
 pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &str, asker: &Asker) -> Response {
-    let t = Texts::of(cfg.language);
+    let (asked, path) = Language::split(path);
+    let known = asker.issis.first().copied();
+    if let (Some(l), Some(issi), "", false) = (asked, known, path, asker.preview) { state.wap_languages.choose(issi, l); }
+    let own = asked.or_else(|| state.wap_languages.of(known?).filter(|_| !asker.preview));
+    let language = own.unwrap_or(cfg.language);
+    let with_language = own.map(|l| format!("{base}/{}", l.part()));
+    let all = base;
+    let base = with_language.as_deref().unwrap_or(base);
+    let t = Texts::of(language);
     let (id, rest) = path.split_once('/').map_or((path, None), |(id, rest)| (id, Some(rest)));
     if id.is_empty() {
         let mut out = format!("<b>{}</b><br>", esc(&cfg.title));
@@ -473,23 +551,23 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
                 Kind::Networks => format!("{base}/{}?{}", i.id, stamp()),
                 _ => format!("{base}/{}", i.id),
             };
-            let _ = write!(out, "<a href=\"{to}\">{}</a><br>", esc(&i.title));
+            let _ = write!(out, "<a href=\"{to}\">{}</a><br>", esc(i.name(language)));
         }
+        let _ = write!(out, "<a href=\"{all}/{}\">{}</a><br>", language.other().part(), language.other().name());
         return page(StatusCode::OK, &cfg.title, &out);
     }
     let back = |status, text: &str| page(status, &cfg.title, &format!("{}<br><a href=\"{base}\">{}</a>", esc(text), t.menu));
     let Some(item) = cfg.items.iter().find(|i| i.id == id && !i.hidden) else { return back(StatusCode::NOT_FOUND, t.missing) };
     if !item.open_for(asker) { return back(StatusCode::FORBIDDEN, t.closed); }
-    // `<key>/map` and `<key>/streets`: the maps of a place, with the place as the way back.
+    // `<key>/map`, `<key>/mid` and `<key>/near`: the maps of a place, with the place as the way back.
     let (rest, map) = match rest.and_then(|r| r.rsplit_once('/')) {
-        Some((key, "map")) if cfg.map => (Some(key), Some(crate::wap_map::AREA)),
-        Some((key, "streets")) if cfg.map => (Some(key), Some(crate::wap_map::STREETS)),
+        Some((key, zoom)) if cfg.map => ZOOMS.iter().find(|(to, _)| *to == zoom).map_or((rest, None), |(_, z)| (Some(key), Some(*z))),
         _ => (rest, None),
     };
     let place = format!("{id}/{}", rest.unwrap_or_default());
     let mut l = Lines { base, id, t, back: rest.map(|_| if map.is_some() { place.as_str() } else { id }), out: String::new() };
     let now = crate::telemetry::now_ms();
-    let title = item.title.as_str();
+    let title = item.name(language);
     match (item.kind, rest) {
         (Kind::Page, None) => {
             let own = &item.html;
