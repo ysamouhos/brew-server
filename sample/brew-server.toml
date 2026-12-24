@@ -601,7 +601,7 @@ lon = 23.7640
 # [[wap.items]]                  # the menu, in this order
 # id = "stations"                # address: /brew/wap/stations
 # title = "Stations"
-# kind = "stations"              # stations, radios, positions, networks, pictures, page or link
+# kind = "stations"              # stations, radios, positions, networks, pictures, page, picture or link
 # for_all = true
 # [[wap.items]]
 # id = "positions"
@@ -619,6 +619,12 @@ lon = 23.7640
 # title = "Monday net"
 # kind = "page"
 # html = "<p>20:00 on TG 91</p>"
+# for_all = true
+# [[wap.items]]
+# id = "mast"
+# title = "Our mast"
+# kind = "picture"               # an own picture; choose the file on the dashboard's WAP page,
+# picture = "iVBORw0KGgo…"      # which writes the picture here as the radios get it (a small PNG as text)
 # for_all = true
 # [[wap.items]]
 # id = "news"

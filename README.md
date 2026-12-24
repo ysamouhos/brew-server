@@ -66,7 +66,7 @@ legacy_ui = true
 
 **WAP pages** ([docs/WAP.md](docs/WAP.md)): the *WAP* page (Integrations) builds a menu
 for the browser of the radios, with stations, radios, positions, own HTML
-pages and links, each open for all or only for listed ISSIs. The stations load
+pages, own pictures and links, each open for all or only for listed ISSIs. The stations load
 it over the Brew port with their Brew login. Listed radios can also switch the
 links to other networks (Multi Network) on and off there. The pages come as
 text, in colours with number keys or with symbols (*Look of the pages*).
@@ -245,7 +245,7 @@ dashboard's `/healthz` (port 9003) answers on both, with the node's role.
 - [Brew extensions](docs/Brew-Extensions.md) -- the protocol behind it, for other server and Basestation implementations
 - [Fleet Control](docs/Fleet-Control.md) -- manage the Basestations from the server over the control channel (stations opt in; protocol, Fleet Manager, rights, change log)
 - [Late entry](docs/Late-Entry.md) -- join running group calls mid-over
-- [WAP pages](docs/WAP.md) -- stations, radios, positions with a map and own pages in the browser of a radio, with rights per ISSI
+- [WAP pages](docs/WAP.md) -- stations, radios, positions with a map, own pages and own pictures in the browser of a radio, with rights per ISSI
 - [Parrot](docs/Parrot.md) -- a number radios call to hear themselves back (individual call and group)
 - [Routing](docs/Routing.md) -- DGNA to several radios, the list of groups given by DGNA, talkgroup pools
 - [Multi Network](docs/Multi-Network.md) -- connect to other Brew networks and bridge talkgroups across them (tested on air with TetraPack, including visitors and migration)
@@ -267,5 +267,5 @@ favicon) are in [assets/logo/](assets/logo/).
 ## Credits
 
 - Joaquin EA5GVK
-- Sebastian OE4SXM ([sebastianmadl](https://github.com/sebastianmadl)) -- the brew-server logo, late entry, carrier registry, handover and individual calls between Basestations, the Brew extensions, dashboard redesign, Routing page and talkgroup pools, login and accounts pages, ISSI and GSSI directory, group access and RX only (`group-access`), WAP pages for radios (`/brew/wap/`, with maps and three looks, also to switch Multi Network), Multi Network (bridges to other networks, visitors, `issi-check`, `mni`), Fleet Control (managing the Basestations from the server), automatic station set-up (`link-announce`), the report interval set by the server (`metrics-interval-v1`)
+- Sebastian OE4SXM ([sebastianmadl](https://github.com/sebastianmadl)) -- the brew-server logo, late entry, carrier registry, handover and individual calls between Basestations, the Brew extensions, dashboard redesign, Routing page and talkgroup pools, login and accounts pages, ISSI and GSSI directory, group access and RX only (`group-access`), WAP pages for radios (`/brew/wap/`, with maps, own pictures and three looks, also to switch Multi Network), Multi Network (bridges to other networks, visitors, `issi-check`, `mni`), Fleet Control (managing the Basestations from the server), automatic station set-up (`link-announce`), the report interval set by the server (`metrics-interval-v1`)
 - David Harcus MM7FDM

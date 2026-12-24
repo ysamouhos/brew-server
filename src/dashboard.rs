@@ -166,6 +166,7 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/wap", get(crate::wap::api_get))
         .route("/api/wap/settings", axum::routing::post(crate::wap::api_set))
         .route("/api/wap/preview", axum::routing::post(crate::wap::api_preview))
+        .route("/api/wap/picture", axum::routing::post(crate::wap::api_picture))
         .route("/api/status-messages", get(status_messages))
         .route("/api/status-messages/settings", axum::routing::post(status_messages_set))
         .route("/api/status-messages/send", axum::routing::post(status_messages_send))

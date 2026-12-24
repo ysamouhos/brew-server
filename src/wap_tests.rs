@@ -112,7 +112,7 @@ fn with_networks(state: &AppState) -> WapConfig {
     let net = |name: &str| crate::config::NetworkConfig { name: name.into(), enabled: true, remote_host: "127.0.0.1:9".into(), username: "1".into(), password: "pw".into(), ..Default::default() };
     *state.networks.write().unwrap() = crate::config::MultiNetworkConfig { networks: vec![net("Tetra <Pack>"), net("Beta")], ..Default::default() };
     let mut c = cfg();
-    c.items.push(WapItem { id: "net".into(), title: "Netze".into(), kind: Kind::Networks, for_all: false, issis: vec![ME], hidden: false, html: String::new(), url: String::new() });
+    c.items.push(WapItem { id: "net".into(), title: "Netze".into(), kind: Kind::Networks, for_all: false, issis: vec![ME], hidden: false, html: String::new(), url: String::new(), picture: String::new() });
     c.validate().unwrap();
     c
 }
@@ -309,7 +309,7 @@ async fn a_station_shows_its_place() {
 async fn own_pages_and_links_join_the_menu() {
     let state = network().await;
     let mut c = cfg();
-    let item = |id: &str, kind, html: &str, url: &str| WapItem { id: id.into(), title: id.into(), kind, for_all: true, issis: vec![], hidden: false, html: html.into(), url: url.into() };
+    let item = |id: &str, kind, html: &str, url: &str| WapItem { id: id.into(), title: id.into(), kind, for_all: true, issis: vec![], hidden: false, html: html.into(), url: url.into(), picture: String::new() };
     c.items = vec![item("info", Kind::Page, "Runde <a href=\"plan\">Plan</a>", ""), item("plan", Kind::Page, "<HTML><body>Ä</body></HTML>", ""), item("orf", Kind::Link, "", "https://orf.at/?a=1&b=2")];
     c.validate().unwrap();
     assert!(get(&state, &c, "", &me()).await.1.contains("<a href=\"https://orf.at/?a=1&amp;b=2\">orf</a> (Web)<br>"));
@@ -343,7 +343,7 @@ fn the_section_survives_the_config_file() {
     let mut w = c.wap.clone();
     w.items.clear();
     assert_eq!(toml::from_str::<WapConfig>(&toml::to_string(&w).unwrap()).unwrap(), w, "an empty menu stays empty");
-    w.items = vec![WapItem { id: "a".into(), title: "A".into(), kind: Kind::Page, for_all: false, issis: vec![ME], hidden: true, html: "x\n\"\"\" 'y' \\".into(), url: String::new() }];
+    w.items = vec![WapItem { id: "a".into(), title: "A".into(), kind: Kind::Page, for_all: false, issis: vec![ME], hidden: true, html: "x\n\"\"\" 'y' \\".into(), url: String::new(), picture: String::new() }];
     assert_eq!(toml::from_str::<WapConfig>(&toml::to_string(&w).unwrap()).unwrap(), w);
     let i: WapItem = toml::from_str("id = \"p\"\ntitle = \"P\"\nkind = \"positions\"").unwrap();
     assert!(!i.for_all, "closed when nothing is said");
@@ -576,7 +576,7 @@ fn way(body: &str, name: &str) -> String {
 fn every_kind(state: &AppState) -> WapConfig {
     let mut c = with_networks(state);
     c.items[2].issis = vec![ME];
-    let item = |id: &str, title: &str, kind| WapItem { id: id.into(), title: title.into(), kind, for_all: true, issis: Vec::new(), hidden: false, html: String::new(), url: String::new() };
+    let item = |id: &str, title: &str, kind| WapItem { id: id.into(), title: title.into(), kind, for_all: true, issis: Vec::new(), hidden: false, html: String::new(), url: String::new(), picture: String::new() };
     c.items.extend([item("pics", "Bildtest", Kind::Pictures), WapItem { html: "<p>Montag 20 Uhr</p>".into(), ..item("runde", "Runde <Montag>", Kind::Page) }, WapItem { url: "https://example.org/a?b=1&c=2".into(), ..item("web", "Wetter", Kind::Link) }]);
     c.validate().unwrap();
     c
@@ -628,18 +628,19 @@ async fn the_menu_comes_in_colours_or_with_symbols() {
     c.look = Look::Colours;
     let (status, is_ready, style, body) = dressed(&state, &c, "", &who).await;
     assert!(status == 200 && is_ready, "{body}");
-    assert!(body.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/stations.png\"/> Brew-Server</div><p><b>1</b> <a accesskey=\"1\" href=\"/brew/wap/stations\">Stationen</a> <em>2</em></p>"), "{body}");
-    assert!(body.contains("<b>3</b> <a accesskey=\"3\" href=\"/brew/wap/positions\">Positionen</a> <em>2</em></p>"), "{body}");
-    assert!(body.contains(">Netze</a> <u>2 an</u></p>") && body.contains(">Runde &lt;Montag&gt;</a></p>"), "{body}");
-    assert!(body.contains("<b>7</b> <a accesskey=\"7\" href=\"https://example.org/a?b=1&amp;c=2\">Wetter</a> <em>(Web)</em></p>"), "{body}");
+    let band = format!("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/{}.png\"/> Brew-Server</div>", wap_look::MENU_ICON);
+    assert!(body.starts_with(&format!("{band}<p><b>1</b> <a accesskey=\"1\" href=\"/brew/wap/stations\">Stationen</a> 2</p>")), "{body}");
+    assert!(body.contains("<b>3</b> <a accesskey=\"3\" href=\"/brew/wap/positions\">Positionen</a> 2</p>"), "{body}");
+    assert!(body.contains(">Netze</a> <b class=\"g\">2 an</b></p>") && body.contains(">Runde &lt;Montag&gt;</a></p>"), "{body}");
+    assert!(body.contains("<b>7</b> <a accesskey=\"7\" href=\"https://example.org/a?b=1&amp;c=2\">Wetter</a> (Web)</p>"), "{body}");
     assert!(body.ends_with("<b>8</b> <a accesskey=\"8\" href=\"/brew/wap/_en\">English</a></p>"), "the other language is the last entry: {body}");
-    assert!(style.starts_with(".t{background-color:") && style.contains("u{background-color:") && !style.contains('<'), "{style}");
+    assert!(style.starts_with(".t{background-color:") && style.contains(".g{background-color:") && !style.contains('<'), "{style}");
     state.networks.write().unwrap().enabled = false;
-    assert!(dressed(&state, &c, "", &who).await.3.contains(">Netze</a> <em>aus</em></p>"));
+    assert!(dressed(&state, &c, "", &who).await.3.contains(">Netze</a> aus</p>"));
 
     c.look = Look::Icons;
     let (_, is_ready, style, body) = dressed(&state, &c, "", &who).await;
-    assert!(is_ready && body.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/stations.png\"/> Brew-Server</div><img alt=\"\" src=\"/brew/wap/_i/stations.png\"/> <a href=\"/brew/wap/stations\">Stationen</a> 2<br/>"), "{body}");
+    assert!(is_ready && body.starts_with(&format!("{band}<img alt=\"\" src=\"/brew/wap/_i/stations.png\"/> <a href=\"/brew/wap/stations\">Stationen</a> 2<br/>")), "{body}");
     for (symbol, name) in [("radios", "Funkger&#228;te"), ("positions", "Positionen"), ("networks", "Netze"), ("pictures", "Bildtest"), ("page", "Runde &lt;Montag&gt;"), ("link", "Wetter"), ("language", "English")] {
         assert!(body.contains(&format!("<img alt=\"\" src=\"/brew/wap/_i/{symbol}.png\"/> <a href=\"")) && body.contains(&format!("\">{name}</a>")), "{symbol} {name}: {body}");
     }
@@ -704,16 +705,16 @@ async fn lists_and_places_in_colours_have_names_and_keys() {
     let who = passing(wap_look::ROOM_PREVIEW);
 
     let (_, _, _, list) = dressed(&state, &c, "positions", &who).await;
-    assert!(list.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/positions.png\"/> Positionen 2</div><p><b>1</b> <a accesskey=\"1\" href=\"/brew/wap/positions/2320973\">OE1TST</a> <em>7 min, 9,4 km O</em></p>"), "{list}");
+    assert!(list.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/positions.png\"/> Positionen 2</div><p><b>1</b> <a accesskey=\"1\" href=\"/brew/wap/positions/2320973\">OE1TST</a> 7 min, 9,4 km O</p>"), "{list}");
     assert!(list.ends_with("<p><b>0</b> <a accesskey=\"0\" href=\"/brew/wap\">Zur&#252;ck</a></p>"), "key 0 leads back: {list}");
 
     let (_, _, style, one) = dressed(&state, &c, &way(&list, "OE1TST"), &who).await;
-    assert!(one.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/positions.png\"/> OE1TST <a class=\"w\" href=\"/brew/wap/positions/2320972\">&gt;</a> 1/2</div><p>2320973</p>"), "{one}");
-    for field in ["<i>Entfernung</i><br/><strong>9,4 km O</strong>", "<i>Zeit</i><br/><strong>", "<i>Alter</i><br/><strong>7 min</strong>", "<i>Locator</i><br/><strong>JN88ge</strong>", "<i>Breite / L&#228;nge</i><br/><strong>48.20820 N<br/>16.50000 O</strong>"] {
+    assert!(one.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/positions.png\"/> OE1TST <a href=\"/brew/wap/positions/2320972\">&gt;</a> 1/2</div><p>2320973</p>"), "{one}");
+    for field in ["<div class=\"o\">Entfernung</div><p>9,4 km O</p>", "<div class=\"o\">Zeit</div><p>", "<div class=\"o\">Alter</div><p>7 min</p>", "<div class=\"o\">Locator</div><p>JN88ge</p>", "<div class=\"o\">Breite / L&#228;nge</div><p>48.20820 N<br/>16.50000 O</p>"] {
         assert!(one.contains(field), "{field} in {one}");
     }
     assert!(one.ends_with("<b>0</b> <a accesskey=\"0\" href=\"/brew/wap/positions\">Zur&#252;ck</a> | <a href=\"/brew/wap\">Men&#252;</a></p>"), "{one}");
-    assert!(style.contains(".w{color:#fff}") && style.contains("i{color:#667"), "{style}");
+    assert!(style.contains(".o{background-color:") && !style.replace("background-color:", "").contains("color:"), "{style}");
 
     // With symbols the lines are those of the text.
     c.look = Look::Icons;
@@ -729,7 +730,7 @@ async fn a_long_menu_in_colours_comes_in_parts() {
     let state = network().await;
     let mut c = cfg();
     c.look = Look::Colours;
-    for n in 0..14 { c.items.push(WapItem { id: format!("p{n}"), title: format!("Seite {n}"), kind: Kind::Page, for_all: true, issis: Vec::new(), hidden: false, html: "x".into(), url: String::new() }); }
+    for n in 0..14 { c.items.push(WapItem { id: format!("p{n}"), title: format!("Seite {n}"), kind: Kind::Page, for_all: true, issis: Vec::new(), hidden: false, html: "x".into(), url: String::new(), picture: String::new() }); }
     let who = passing(wap_look::ROOM_PREVIEW);
     let (_, _, _, first) = dressed(&state, &c, "", &who).await;
     assert!(first.contains("<b>9</b> <a accesskey=\"9\" href=\"/brew/wap/p6\">Seite 6</a>") && !first.contains("Seite 7") && first.contains("1/2 <a href=\"/brew/wap/~1\">&gt;</a></p>"), "{first}");
@@ -756,18 +757,18 @@ async fn a_network_is_switched_from_a_page_in_colours() {
     let (_, _, _, menu) = dressed(&state, &c, "", &who).await;
     let (_, is_ready, style, list) = dressed(&state, &c, &way(&menu, "Netze"), &who).await;
     assert!(is_ready && list.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/networks.png\"/> Netze</div><p><b>1</b> <a accesskey=\"1\" href=\"/brew/wap/net/1?"), "{list}");
-    assert!(list.contains("\">Tetra &lt;Pack&gt;</a> <u>an</u></p>") && list.contains("\">Beta</a> <u>an</u></p>") && style.contains("u{"), "{list}");
+    assert!(list.contains("\">Tetra &lt;Pack&gt;</a> <b class=\"g\">an</b></p>") && list.contains("\">Beta</a> <b class=\"g\">an</b></p>") && style.contains(".g{"), "{list}");
     assert_eq!(list.matches('?').count(), 3, "every address is new: {list}");
     let (_, _, _, page) = dressed(&state, &c, &way(&list, "Tetra &lt;Pack&gt;"), &who).await;
-    assert!(page.contains("/> Tetra &lt;Pack&gt; <a class=\"w\" href=\"/brew/wap/net/2?") && page.contains("&gt;</a> 1/2</div><p><i>Status</i><br/><strong>an, nicht verbunden</strong></p>"), "{page}");
+    assert!(page.contains("/> Tetra &lt;Pack&gt; <a href=\"/brew/wap/net/2?") && page.contains("&gt;</a> 1/2</div><div class=\"o\">Status</div><p>an, nicht verbunden</p>"), "{page}");
     assert!(page.contains("<b>1</b> <a accesskey=\"1\" href=\"/brew/wap/net/1/on?") && page.contains("\">Aus</a></p>"), "{page}");
     let (_, _, _, ask) = dressed(&state, &c, &way(&page, "Aus"), &who).await;
     assert!(ask.contains("Tetra &lt;Pack&gt;</div><p>Ausschalten?</p>") && on(0), "{ask}");
     assert_eq!(way(&ask, "Nein"), "net/1");
     let (_, is_ready, _, done) = dressed(&state, &c, &way(&ask, "Ja"), &who).await;
     assert!(is_ready && done.contains("<p>ist jetzt aus</p>") && !on(0) && on(1), "{done}");
-    assert!(dressed(&state, &c, &way(&done, "Status"), &who).await.3.contains("<strong>aus</strong>"));
-    assert!(dressed(&state, &c, "net", &who).await.3.contains("\">Tetra &lt;Pack&gt;</a> <em>aus</em></p>"));
+    assert!(dressed(&state, &c, &way(&done, "Status"), &who).await.3.contains("<div class=\"o\">Status</div><p>aus</p>"));
+    assert!(dressed(&state, &c, "net", &who).await.3.contains("\">Tetra &lt;Pack&gt;</a> aus</p>"));
     // What is not there says so as text, in every look.
     let (status, is_ready, ..) = dressed(&state, &c, "net/9", &who).await;
     assert!(status == 404 && !is_ready);
@@ -798,7 +799,7 @@ async fn a_map_in_a_look_has_its_strips_below_the_zooms() {
 async fn the_style_test_shows_what_a_radio_draws() {
     let state = network().await;
     let mut c = cfg();
-    c.items.push(WapItem { id: "pics".into(), title: "Bildtest".into(), kind: Kind::Pictures, for_all: false, issis: vec![ME], hidden: false, html: String::new(), url: String::new() });
+    c.items.push(WapItem { id: "pics".into(), title: "Bildtest".into(), kind: Kind::Pictures, for_all: false, issis: vec![ME], hidden: false, html: String::new(), url: String::new(), picture: String::new() });
     assert!(get(&state, &c, "pics", &me()).await.1.contains("<a href=\"/brew/wap/pics/style\">Stiltest</a><br>"));
     // In every look, also as text: it is how to find out which look a radio can show.
     for look in [Look::Text, Look::Colours, Look::Icons] {
@@ -875,4 +876,109 @@ async fn the_preview_shows_the_look_of_the_settings() {
         assert!(!html.contains("src=\"/brew/wap/"), "the symbols come with the page: {html}");
     }
     assert_eq!(state.wap.read().unwrap().look, Look::Text, "nothing was saved");
+}
+
+/// An entry with an own picture: a photo of 416 x 312 pixels as a dashboard uploads it. Returns what the config keeps of it.
+fn with_picture(c: &mut WapConfig, look: crate::wap_picture::Look) -> String {
+    use crate::wap_picture::tests::{photo, upload};
+    let text = crate::wap_picture::prepare(&upload(416, 312, photo), look, Default::default()).unwrap().text().unwrap();
+    c.items.push(WapItem { id: "mast".into(), title: "Sendemast".into(), kind: Kind::Picture, for_all: true, issis: Vec::new(), hidden: false, html: String::new(), url: String::new(), picture: text.clone() });
+    text
+}
+
+#[tokio::test]
+async fn an_own_picture_comes_in_strips_that_join_to_it() {
+    let state = network().await;
+    let mut c = cfg();
+    let text = with_picture(&mut c, Default::default());
+    c.tidy();
+    assert_eq!(c.validate(), Ok(()));
+    let (_, menu) = get(&state, &c, "", &me()).await;
+    assert!(menu.contains("<a href=\"/brew/wap/mast\">Sendemast</a><br>"), "{menu}");
+    let (status, page) = get(&state, &c, "mast", &me()).await;
+    let files: Vec<&str> = page.split("<img src=\"/brew/wap/").skip(1).map(|s| s.split('"').next().unwrap()).collect();
+    let strips = crate::wap_picture::Picture::kept(&text).unwrap().strips().unwrap();
+    assert!(status == 200 && (2..=8).contains(&files.len()) && files.len() == strips.len(), "{page}");
+    assert!(page.contains("<a href=\"/brew/wap\">"), "the way back: {page}");
+    for (n, file) in files.iter().enumerate() {
+        let r = render(&state, &c, "/brew/wap", file, &me()).await;
+        assert_eq!((r.status(), r.headers()["content-type"].to_str().unwrap()), (StatusCode::OK, "image/png"), "{file}");
+        let bytes = axum::body::to_bytes(r.into_body(), 9999).await.unwrap();
+        assert!(bytes.len() <= PICTURE_MAX && bytes[..] == strips[n][..], "{file}: {}", bytes.len());
+    }
+    // A strip of another picture, or one too many, is not there: a radio never mixes two pictures.
+    for bad in ["mast/00000000-0.png".to_owned(), format!("mast/{}", crate::wap_picture::file(&text, strips.len())), "mast/sample.png".into()] {
+        assert_eq!(get(&state, &c, &bad, &me()).await.0, 404, "{bad}");
+    }
+    // Closed for a radio that is not on its list.
+    c.items.last_mut().unwrap().for_all = false;
+    assert_eq!(get(&state, &c, files[0], &me()).await.0, 403);
+    assert!(!get(&state, &c, "", &me()).await.1.contains("Sendemast"));
+}
+
+#[tokio::test]
+async fn an_own_picture_has_its_place_in_every_look() {
+    let state = network().await;
+    for look in [Look::Colours, Look::Icons] {
+        let mut c = WapConfig { look, ..cfg() };
+        let text = with_picture(&mut c, crate::wap_picture::Look::Grey);
+        let strips = crate::wap_picture::Picture::kept(&text).unwrap().strips().unwrap().len();
+        let (status, is_ready, _, body) = dressed(&state, &c, "mast", &passing(wap_look::ROOM_PREVIEW)).await;
+        assert!(status == 200 && is_ready, "{look:?}: {body}");
+        assert!(body.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/pictures.png\"/> Sendemast</div>"), "{look:?}: {body}");
+        assert_eq!(body.matches("<img alt=\"\" src=\"/brew/wap/mast/").count(), strips, "{look:?}: {body}");
+        let (_, _, _, menu) = dressed(&state, &c, "", &passing(wap_look::ROOM_PREVIEW)).await;
+        assert!(menu.contains("href=\"/brew/wap/mast\">Sendemast</a>"), "{look:?}: {menu}");
+    }
+    // The dashboard gets the strips with the page.
+    let mut c = cfg();
+    let text = with_picture(&mut c, crate::wap_picture::Look::BlackWhite);
+    let r = api_preview(State(state.clone()), Json(PreviewRequest { config: c, path: "mast".into(), issi: ME })).await;
+    let v: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap();
+    let html = v["html"].as_str().unwrap();
+    assert_eq!(html.matches("src=\"data:image/png;base64,").count(), crate::wap_picture::Picture::kept(&text).unwrap().strips().unwrap().len(), "{html}");
+    assert!(!html.contains("src=\"/brew/wap/"), "{html}");
+}
+
+#[test]
+fn an_entry_for_a_picture_needs_one_that_a_radio_can_load() {
+    let mut c = cfg();
+    let text = with_picture(&mut c, Default::default());
+    c.items.last_mut().unwrap().picture.clear();
+    assert_eq!(c.validate().unwrap_err(), "Sendemast: choose a picture");
+    c.items.last_mut().unwrap().picture = "x".repeat(40);
+    assert!(c.validate().unwrap_err().starts_with("Sendemast: "));
+    // The config file keeps it as it is, and an entry of another kind keeps none.
+    c.items.last_mut().unwrap().picture = text;
+    let file = toml::to_string(&c).unwrap();
+    assert!(file.contains("kind = \"picture\"") && file.contains("picture = \""), "{file}");
+    assert_eq!(toml::from_str::<WapConfig>(&file).unwrap(), c);
+    c.items.last_mut().unwrap().kind = Kind::Page;
+    c.tidy();
+    assert!(c.items.last().unwrap().picture.is_empty());
+}
+
+#[tokio::test]
+async fn the_dashboard_gets_an_upload_back_as_radios_will_see_it() {
+    use base64::Engine;
+    use crate::wap_picture::tests::{photo, upload};
+    let png = base64::engine::general_purpose::STANDARD.encode(upload(416, 312, photo));
+    let answer = |r: Response| async { (r.status(), axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()) };
+    for (look, size, most) in [("colours", "large", 8), ("grey", "small", 4), ("black-white", "small", 4)] {
+        let req: PictureRequest = serde_json::from_value(serde_json::json!({"png": format!("data:image/png;base64,{png}"), "look": look, "size": size})).unwrap();
+        let (status, bytes) = answer(api_picture(Json(req)).await).await;
+        assert_eq!(status, StatusCode::OK, "{look}");
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let picture = crate::wap_picture::Picture::kept(v["picture"].as_str().unwrap()).unwrap();
+        let strips = picture.strips().unwrap();
+        assert!(strips.len() <= most && v["parts"] == strips.len() && v["width"] == picture.width && v["height"] == picture.height, "{look}: {v}");
+        assert_eq!(v["octets"], strips.iter().map(Vec::len).sum::<usize>());
+    }
+    // Look and size have a default, and what is no picture is said so.
+    let req: PictureRequest = serde_json::from_value(serde_json::json!({"png": png})).unwrap();
+    assert_eq!(answer(api_picture(Json(req)).await).await.0, StatusCode::OK);
+    for bad in ["", "no picture", "aGVsbG8="] {
+        let (status, text) = answer(api_picture(Json(PictureRequest { png: bad.into(), look: Default::default(), size: Default::default() })).await).await;
+        assert!(status == StatusCode::BAD_REQUEST && !text.is_empty(), "{bad}");
+    }
 }

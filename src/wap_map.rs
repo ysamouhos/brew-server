@@ -40,7 +40,7 @@ const LOAD: Duration = Duration::from_secs(4);
 /// A tile that could not be loaded is not asked for again at once.
 const KEEP_FAILURE: Duration = Duration::from_secs(20);
 
-type Rgb = [u8; 3];
+pub(crate) type Rgb = [u8; 3];
 
 /// How a map is drawn: more colours need more strips and so more time on air.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -94,7 +94,7 @@ impl Look {
     }
 }
 
-fn light(c: Rgb) -> u32 { (c[0] as u32 * 299 + c[1] as u32 * 587 + c[2] as u32 * 114) / 1000 }
+pub(crate) fn light(c: Rgb) -> u32 { (c[0] as u32 * 299 + c[1] as u32 * 587 + c[2] as u32 * 114) / 1000 }
 
 /// A map: zoom and its middle in pixels of the world at this zoom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -293,12 +293,15 @@ fn fit(map: &[u8], look: Look) -> Option<Vec<Vec<u8>>> {
 }
 
 /// As few strips as possible, each at most [`STRIP_OCTETS`].
-fn cut(map: &[u8], look: Look) -> Option<Vec<Vec<u8>>> {
-    let height = map.len() / WIDTH;
+fn cut(map: &[u8], look: Look) -> Option<Vec<Vec<u8>>> { cut_rows(map, WIDTH, look.depth(), look.palette()) }
+
+/// The same for any picture of `width`: its values row by row, the colours of the values (empty: shades from black to white).
+pub(crate) fn cut_rows(values: &[u8], width: usize, depth: png::BitDepth, palette: &[Rgb]) -> Option<Vec<Vec<u8>>> {
+    let height = values.len() / width;
     let mut out = Vec::new();
     let mut top = 0;
     while top < height {
-        let fits = |rows: usize| strip(&map[top * WIDTH..(top + rows) * WIDTH], look).ok().filter(|b| b.len() <= STRIP_OCTETS);
+        let fits = |rows: usize| encode(&values[top * width..(top + rows) * width], width, depth, palette).ok().filter(|b| b.len() <= STRIP_OCTETS);
         // More rows are hardly ever smaller: halve the range.
         let (mut low, mut high, mut best) = (1, height - top, None);
         while low <= high {
@@ -315,18 +318,19 @@ fn cut(map: &[u8], look: Look) -> Option<Vec<Vec<u8>>> {
     Some(out)
 }
 
-fn strip(rows: &[u8], look: Look) -> Result<Vec<u8>, png::EncodingError> {
-    let bits = look.depth() as usize;
-    let packed: Vec<u8> = rows.chunks(WIDTH).flat_map(|r| r.chunks(8 / bits).map(|c| c.iter().enumerate().fold(0u8, |b, (i, v)| b | (v << (8 - bits * (i + 1)))))).collect();
+/// Rows of a picture as a PNG with as many bits per pixel as `depth` says.
+pub(crate) fn encode(rows: &[u8], width: usize, depth: png::BitDepth, palette: &[Rgb]) -> Result<Vec<u8>, png::EncodingError> {
+    let bits = depth as usize;
+    let packed: Vec<u8> = rows.chunks(width).flat_map(|r| r.chunks(8 / bits).map(|c| c.iter().enumerate().fold(0u8, |b, (i, v)| b | (v << (8 - bits * (i + 1)))))).collect();
     let mut out = Vec::new();
-    let mut e = png::Encoder::new(&mut out, WIDTH as u32, (rows.len() / WIDTH) as u32);
-    if look.palette().is_empty() {
+    let mut e = png::Encoder::new(&mut out, width as u32, (rows.len() / width) as u32);
+    if palette.is_empty() {
         e.set_color(png::ColorType::Grayscale);
     } else {
         e.set_color(png::ColorType::Indexed);
-        e.set_palette(look.palette().concat());
+        e.set_palette(palette.concat());
     }
-    e.set_depth(look.depth());
+    e.set_depth(depth);
     e.set_compression(png::Compression::High);
     e.set_filter(png::Filter::NoFilter);
     let mut w = e.write_header()?;

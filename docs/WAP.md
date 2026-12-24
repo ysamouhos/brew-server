@@ -42,6 +42,7 @@ are written to the config file.
 | Multi Network | the links to other networks, to switch them on and off (see below) |
 | Picture test | small pictures in several formats and widths, to see what a radio can draw; needs Bost FlowStation v0.8.23 or newer |
 | Own page | HTML that you type or upload, at most 32 KB; text and links arrive on the radio |
+| Picture | a photo, a logo or a drawing that you upload, made small enough for a radio (see *Own pictures*); needs Bost FlowStation v0.8.23 or newer |
 | Link | another web site; the station loads it without the Brew login |
 
 Behind an entry the menu shows how many there are (stations, radios, positions,
@@ -87,6 +88,31 @@ was seen in the telemetry since the server started.
 **On the radio** next to the menu shows the pages as a radio sees them. Enter
 its ISSI under *Seen by* to check its rights.
 
+## Own pictures
+
+An entry of the kind *Picture* shows a picture of your own: choose a photo, a
+logo or a drawing in the entry (any picture your browser can open). The server
+makes it at most 208 pixels wide, brings it down to a few colours and cuts it
+into PNG pictures of at most 541 octets below each other, like the map. *On the
+radio* in the entry shows the result, with the number of its parts, before you
+save. A radio loads each part in about 2 seconds.
+
+| Look of the picture | Made of | Suits |
+| --- | --- | --- |
+| Colours (default) | up to 16 colours of the picture | signs, logos, drawings |
+| Shades of grey | 4 shades | photos |
+| Black and white | dots, as in a newspaper | photos with fine detail |
+
+*Size of the picture* is large (up to 8 parts, default) or small (up to 4). A
+picture that needs more parts gets narrower in steps, down to 48 pixels; a
+photo with a lot of detail stays wider in shades of grey. A picture that does
+not fit even then is refused. To change look or size later, choose the file
+again.
+
+The server keeps only the finished small picture, in the config file with its
+entry (`picture`). The station needs Bost FlowStation v0.8.23 or newer and the
+radio must draw PNG pictures; the picture test shows that.
+
 ## Look of the pages
 
 *Look of the pages* in the settings, for all radios:
@@ -94,7 +120,7 @@ its ISSI under *Seen by* to check its rights.
 | Look | `look` | What the radio gets |
 | --- | --- | --- |
 | Text (default) | `text` | text, links and small pictures; every station passes that on |
-| Colours and number keys | `colours` | a title band with a symbol, a line below each entry, every second one shaded; the keys 1 to 9 open the entries and 0 leads back; values stand below their name |
+| Colours and number keys | `colours` | a light blue title band with a symbol, a line below each entry, every second one shaded; the keys 1 to 9 open the entries and 0 leads back, each key on yellow; values stand below their name on a shaded band; what is switched on stands on green |
 | Symbols | `icons` | the title band and a small symbol in front of each entry, the lines as in *Text* |
 
 *Colours* and *Symbols* are pages built for the browser of a radio: XHTML with a
@@ -107,6 +133,11 @@ Every other station gets *Text*, so nothing changes there.
 - What a radio draws of a style sheet is up to its browser. *Style test* at the
   end of the picture test shows it in 14 numbered lines, whatever the look is. A
   photo of the display tells which look fits the radio.
+- Both looks keep to what a Motorola MTP6650 draws (UP.Browser 6.3, style test
+  of 24 December 2026): the background of a line and of a number key, borders,
+  symbols and the number keys themselves. That browser leaves the colour, the
+  weight and the size of the text as they are, floats nothing and draws no
+  background behind a link. So all text is dark on a light background.
 - A page that is longer than one answer comes in parts, with `<` and `>` between
   them. In *Colours* a part has at most nine entries, one for each number key.
 - Own pages and links to web sites stay as they are in every look.
@@ -166,7 +197,7 @@ look = "text"                 # of the pages: text, colours or icons
 [[wap.items]]
 id = "positions"              # address: /brew/wap/positions
 title = "Positions"
-kind = "positions"            # stations, radios, positions, networks, pictures, page (html) or link (url)
+kind = "positions"            # stations, radios, positions, networks, pictures, page (html), picture or link (url)
 for_all = false
 issis = [1234567]
 ```

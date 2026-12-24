@@ -11,6 +11,10 @@
 //! entities, and [`ADDRESS_OCTETS`] for the address of each link and picture, which the station
 //! replaces by a short path of its own. What a radio really draws of a look is up to its browser:
 //! each look still reads well as plain text.
+//!
+//! The style sheet keeps to what the browser of a Motorola MTP6650 (UP.Browser 6.3) draws: the
+//! background of a block and of `<b>`, borders and the number keys. That browser leaves the colour,
+//! the weight and the size of the text as they are, so every background is a light one.
 
 use crate::dashboard::html_escape as esc;
 use serde::{Deserialize, Serialize};
@@ -33,6 +37,8 @@ const SPARE: usize = 16;
 const ENTRIES_MAX: usize = 9;
 /// First part of the address of the symbols, below the menu.
 pub const ICONS: &str = "_i";
+/// In the title band of the menu.
+pub const MENU_ICON: &str = "stations";
 
 /// For [`Look::Icons`] and the titles: name and PNG of 16 x 16 pixels.
 pub const ICON_FILES: [(&str, &[u8]); 10] = [
@@ -48,7 +54,7 @@ pub const ICON_FILES: [(&str, &[u8]); 10] = [
     ("back", include_bytes!("../assets/wap/icons/back.png")),
 ];
 
-/// `look` in `[wap]`: `text`, `colours` (title band, lines, number keys) or `icons` (title band, a symbol in front of each entry).
+/// `look` in `[wap]`: `text`, `colours` (title band, lines, number keys on yellow) or `icons` (title band, a symbol in front of each entry).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Look {
@@ -121,19 +127,16 @@ pub fn wire(markup: &str) -> usize {
 /// The style sheet: only the rules a page uses. Nothing floats: on a display of 14 characters what does not fit
 /// beside a name would land in the line of the next entry.
 #[derive(Default, Clone, Copy)]
-struct Rules { ways: bool, lines: bool, shade: bool, keys: bool, more: bool, label: bool, on: bool }
+struct Rules { lines: bool, shade: bool, keys: bool, on: bool }
 
 impl Rules {
     fn sheet(&self) -> String {
-        let mut css = String::from(".t{background-color:#249;color:#fff;font-weight:bold;padding:1px 2px}");
+        let mut css = String::from(".t{background-color:#9cf;border-bottom:2px solid #249;padding:1px 2px}");
         for (used, rule) in [
-            (self.ways, ".w{color:#fff}"),
-            (self.lines, "p{margin:0;border-bottom:1px solid #ccd}"),
-            (self.shade, ".o{background-color:#eef}"),
-            (self.keys, "b{background-color:#249;color:#fff;padding:0 3px}"),
-            (self.more, "em{color:#667;font-style:normal}"),
-            (self.label, "i{color:#667;font-style:normal;font-size:small}"),
-            (self.on, "u{background-color:#2a2;color:#fff;text-decoration:none;padding:0 3px}"),
+            (self.lines, "p{margin:0;border-bottom:1px solid #99b}"),
+            (self.shade, ".o{background-color:#def}"),
+            (self.keys, "b{background-color:#fc0;padding:0 3px}"),
+            (self.on, ".g{background-color:#9d9}"),
         ] {
             if used { css.push_str(rule); }
         }
@@ -174,8 +177,7 @@ impl Dress {
         let colours = self.look == Look::Colours;
         match row {
             Row::Title { name, more, icon, before, after } => {
-                pen.rules.ways |= before.is_some() || after.is_some();
-                let way = |to: &Option<String>, sign: &str| to.as_ref().map(|to| format!("<a class=\"w\" href=\"{}\">{sign}</a>", esc(to)));
+                let way = |to: &Option<String>, sign: &str| to.as_ref().map(|to| format!("<a href=\"{}\">{sign}</a>", esc(to)));
                 let parts = [way(before, "&lt;"), Some(asc(name)), way(after, "&gt;"), Some(asc(more)).filter(|m| !m.is_empty())];
                 format!("<div class=\"t\">{}{}</div>", self.icon(icon), parts.into_iter().flatten().collect::<Vec<_>>().join(" "))
             }
@@ -186,8 +188,8 @@ impl Dress {
                 };
                 let more = match (more.is_empty(), on) {
                     (true, _) => String::new(),
-                    (false, Some(true)) => { pen.rules.on = true; format!(" <u>{}</u>", asc(more)) }
-                    (false, _) => { pen.rules.more = true; format!(" <em>{}</em>", asc(more)) }
+                    (false, Some(true)) => { pen.rules.on = true; format!(" <b class=\"g\">{}</b>", asc(more)) }
+                    (false, _) => format!(" {}", asc(more)),
                 };
                 self.line(format!("{number}{}{more}", Self::link(to, name, &attributes)), pen)
             }
@@ -197,8 +199,9 @@ impl Dress {
             Row::Field { label, value, .. } if colours => {
                 let value = value.iter().map(|v| asc(v)).collect::<Vec<_>>().join("<br/>");
                 if label.is_empty() { return self.line(value, pen); }
-                pen.rules.label = true;
-                self.line(format!("<i>{}</i><br/><strong>{value}</strong>", asc(label)), pen)
+                // The name on a shaded band, the value below it: the line after it is not shaded.
+                (pen.rules.lines, pen.rules.shade, pen.lines) = (true, true, 0);
+                format!("<div class=\"o\">{}</div><p>{value}</p>", asc(label))
             }
             Row::Field { plain, .. } => plain.iter().map(|p| format!("{}<br/>", asc(p))).collect(),
             Row::Picture { label, src } => {
@@ -305,11 +308,11 @@ mod tests {
     fn colours_number_the_entries_and_icons_draw_them() {
         let (style, body) = dress(Look::Colours, ROOM_PREVIEW).page(&list(3)).unwrap();
         assert!(body.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/stations.png\"/> Stationen 3</div>"), "{body}");
-        assert!(body.contains("<p><b>1</b> <a accesskey=\"1\" href=\"/brew/wap/list/1\">Station 1</a> <em>1 km</em></p>"), "{body}");
-        assert!(body.contains("<p class=\"o\"><b>2</b> <a accesskey=\"2\" href=\"/brew/wap/list/2\">Station 2</a> <em>2 km</em></p>"), "every second line is shaded: {body}");
+        assert!(body.contains("<p><b>1</b> <a accesskey=\"1\" href=\"/brew/wap/list/1\">Station 1</a> 1 km</p>"), "{body}");
+        assert!(body.contains("<p class=\"o\"><b>2</b> <a accesskey=\"2\" href=\"/brew/wap/list/2\">Station 2</a> 2 km</p>"), "every second line is shaded: {body}");
         assert!(body.ends_with("<b>0</b> <a accesskey=\"0\" href=\"/brew/wap\">Zur&#252;ck</a></p>"), "{body}");
-        for rule in [".t{", "p{", ".o{", "b{", "em{"] { assert!(style.contains(rule), "{rule} in {style}"); }
-        for rule in [".w{", "i{", "u{"] { assert!(!style.contains(rule), "only the rules the page uses: {style}"); }
+        for rule in [".t{", "p{", ".o{", "b{"] { assert!(style.contains(rule), "{rule} in {style}"); }
+        assert!(!style.contains(".g{"), "only the rules the page uses: {style}");
         let (style, body) = dress(Look::Icons, ROOM_PREVIEW).page(&list(3)).unwrap();
         assert!(body.contains("<img alt=\"\" src=\"/brew/wap/_i/stations.png\"/> <a href=\"/brew/wap/list/1\">Station 1</a> 1 km<br/>"), "{body}");
         assert!(body.ends_with("<img alt=\"\" src=\"/brew/wap/_i/back.png\"/> <a href=\"/brew/wap\">Zur&#252;ck</a>"), "{body}");
@@ -321,16 +324,34 @@ mod tests {
     fn a_switch_shows_whether_it_is_on() {
         let net = |on| Row::Entry { to: "/n".into(), name: "OE".into(), more: if on { "an" } else { "aus" }.into(), icon: "networks", on: Some(on) };
         let (style, body) = dress(Look::Colours, ROOM_PREVIEW).page(&[net(true), net(false)]).unwrap();
-        assert!(body.contains("<u>an</u>") && body.contains("<em>aus</em>"), "{body}");
-        assert!(style.contains("u{background-color:#2a2"), "{style}");
+        assert!(body.contains("</a> <b class=\"g\">an</b></p>") && body.contains("</a> aus</p>"), "{body}");
+        assert!(style.contains(".g{background-color:"), "{style}");
+    }
+
+    /// The browser of an MTP6650 draws the background of a block and of `<b>` and borders. It leaves the colour, the
+    /// weight and the size of the text alone, floats nothing and draws no background behind `<u>` or a link.
+    #[test]
+    fn the_sheet_has_only_what_a_radio_draws() {
+        let all = Rules { lines: true, shade: true, keys: true, on: true }.sheet();
+        for not_drawn in ["font-", "float", "text-decoration", "u{", "a{", "em{", "i{"] { assert!(!all.contains(not_drawn), "{not_drawn} in {all}"); }
+        assert!(!all.replace("background-color:", "").contains("color:"), "text stays dark: {all}");
+        // Dark text has to stay readable: no background is darker than the yellow of the keys.
+        for (at, _) in all.match_indices("background-color:#") {
+            let rgb: Vec<u32> = all[at + 18..at + 21].chars().map(|c| c.to_digit(16).unwrap() * 17).collect();
+            assert!(rgb[0] * 3 + rgb[1] * 6 + rgb[2] >= 1700, "{} is too dark for dark text", &all[at..at + 21]);
+        }
+        for look in [Look::Colours, Look::Icons] {
+            let (_, body) = dress(look, ROOM_PREVIEW).page(&list(3)).unwrap();
+            for tag in ["<u>", "<em>", "<i>", "<strong>", "<small>", "class=\"w\""] { assert!(!body.contains(tag), "{tag} in {body}"); }
+        }
     }
 
     #[test]
     fn a_value_has_its_name_above_it_in_colours_only() {
         let rows = [Row::Field { label: "Entfernung".into(), value: vec!["1,2 km".into()], plain: vec!["1,2 km von dir".into()] }, Row::text("SOS")];
         let (style, body) = dress(Look::Colours, ROOM_PREVIEW).page(&rows).unwrap();
-        assert_eq!(body, "<p><i>Entfernung</i><br/><strong>1,2 km</strong></p><p class=\"o\">SOS</p>");
-        assert!(style.contains("i{color:#667"), "{style}");
+        assert_eq!(body, "<div class=\"o\">Entfernung</div><p>1,2 km</p><p>SOS</p>");
+        assert!(style.contains(".o{background-color:") && style.contains("p{margin:0;border-bottom:"), "{style}");
         let (_, body) = dress(Look::Icons, ROOM_PREVIEW).page(&rows).unwrap();
         assert_eq!(body, "1,2 km von dir<br/>SOS<br/>");
     }

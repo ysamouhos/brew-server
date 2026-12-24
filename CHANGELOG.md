@@ -23,13 +23,22 @@ Version 2.0.15 (WAP: map below a position) changes:
   carry N, S, E or W, and *Back* and *Menu* share the last line. Distances from
   10 km on are in whole kilometres.
 - **Look of the pages:** *Look of the pages* in the settings of the WAP page:
-  text as before, colours with number keys (a title band, a line below each
-  entry, keys 1 to 9 for the entries and 0 for the way back, values below their
-  name) or symbols in front of the entries. Colours and symbols need a Bost
+  text as before, colours with number keys (a light title band, a line below
+  each entry, keys 1 to 9 for the entries and 0 for the way back on yellow,
+  values below their name) or symbols in front of the entries. Both keep to
+  what the browser of a Motorola MTP6650 draws: dark text on light backgrounds,
+  no coloured or bold text. Colours and symbols need a Bost
   FlowStation that passes such pages on (v0.8.23 or newer) and take longer to
   load; every other station shows text as before. *Style test* in the picture
   test shows what the browser of a radio draws. The preview on the dashboard
   shows the chosen look.
+- **Own pictures on the radio:** a menu entry of the kind *Picture* on the WAP
+  page shows a photo, a logo or a drawing that you choose there. The server
+  makes it at most 208 pixels wide and cuts it into small pictures, like the
+  map; *Look of the picture* (colours, shades of grey, black and white) and
+  *Size* (up to 8 or up to 4 parts, about 2 seconds each on air) are chosen in
+  the entry, which shows the result before saving. Needs Bost FlowStation
+  v0.8.23 or newer and a radio that draws PNG pictures.
 - **Preview with pictures** on the WAP page.
 - Fixed: after typing an own page, the field *Title on the radio* showed a number.
 

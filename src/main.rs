@@ -52,6 +52,7 @@ mod state;
 mod status_msg;
 mod wap;
 mod wap_look;
+mod wap_picture;
 mod wap_map;
 mod store;
 mod telemetry;

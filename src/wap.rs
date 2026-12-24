@@ -134,6 +134,8 @@ pub enum Kind {
     Pictures,
     /// `html`
     Page,
+    /// `picture`
+    Picture,
     /// `url`
     Link,
 }
@@ -156,12 +158,15 @@ pub struct WapItem {
     pub html: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub url: String,
+    /// A picture as [`crate::wap_picture`] has made it for radios.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub picture: String,
 }
 
 impl Default for WapConfig {
     fn default() -> Self {
         let item = |id: &str, title: &str, kind, for_all| WapItem {
-            id: id.into(), title: title.into(), kind, for_all, issis: Vec::new(), hidden: false, html: String::new(), url: String::new(),
+            id: id.into(), title: title.into(), kind, for_all, issis: Vec::new(), hidden: false, html: String::new(), url: String::new(), picture: String::new(),
         };
         Self {
             enabled: true,
@@ -192,6 +197,7 @@ impl WapConfig {
             i.issis.dedup();
             if i.kind != Kind::Page { i.html.clear(); }
             if i.kind != Kind::Link { i.url.clear(); }
+            if i.kind != Kind::Picture { i.picture.clear(); }
         }
     }
 
@@ -210,6 +216,7 @@ impl WapConfig {
             if i.issis.len() > ISSIS_MAX || i.issis.iter().any(|n| !(1..=0xFF_FFFF).contains(n)) { return Err(format!("{}: ISSIs are 1 to 16777215, at most {ISSIS_MAX}", i.title)); }
             if i.kind == Kind::Networks && i.for_all { return Err(format!("{}: switching networks is only for listed ISSIs", i.title)); }
             if i.html.len() > HTML_MAX { return Err(format!("{}: the page is larger than {} KB", i.title, HTML_MAX / 1024)); }
+            if i.kind == Kind::Picture { crate::wap_picture::Picture::kept(&i.picture).map_err(|e| format!("{}: {e}", i.title))?; }
             if i.kind == Kind::Link {
                 let host = i.url.strip_prefix("https://").or_else(|| i.url.strip_prefix("http://")).unwrap_or_default();
                 if host.is_empty() || host.starts_with('/') || i.url.len() > URL_MAX || i.url.chars().any(|c| c.is_control() || c.is_whitespace()) {
@@ -241,7 +248,7 @@ impl WapItem {
             Kind::Radios => ("Radios", "Funkgeräte"),
             Kind::Positions => ("Positions", "Positionen"),
             Kind::Pictures => ("Picture test", "Bildtest"),
-            Kind::Networks | Kind::Page | Kind::Link => return &self.title,
+            Kind::Networks | Kind::Page | Kind::Link | Kind::Picture => return &self.title,
         };
         if ![en, de].contains(&self.title.as_str()) { return &self.title; }
         match language { Language::En => en, Language::De => de }
@@ -491,7 +498,7 @@ fn ready(title: &str, style: &str, body: &str) -> Response {
 fn icon(kind: Kind) -> &'static str {
     match kind {
         Kind::Stations => "stations", Kind::Radios => "radios", Kind::Positions => "positions", Kind::Networks => "networks",
-        Kind::Pictures => "pictures", Kind::Page => "page", Kind::Link => "link",
+        Kind::Pictures | Kind::Picture => "pictures", Kind::Page => "page", Kind::Link => "link",
     }
 }
 
@@ -687,7 +694,7 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
     let (id, rest) = path.split_once('/').map_or((path, None), |(id, rest)| (id, Some(rest)));
     if id.is_empty() {
         let mut out = format!("<b>{}</b><br>", esc(&cfg.title));
-        let mut rows = vec![Row::Title { name: cfg.title.clone(), more: String::new(), icon: "stations", before: None, after: None }];
+        let mut rows = vec![Row::Title { name: cfg.title.clone(), more: String::new(), icon: wap_look::MENU_ICON, before: None, after: None }];
         for i in cfg.items.iter().filter(|i| i.open_for(asker)) {
             let to = match i.kind {
                 Kind::Link => i.url.clone(),
@@ -701,7 +708,7 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
                 Kind::Positions => positions(state).await.len().to_string(),
                 Kind::Networks => networks_on(state, t),
                 Kind::Link => format!("({})", t.web),
-                Kind::Page | Kind::Pictures => String::new(),
+                Kind::Page | Kind::Pictures | Kind::Picture => String::new(),
             };
             let _ = write!(out, "<a href=\"{}\">{}</a>{}{}<br>", esc(&to), esc(i.name(language)), if more.is_empty() { "" } else { " " }, more);
             let on = (i.kind == Kind::Networks && !more.is_empty()).then(|| more != t.off);
@@ -867,6 +874,23 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
             Some((_, kind, bytes)) => (StatusCode::OK, [(header::CONTENT_TYPE, *kind), (header::CACHE_CONTROL, "no-store")], *bytes).into_response(),
             None => back(StatusCode::NOT_FOUND, t.missing),
         },
+        // An own picture, in strips like a map.
+        (Kind::Picture, None) => {
+            l.title(title);
+            match crate::wap_picture::Picture::kept(&item.picture).ok().and_then(|p| p.strips()) {
+                Some(strips) => for n in 0..strips.len() { l.picture("", &crate::wap_picture::file(&item.picture, n)); },
+                None => l.text(t.missing),
+            }
+            l.done(title)
+        }
+        (Kind::Picture, Some(file)) => {
+            let strip = crate::wap_picture::strip_of(&item.picture, file)
+                .and_then(|n| crate::wap_picture::Picture::kept(&item.picture).ok()?.strips()?.into_iter().nth(n));
+            match strip {
+                Some(png) => (StatusCode::OK, [(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "no-store")], png).into_response(),
+                None => back(StatusCode::NOT_FOUND, t.missing),
+            }
+        }
         (Kind::Networks, rest) => networks(state, &cfg.title, item, base, t, rest.unwrap_or_default(), asker, &dress).await,
         _ => back(StatusCode::NOT_FOUND, t.missing),
     }
@@ -1144,6 +1168,37 @@ pub async fn api_preview(State(state): State<Arc<AppState>>, Json(mut req): Json
     }
     // As JSON: the page is never a document of the dashboard's own origin.
     Json(serde_json::json!({"status": status, "html": html, "ready": is_ready})).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PictureRequest {
+    /// A PNG as text (base64), also as a `data:` address.
+    pub png: String,
+    #[serde(default)]
+    pub look: crate::wap_picture::Look,
+    #[serde(default)]
+    pub size: crate::wap_picture::Size,
+}
+
+/// `POST /api/wap/picture` (admins): an uploaded picture as radios will get it, for the `picture` of an entry. Nothing is saved.
+pub async fn api_picture(Json(req): Json<PictureRequest>) -> Response {
+    use base64::Engine;
+    let text = req.png.rsplit(',').next().unwrap_or_default().trim();
+    let Ok(upload) = base64::engine::general_purpose::STANDARD.decode(text) else { return (StatusCode::BAD_REQUEST, "this is not a picture the server can read").into_response() };
+    // Scaling and cutting take a moment: not on a thread that serves requests.
+    let made = tokio::task::spawn_blocking(move || {
+        let picture = crate::wap_picture::prepare(&upload, req.look, req.size)?;
+        let strips = picture.strips().unwrap_or_default();
+        Ok::<_, String>(serde_json::json!({
+            "picture": picture.text()?, "width": picture.width, "height": picture.height,
+            "parts": strips.len(), "octets": strips.iter().map(Vec::len).sum::<usize>(),
+        }))
+    }).await;
+    match made {
+        Ok(Ok(answer)) => Json(answer).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, e).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
 }
 
 /// Address of the menu: `/brew/wap`.
