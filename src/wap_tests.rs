@@ -584,6 +584,77 @@ fn every_kind(state: &AppState) -> WapConfig {
 }
 
 #[test]
+fn the_markup_for_the_radios_has_a_name_in_the_config() {
+    let read = |s: &str| toml::from_str::<WapConfig>(s).map(|c| c.markup);
+    assert_eq!(read("").unwrap(), Markup::Auto, "a section written before the markup could be named");
+    assert_eq!(WapConfig::default().markup, Markup::Auto);
+    for (name, markup) in [("auto", Markup::Auto), ("xhtml", Markup::Xhtml), ("wml", Markup::Wml)] {
+        assert_eq!(read(&format!("markup = \"{name}\"")).unwrap(), markup);
+        assert_eq!(serde_json::to_value(markup).unwrap(), name);
+        let c = WapConfig { markup, ..cfg() };
+        assert_eq!(toml::from_str::<WapConfig>(&toml::to_string(&c).unwrap()).unwrap(), c);
+    }
+    assert!(read("markup = \"html\"").is_err());
+}
+
+#[tokio::test]
+async fn a_named_markup_is_told_to_the_station() {
+    let state = network().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = crate::server::routes(&state);
+    tokio::spawn(async move { axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await });
+    // A station that passes on pages built for a radio.
+    let extra = format!("X-Brew-Issi: {ME}\r\n{}: 1400\r\n", wap_look::ROOM_HEADER);
+    let head = |answer: String| answer.split("\r\n\r\n").next().unwrap_or_default().to_ascii_lowercase();
+
+    let auto = head(as_station(addr, "/brew/wap", "100001", "secret", &extra).await);
+    assert!(auto.starts_with("http/1.1 200") && !auto.contains(MARKUP_HEADER) && auto.contains("x-brew-wap-page: ready"), "the station decides: {auto}");
+
+    state.wap.write().unwrap().markup = Markup::Xhtml;
+    let xhtml = head(as_station(addr, "/brew/wap", "100001", "secret", &extra).await);
+    assert!(xhtml.contains("x-brew-wap-markup: xhtml") && xhtml.contains("x-brew-wap-page: ready"), "{xhtml}");
+
+    state.wap.write().unwrap().markup = Markup::Wml;
+    let wml = head(as_station(addr, "/brew/wap", "100001", "secret", &extra).await);
+    assert!(wml.contains("x-brew-wap-markup: wml") && !wml.contains("x-brew-wap-page"), "text and links for a deck of WML: {wml}");
+    // Also what is refused says so: the station follows the last page it got.
+    let refused = head(as_station(addr, "/brew/wap/positions", "100002", "other", &extra).await);
+    assert!(refused.starts_with("http/1.1 403") && refused.contains("x-brew-wap-markup: wml"), "{refused}");
+}
+
+#[tokio::test]
+async fn a_deck_of_wml_stays_one_as_an_own_page() {
+    let state = network().await;
+    let mut c = cfg();
+    let item = |id: &str, html: &str| WapItem { id: id.into(), title: id.into(), kind: Kind::Page, for_all: true, issis: vec![], hidden: false, html: html.into(), url: String::new(), picture: String::new() };
+    let deck = "<?xml version=\"1.0\"?>\n<WML><card id=\"a\" title=\"Suche\"><p>Eins</p></card><card id=\"b\"><p>Wort: <input name=\"q\"/><anchor>Los<go href=\"http://search.example/find?q=$(q)\"/></anchor></p></CARD></WML>";
+    c.items = vec![item("suche", deck), item("leer", "<wml></wml>"), item("seite", "<p>Kein Deck</p>")];
+    c.validate().unwrap();
+    let ask = |path: &'static str| { let (state, c) = (state.clone(), c.clone()); async move {
+        let r = render(&state, &c, "/brew/wap", path, &me()).await;
+        let kind = r.headers().get(header::CONTENT_TYPE).unwrap().to_str().unwrap().to_owned();
+        (kind, String::from_utf8(axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap())
+    }};
+    let (kind, body) = ask("suche").await;
+    assert_eq!(kind, "text/vnd.wap.wml; charset=utf-8");
+    assert_eq!(body, deck.replace("</p></CARD>", "</p><p><a href=\"/brew/wap\">Zurück</a></p></CARD>"), "the way back is in the last card, the rest is untouched");
+    assert_eq!(ask("leer").await, ("text/vnd.wap.wml; charset=utf-8".to_owned(), "<wml></wml>".to_owned()), "a deck without a card stays as it is");
+    let (kind, body) = ask("seite").await;
+    assert!(kind.starts_with("text/html") && body.contains("<body><p>Kein Deck</p><br><a href=\"/brew/wap\">Zurück</a></body>"), "{kind} {body}");
+}
+
+#[tokio::test]
+async fn the_preview_follows_the_markup_of_the_settings() {
+    let state = network().await;
+    let ask = |markup| api_preview(State(state.clone()), Json(PreviewRequest { config: WapConfig { look: Look::Colours, markup, ..cfg() }, path: String::new(), issi: ME }));
+    let body = |r: Response| async { serde_json::from_slice::<serde_json::Value>(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap() };
+    for markup in [Markup::Auto, Markup::Xhtml] { assert_eq!(body(ask(markup).await).await["ready"], true, "{markup:?}"); }
+    let v = body(ask(Markup::Wml).await).await;
+    assert!(v["ready"] == false && v["status"] == 200 && !v["html"].as_str().unwrap().contains("<style>."), "a radio that gets WML sees text and links: {v}");
+}
+
+#[test]
 fn the_look_of_the_pages_has_a_name_in_the_config() {
     let read = |s: &str| toml::from_str::<WapConfig>(s).map(|c| c.look);
     assert_eq!(read("").unwrap(), Look::Colours, "a section written before there were looks");

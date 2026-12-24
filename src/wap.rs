@@ -59,6 +59,7 @@ const ASK_FOR: Duration = Duration::from_secs(300);
 /// `[wap]`. `language`: of the pages, `en` or `de`; a radio can choose the other one. `timezone`: of the times on them, empty = UTC.
 /// `map`: a map below the place of a radio or a station, loaded from OpenStreetMap. `map_look`: `black-white`, `grey`, `colours-4` or `colours-8`.
 /// `look`: of the pages, `colours` or `text`; colours only through a station that passes them on.
+/// `markup`: what the stations send to the radios, `auto` (what the browser of each radio takes), `xhtml` or `wml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WapConfig {
@@ -70,8 +71,34 @@ pub struct WapConfig {
     pub map: bool,
     pub map_look: crate::wap_map::Look,
     pub look: Look,
+    pub markup: Markup,
     pub items: Vec<WapItem>,
 }
+
+/// `markup` in `[wap]`. A station finds out from the browser of a radio whether it takes XHTML
+/// (WAP 2) or only WML (WAP 1). `xhtml` and `wml` name one of them for all radios instead.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Markup {
+    #[default]
+    Auto,
+    Xhtml,
+    Wml,
+}
+
+impl Markup {
+    /// The value of [`MARKUP_HEADER`]; none while the station is to decide.
+    fn named(self) -> Option<&'static str> {
+        match self { Self::Auto => None, Self::Xhtml => Some("xhtml"), Self::Wml => Some("wml") }
+    }
+    /// A page of WML has text and links: a page built for a radio, in XHTML with a style sheet, has no place in it.
+    fn room(self, room: usize) -> usize {
+        if self == Self::Wml { 0 } else { room }
+    }
+}
+
+/// Response header of every page while `markup` names one: the station gives all its radios WML or XHTML.
+pub const MARKUP_HEADER: &str = "x-brew-wap-markup";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -176,6 +203,7 @@ impl Default for WapConfig {
             map: true,
             map_look: Default::default(),
             look: Look::default(),
+            markup: Markup::default(),
             // Where somebody is right now is nobody's business until it is opened.
             items: vec![item("stations", "Stations", Kind::Stations, true), item("radios", "Radios", Kind::Radios, true), item("positions", "Positions", Kind::Positions, false)],
         }
@@ -482,6 +510,14 @@ async fn positions(state: &Arc<AppState>) -> Vec<crate::telemetry::PositionFix> 
     fixes
 }
 
+/// An own page that is a deck of WML, with the way back at the end of its last card; `None` for any other page.
+fn deck(own: &str, base: &str, back: &str) -> Option<String> {
+    let lower = own.to_ascii_lowercase();
+    if !lower.contains("<wml") { return None; }
+    let Some(at) = lower.rfind("</card") else { return Some(own.to_owned()) };
+    Some(format!("{}<p><a href=\"{}\">{}</a></p>{}", &own[..at], esc(base), esc(back), &own[at..]))
+}
+
 fn page(status: StatusCode, title: &str, body: &str) -> Response {
     let html = format!("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>{}</title></head><body>{body}</body></html>", esc(title));
     (status, [(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], html).into_response()
@@ -744,6 +780,10 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
     match (item.kind, rest) {
         (Kind::Page, None) => {
             let own = &item.html;
+            // A deck of WML stays one: the station reads it, also for a radio that takes XHTML.
+            if let Some(deck) = deck(own, base, t.back) {
+                return (StatusCode::OK, [(header::CONTENT_TYPE, "text/vnd.wap.wml; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], deck).into_response();
+            }
             let whole = own.to_ascii_lowercase().contains("<html");
             let back = format!("<br><a href=\"{base}\">{}</a>", t.back);
             if !whole { return page(StatusCode::OK, title, &format!("{own}{back}")); }
@@ -1089,10 +1129,13 @@ pub async fn serve(State(state): State<Arc<AppState>>, OriginalUri(uri): Origina
     let issi = headers.get(X_BREW_ISSI).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok());
     // A station that passes on a page built for the radio names the room of one answer.
     let room = headers.get(wap_look::ROOM_HEADER).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
-    let who = Asker { room, ..asker(&state, &login, issi).await };
+    let who = Asker { room: cfg.markup.room(room), ..asker(&state, &login, issi).await };
     let base = base(&state);
     let path = uri.path().strip_prefix(base.as_str()).unwrap_or_default().trim_matches('/');
-    let res = render(&state, &cfg, &base, path, &who).await;
+    let mut res = render(&state, &cfg, &base, path, &who).await;
+    if let Some(markup) = cfg.markup.named() {
+        res.headers_mut().insert(header::HeaderName::from_static(MARKUP_HEADER), header::HeaderValue::from_static(markup));
+    }
     tracing::info!(station = %login, issi = issi.unwrap_or(0), known = !who.issis.is_empty(), path, status = res.status().as_u16(), "WAP page");
     res
 }
@@ -1137,7 +1180,7 @@ pub async fn api_preview(State(state): State<Arc<AppState>>, Json(mut req): Json
     let base = base(&state);
     let path = req.path.strip_prefix(base.as_str()).unwrap_or(&req.path).trim_matches('/').to_owned();
     let path = path.split('?').next().unwrap_or_default().trim_matches('/');
-    let who = Asker { issis: (req.issi != 0).then_some(req.issi).into_iter().collect(), preview: true, room: wap_look::ROOM_PREVIEW };
+    let who = Asker { issis: (req.issi != 0).then_some(req.issi).into_iter().collect(), preview: true, room: req.config.markup.room(wap_look::ROOM_PREVIEW) };
     let res = render(&state, &req.config, &base, path, &who).await;
     let (status, is_ready) = (res.status().as_u16(), res.headers().contains_key(wap_look::PAGE_HEADER));
     let mut html = axum::body::to_bytes(res.into_body(), 4 * 1024 * 1024).await.map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();

@@ -41,7 +41,7 @@ are written to the config file.
 | Positions | last GPS position with date and time, and distance and direction from the asking radio; the nearest first |
 | Multi Network | the links to other networks, to switch them on and off (see below) |
 | Picture test | small pictures in several formats and widths, to see what a radio can draw; needs Bost FlowStation v0.8.23 or newer |
-| Own page | HTML that you type or upload, at most 32 KB; text and links arrive on the radio |
+| Own page | HTML, XHTML or WML that you type or upload, at most 32 KB; text, links and forms arrive on the radio (see *Own pages*) |
 | Picture | a photo, a logo or a drawing that you upload, made small enough for a radio (see *Own pictures*); needs Bost FlowStation v0.8.23 or newer |
 | Link | another web site; the station loads it without the Brew login |
 
@@ -113,6 +113,38 @@ again.
 The server keeps only the finished small picture, in the config file with its
 entry (`picture`). The station needs Bost FlowStation v0.8.23 or newer and the
 radio must draw PNG pictures; the picture test shows that.
+
+## Own pages
+
+An own page is text, HTML, XHTML or WML, typed in or uploaded as a file.
+
+- The station passes on its text, its links and its forms: text and password
+  fields, selection lists, check boxes and the button. What a radio fills in goes
+  through the station to the address the form names, so a search field for a web
+  site works. Pictures, style sheets and scripts of an own page are left out.
+- A deck of WML (a page with `<wml>`) is given to the station as it is, with the
+  way back to the menu in its last card. The station shows it to a radio that
+  takes XHTML too.
+- The server adds the way back to the menu to every own page.
+- The preview shows the fields and the button of a form; they do nothing there.
+- Forms need Bost FlowStation v0.8.23 or newer. An older station shows the text
+  and the links of the page.
+
+## Page format for the radios
+
+*Page format for the radios* in the settings says what the stations send:
+
+| Choice | `markup` | What happens |
+| --- | --- | --- |
+| Automatic (default) | `auto` | the station gives each radio what its browser takes: XHTML to a browser of WAP 2, WML to one of WAP 1 |
+| XHTML (WAP 2) | `xhtml` | every radio gets XHTML, whatever its browser says |
+| WML (WAP 1) | `wml` | every radio gets WML: text, links and forms, without colours and pictures |
+
+*Automatic* fits nearly always. *WML* is the way to try the pages of an old
+radio on a newer one, and *XHTML* helps with a browser that names the wrong
+thing. While WML or XHTML is chosen, the server names it in the response header
+`X-Brew-Wap-Markup` of every page, and the station follows it from that page on.
+Needs Bost FlowStation v0.8.23 or newer; an older station sends XHTML.
 
 ## Look of the pages
 
@@ -195,6 +227,7 @@ timezone = "Europe/Vienna"    # of the times on them; without it UTC
 map = true                    # map below a place, from OpenStreetMap
 map_look = "grey"             # black-white, grey, colours-4 or colours-8
 look = "colours"              # of the pages: colours or text
+markup = "auto"               # what the radios get: auto, xhtml or wml
 
 [[wap.items]]
 id = "positions"              # address: /brew/wap/positions

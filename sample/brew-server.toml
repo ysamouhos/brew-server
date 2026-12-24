@@ -598,6 +598,7 @@ lon = 23.7640
 # map = true                     # map below a place, loaded from OpenStreetMap
 # map_look = "grey"              # black-white, grey, colours-4 or colours-8; more colours load longer
 # look = "colours"               # of the pages: colours or text; colours need a station that passes them on
+# markup = "auto"                # what the radios get: auto (what each browser takes), xhtml or wml
 # [[wap.items]]                  # the menu, in this order
 # id = "stations"                # address: /brew/wap/stations
 # title = "Stations"
