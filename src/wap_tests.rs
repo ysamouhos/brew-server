@@ -125,7 +125,7 @@ async fn a_listed_radio_switches_a_network_after_a_question() {
     let on = |i: usize| state.networks.read().unwrap().networks[i].enabled;
 
     let (_, menu) = get(&state, &c, "", &me()).await;
-    assert!(menu.contains(">Netze</a> 2 an<br>"), "{menu}");
+    assert!(menu.contains(">Netze</a> &gt;<br>") && !menu.contains(" an<br>") && !menu.contains(" aus<br>"), "the menu names the entry and nothing of its state: {menu}");
     let (_, list) = get(&state, &c, &link(&menu, "Netze"), &me()).await;
     assert!(list.contains(">Zurück</a>") && !list.contains("Menü") && !list.contains("Alle Netze"), "{list}");
     assert!(list.contains(">Tetra &lt;Pack&gt;</a> an<br>") && list.contains(">Beta</a> an<br>"), "{list}");
@@ -149,7 +149,7 @@ async fn a_listed_radio_switches_a_network_after_a_question() {
     assert_eq!(state.networks.read().unwrap().networks[0].password, "pw", "its settings stay");
     assert!(!crate::config::Config::parse(&std::fs::read_to_string(&file).unwrap()).unwrap().multi_network.networks[0].enabled, "written to the config file");
     assert!(get(&state, &c, &link(&done, "Status"), &me()).await.1.contains("Status: aus<br>"));
-    assert!(get(&state, &c, "", &me()).await.1.contains(">Netze</a> 1 an<br>"));
+    assert!(get(&state, &c, "", &me()).await.1.contains(">Netze</a> &gt;<br>"));
     assert!(get(&state, &c, "net", &me()).await.1.contains(">Tetra &lt;Pack&gt;</a> aus<br>"));
 
     // The same address again, e.g. from the history of the radio, does nothing.
@@ -164,7 +164,7 @@ async fn a_listed_radio_switches_a_network_after_a_question() {
     // The main switch is not for radios, they only see it.
     state.networks.write().unwrap().enabled = false;
     for p in ["net", one.as_str()] { assert!(get(&state, &c, p, &me()).await.1.contains("am Server ausgeschaltet"), "{p}"); }
-    assert!(get(&state, &c, "", &me()).await.1.contains(">Netze</a> aus<br>"));
+    assert!(get(&state, &c, "", &me()).await.1.contains(">Netze</a> &gt;<br>"), "also with the main switch off");
     for gone in ["net/0", "net/0/on", "net/9", "net/x", "net/1/maybe"] { assert_eq!(get(&state, &c, gone, &me()).await.0, 404, "{gone}"); }
     let _ = std::fs::remove_file(file);
 }
@@ -358,7 +358,7 @@ async fn positions_are_listed_nearest_first_and_the_asker_last() {
     state.telemetry.write().await.record_sds_position(other, 48.2100, 16.3900, crate::telemetry::now_ms(), String::new());
     let order = |list: &str| list.split("/brew/wap/positions/").skip(1).map(|s| s.split('"').next().unwrap().to_owned()).collect::<Vec<_>>();
     let (_, menu) = get(&state, &c, "", &me()).await;
-    assert!(menu.contains(">Stationen</a> 2<br>") && menu.contains(">Funkgeräte</a> 2<br>") && menu.contains(">Positionen</a> 3<br>"), "{menu}");
+    assert!(menu.contains(">Stationen</a> 2 &gt;<br>") && menu.contains(">Funkgeräte</a> 2 &gt;<br>") && menu.contains(">Positionen</a> 3 &gt;<br>"), "a number and an arrow where an entry opens a menu of its own: {menu}");
     let (_, list) = get(&state, &c, "positions", &me()).await;
     assert_eq!(order(&list), ["2320975", "2320973", "2320972"], "{list}");
     assert!(list.contains("<body>Positionen 3<br>") && list.contains(">2320975</a> 1,2 km O<br>") && list.contains(">2320972</a> 1 min, (du)<br>"), "{list}");
@@ -628,19 +628,19 @@ async fn the_menu_comes_in_colours_or_with_symbols() {
     c.look = Look::Colours;
     let (status, is_ready, style, body) = dressed(&state, &c, "", &who).await;
     assert!(status == 200 && is_ready, "{body}");
-    let band = format!("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/{}.png\"/> Brew-Server</div>", wap_look::MENU_ICON);
-    assert!(body.starts_with(&format!("{band}<p><b>1</b> <a accesskey=\"1\" href=\"/brew/wap/stations\">Stationen</a> 2</p>")), "{body}");
-    assert!(body.contains("<b>3</b> <a accesskey=\"3\" href=\"/brew/wap/positions\">Positionen</a> 2</p>"), "{body}");
-    assert!(body.contains(">Netze</a> <b class=\"g\">2 an</b></p>") && body.contains(">Runde &lt;Montag&gt;</a></p>"), "{body}");
+    let band = format!("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/t/{}.png\"/> Brew-Server</div>", wap_look::MENU_ICON);
+    assert!(body.starts_with(&format!("{band}<p><b>1</b> <a accesskey=\"1\" href=\"/brew/wap/stations\">Stationen</a> 2 &gt;</p>")), "{body}");
+    assert!(body.contains("<b>3</b> <a accesskey=\"3\" href=\"/brew/wap/positions\">Positionen</a> 2 &gt;</p>"), "{body}");
+    assert!(body.contains(">Netze</a> &gt;</p>") && body.contains(">Runde &lt;Montag&gt;</a></p>"), "{body}");
     assert!(body.contains("<b>7</b> <a accesskey=\"7\" href=\"https://example.org/a?b=1&amp;c=2\">Wetter</a> (Web)</p>"), "{body}");
     assert!(body.ends_with("<b>8</b> <a accesskey=\"8\" href=\"/brew/wap/_en\">English</a></p>"), "the other language is the last entry: {body}");
-    assert!(style.starts_with(".t{background-color:") && style.contains(".g{background-color:") && !style.contains('<'), "{style}");
+    assert!(style.starts_with(".t{background-color:") && !style.contains(".g{") && !style.contains('<'), "{style}");
     state.networks.write().unwrap().enabled = false;
-    assert!(dressed(&state, &c, "", &who).await.3.contains(">Netze</a> aus</p>"));
+    assert!(dressed(&state, &c, "", &who).await.3.contains(">Netze</a> &gt;</p>"));
 
     c.look = Look::Icons;
     let (_, is_ready, style, body) = dressed(&state, &c, "", &who).await;
-    assert!(is_ready && body.starts_with(&format!("{band}<img alt=\"\" src=\"/brew/wap/_i/stations.png\"/> <a href=\"/brew/wap/stations\">Stationen</a> 2<br/>")), "{body}");
+    assert!(is_ready && body.starts_with(&format!("{band}<img alt=\"\" src=\"/brew/wap/_i/stations.png\"/> <a href=\"/brew/wap/stations\">Stationen</a> 2 &gt;<br/>")), "{body}");
     for (symbol, name) in [("radios", "Funkger&#228;te"), ("positions", "Positionen"), ("networks", "Netze"), ("pictures", "Bildtest"), ("page", "Runde &lt;Montag&gt;"), ("link", "Wetter"), ("language", "English")] {
         assert!(body.contains(&format!("<img alt=\"\" src=\"/brew/wap/_i/{symbol}.png\"/> <a href=\"")) && body.contains(&format!("\">{name}</a>")), "{symbol} {name}: {body}");
     }
@@ -648,11 +648,12 @@ async fn the_menu_comes_in_colours_or_with_symbols() {
 
     // In the other language the ways lead on in it, the symbols stay where they are.
     let (_, is_ready, _, body) = dressed(&state, &c, "_en", &who).await;
-    assert!(is_ready && body.contains("src=\"/brew/wap/_i/radios.png\"/> <a href=\"/brew/wap/_en/radios\">Radios</a> 2<br/>") && body.ends_with("href=\"/brew/wap/_de\">Deutsch</a><br/>"), "{body}");
+    assert!(is_ready && body.contains("src=\"/brew/wap/_i/radios.png\"/> <a href=\"/brew/wap/_en/radios\">Radios</a> 2 &gt;<br/>") && body.ends_with("href=\"/brew/wap/_de\">Deutsch</a><br/>"), "{body}");
 
     // Every symbol a page names is there, for every station.
-    for (name, png) in wap_look::ICON_FILES {
-        let r = render(&state, &c, "/brew/wap", &format!("_i/{name}.png"), &Asker::default()).await;
+    let symbols = wap_look::ICON_FILES.into_iter().map(|(name, png)| (format!("_i/{name}.png"), name, png));
+    for (path, name, png) in symbols.chain(wap_look::BAND_FILES.into_iter().map(|(name, png)| (format!("_i/t/{name}.png"), name, png))) {
+        let r = render(&state, &c, "/brew/wap", &path, &Asker::default()).await;
         assert_eq!((r.status().as_u16(), r.headers()[header::CONTENT_TYPE].to_str().unwrap()), (200, "image/png"), "{name}");
         assert_eq!(&axum::body::to_bytes(r.into_body(), 9999).await.unwrap()[..], png);
         assert!(png.len() <= PICTURE_MAX, "{name} fits into one answer of every station");
@@ -705,11 +706,11 @@ async fn lists_and_places_in_colours_have_names_and_keys() {
     let who = passing(wap_look::ROOM_PREVIEW);
 
     let (_, _, _, list) = dressed(&state, &c, "positions", &who).await;
-    assert!(list.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/positions.png\"/> Positionen 2</div><p><b>1</b> <a accesskey=\"1\" href=\"/brew/wap/positions/2320973\">OE1TST</a> 7 min, 9,4 km O</p>"), "{list}");
+    assert!(list.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/t/positions.png\"/> Positionen 2</div><p><b>1</b> <a accesskey=\"1\" href=\"/brew/wap/positions/2320973\">OE1TST</a> 7 min, 9,4 km O</p>"), "{list}");
     assert!(list.ends_with("<p><b>0</b> <a accesskey=\"0\" href=\"/brew/wap\">Zur&#252;ck</a></p>"), "key 0 leads back: {list}");
 
     let (_, _, style, one) = dressed(&state, &c, &way(&list, "OE1TST"), &who).await;
-    assert!(one.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/positions.png\"/> OE1TST <a href=\"/brew/wap/positions/2320972\">&gt;</a> 1/2</div><p>2320973</p>"), "{one}");
+    assert!(one.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/t/positions.png\"/> OE1TST <a href=\"/brew/wap/positions/2320972\">&gt;</a> 1/2</div><p>2320973</p>"), "{one}");
     for field in ["<div class=\"o\">Entfernung</div><p>9,4 km O</p>", "<div class=\"o\">Zeit</div><p>", "<div class=\"o\">Alter</div><p>7 min</p>", "<div class=\"o\">Locator</div><p>JN88ge</p>", "<div class=\"o\">Breite / L&#228;nge</div><p>48.20820 N<br/>16.50000 O</p>"] {
         assert!(one.contains(field), "{field} in {one}");
     }
@@ -756,7 +757,7 @@ async fn a_network_is_switched_from_a_page_in_colours() {
 
     let (_, _, _, menu) = dressed(&state, &c, "", &who).await;
     let (_, is_ready, style, list) = dressed(&state, &c, &way(&menu, "Netze"), &who).await;
-    assert!(is_ready && list.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/networks.png\"/> Netze</div><p><b>1</b> <a accesskey=\"1\" href=\"/brew/wap/net/1?"), "{list}");
+    assert!(is_ready && list.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/t/networks.png\"/> Netze</div><p><b>1</b> <a accesskey=\"1\" href=\"/brew/wap/net/1?"), "{list}");
     assert!(list.contains("\">Tetra &lt;Pack&gt;</a> <b class=\"g\">an</b></p>") && list.contains("\">Beta</a> <b class=\"g\">an</b></p>") && style.contains(".g{"), "{list}");
     assert_eq!(list.matches('?').count(), 3, "every address is new: {list}");
     let (_, _, _, page) = dressed(&state, &c, &way(&list, "Tetra &lt;Pack&gt;"), &who).await;
@@ -787,7 +788,7 @@ async fn a_map_in_a_look_has_its_strips_below_the_zooms() {
     for (look, room) in [(Look::Colours, wap_look::ROOM_PREVIEW), (Look::Icons, wap_look::ROOM_PREVIEW), (Look::Colours, wap_look::ROOM_MIN)] {
         c.look = look;
         let (_, is_ready, style, body) = dressed(&state, &c, "positions/2320973/map", &passing(room)).await;
-        assert!(is_ready && body.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/map.png\"/> OE1TST 2320973</div>"), "{body}");
+        assert!(is_ready && body.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/t/map.png\"/> OE1TST 2320973</div>"), "{body}");
         assert!(body.contains(">Weit <a href=\"/brew/wap/positions/2320973/mid\">Mittel</a> <a href=\"/brew/wap/positions/2320973/near\">Nah</a><"), "{body}");
         assert_eq!(body.matches("<img alt=\"\" src=\"/brew/wap/positions/map-").count(), strips, "all strips on one page: {body}");
         assert!(body.contains("&#169; OpenStreetMap") && body.contains("href=\"/brew/wap/positions/2320973\">Zur&#252;ck</a>") && !body.contains("Men&#252;"), "{body}");
@@ -824,7 +825,7 @@ async fn the_style_test_shows_what_a_radio_draws() {
         for (path, name) in [("pics", "Bildtest"), ("pics/width", "Breite"), ("pics/strips", "Karte in Streifen"), ("pics/style/key", "Stiltest")] {
             let (_, is_ready, _, body) = dressed(&state, &c, path, &passing(wap_look::ROOM_PREVIEW)).await;
             assert_eq!(is_ready, look != Look::Text, "{path}");
-            assert!(!is_ready || body.starts_with(&format!("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/pictures.png\"/> {name}</div>")), "{path}: {body}");
+            assert!(!is_ready || body.starts_with(&format!("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/t/pictures.png\"/> {name}</div>")), "{path}: {body}");
         }
     }
     // A station that passes on text says so, and the test keeps the right of the picture test.
@@ -851,7 +852,7 @@ async fn a_station_names_its_room_with_the_request() {
 
     let page = ask("X-Brew-Wap-Room: 1324\r\n").await;
     assert!(page.starts_with("HTTP/1.1 200") && page.to_ascii_lowercase().contains("\r\nx-brew-wap-page: ready\r\n"), "{page}");
-    assert!(page.contains("<style>.t{") && page.contains("<body><div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/stations.png\"/> Stations 2</div><p><b>1</b> "), "{page}");
+    assert!(page.contains("<style>.t{") && page.contains("<body><div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/t/stations.png\"/> Stations 2</div><p><b>1</b> "), "{page}");
     for old in ["", "X-Brew-Wap-Room: 899\r\n", "X-Brew-Wap-Room: lots\r\n", "X-Brew-Wap-Room: -5\r\n"] {
         let page = ask(old).await;
         assert!(page.starts_with("HTTP/1.1 200") && !page.to_ascii_lowercase().contains("x-brew-wap-page") && page.contains("<body>Stations 2<br><a href="), "{old}: {page}");
@@ -925,7 +926,7 @@ async fn an_own_picture_has_its_place_in_every_look() {
         let strips = crate::wap_picture::Picture::kept(&text).unwrap().strips().unwrap().len();
         let (status, is_ready, _, body) = dressed(&state, &c, "mast", &passing(wap_look::ROOM_PREVIEW)).await;
         assert!(status == 200 && is_ready, "{look:?}: {body}");
-        assert!(body.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/pictures.png\"/> Sendemast</div>"), "{look:?}: {body}");
+        assert!(body.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/t/pictures.png\"/> Sendemast</div>"), "{look:?}: {body}");
         assert_eq!(body.matches("<img alt=\"\" src=\"/brew/wap/mast/").count(), strips, "{look:?}: {body}");
         let (_, _, _, menu) = dressed(&state, &c, "", &passing(wap_look::ROOM_PREVIEW)).await;
         assert!(menu.contains("href=\"/brew/wap/mast\">Sendemast</a>"), "{look:?}: {menu}");

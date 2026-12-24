@@ -45,8 +45,9 @@ are written to the config file.
 | Picture | a photo, a logo or a drawing that you upload, made small enough for a radio (see *Own pictures*); needs Bost FlowStation v0.8.23 or newer |
 | Link | another web site; the station loads it without the Brew login |
 
-Behind an entry the menu shows how many there are (stations, radios, positions,
-networks switched on) and marks a link to another web site with *(Web)*. A list
+Behind an entry the menu shows how many there are (stations, radios,
+positions) and an arrow where the entry opens a menu of its own, and it marks a
+link to another web site with *(Web)*. A list
 starts with its name and the number of its entries, a single page says where it
 is in the list (*2 of 3*).
 

@@ -15,8 +15,8 @@ Version 2.0.15 (WAP: map below a position) changes:
   choose the other language; the server keeps it. Standard names in the menu are
   translated too.
 - **Clearer pages on the radio:** the menu shows how many stations, radios and
-  positions there are, how many networks are switched on, and which entry opens
-  a web site. A list starts with its name and the number of its entries.
+  positions there are, an arrow behind an entry that opens a menu of its own,
+  and which entry opens a web site. A list starts with its name and the number of its entries.
   Positions come nearest first with their distance, the asking radio last. A
   single page says where it is in the list (2 of 3) and shows the distance
   first; the date has no year while it is this year's, latitude and longitude

@@ -37,6 +37,10 @@ const SPARE: usize = 16;
 const ENTRIES_MAX: usize = 9;
 /// First part of the address of the symbols, below the menu.
 pub const ICONS: &str = "_i";
+/// Below [`ICONS`]: the symbols of the titles.
+pub const BAND_ICONS: &str = "t";
+/// The colour of the title band.
+const BAND: &str = "#9cf";
 /// In the title band of the menu.
 pub const MENU_ICON: &str = "stations";
 
@@ -52,6 +56,20 @@ pub const ICON_FILES: [(&str, &[u8]); 10] = [
     ("language", include_bytes!("../assets/wap/icons/language.png")),
     ("map", include_bytes!("../assets/wap/icons/map.png")),
     ("back", include_bytes!("../assets/wap/icons/back.png")),
+];
+
+/// The same symbols on the colour of the title band, for the titles: a radio draws a symbol with its own background.
+pub const BAND_FILES: [(&str, &[u8]); 10] = [
+    ("stations", include_bytes!("../assets/wap/icons/band/stations.png")),
+    ("radios", include_bytes!("../assets/wap/icons/band/radios.png")),
+    ("positions", include_bytes!("../assets/wap/icons/band/positions.png")),
+    ("networks", include_bytes!("../assets/wap/icons/band/networks.png")),
+    ("pictures", include_bytes!("../assets/wap/icons/band/pictures.png")),
+    ("page", include_bytes!("../assets/wap/icons/band/page.png")),
+    ("link", include_bytes!("../assets/wap/icons/band/link.png")),
+    ("language", include_bytes!("../assets/wap/icons/band/language.png")),
+    ("map", include_bytes!("../assets/wap/icons/band/map.png")),
+    ("back", include_bytes!("../assets/wap/icons/band/back.png")),
 ];
 
 /// `look` in `[wap]`: `text`, `colours` (title band, lines, number keys on yellow) or `icons` (title band, a symbol in front of each entry).
@@ -131,7 +149,7 @@ struct Rules { lines: bool, shade: bool, keys: bool, on: bool }
 
 impl Rules {
     fn sheet(&self) -> String {
-        let mut css = String::from(".t{background-color:#9cf;border-bottom:2px solid #249;padding:1px 2px}");
+        let mut css = format!(".t{{background-color:{BAND};border-bottom:2px solid #249;padding:1px 2px}}");
         for (used, rule) in [
             (self.lines, "p{margin:0;border-bottom:1px solid #99b}"),
             (self.shade, ".o{background-color:#def}"),
@@ -161,6 +179,9 @@ impl Dress {
         if name.is_empty() { String::new() } else { format!("<img alt=\"\" src=\"{}/{ICONS}/{name}.png\"/> ", esc(&self.menu)) }
     }
 
+    /// The symbol of a title, on the colour of its band.
+    fn band_icon(&self, name: &str) -> String { self.icon(name).replacen(&format!("/{ICONS}/"), &format!("/{ICONS}/{BAND_ICONS}/"), 1) }
+
     fn link(to: &str, name: &str, attributes: &str) -> String { format!("<a{attributes} href=\"{}\">{}</a>", esc(to), asc(name)) }
 
     /// A line of the page. In `colours` it has a rule below it, and every second one is shaded.
@@ -179,7 +200,7 @@ impl Dress {
             Row::Title { name, more, icon, before, after } => {
                 let way = |to: &Option<String>, sign: &str| to.as_ref().map(|to| format!("<a href=\"{}\">{sign}</a>", esc(to)));
                 let parts = [way(before, "&lt;"), Some(asc(name)), way(after, "&gt;"), Some(asc(more)).filter(|m| !m.is_empty())];
-                format!("<div class=\"t\">{}{}</div>", self.icon(icon), parts.into_iter().flatten().collect::<Vec<_>>().join(" "))
+                format!("<div class=\"t\">{}{}</div>", self.band_icon(icon), parts.into_iter().flatten().collect::<Vec<_>>().join(" "))
             }
             Row::Entry { to, name, more, on, .. } if colours => {
                 let (number, attributes) = match pen.key {
@@ -307,7 +328,7 @@ mod tests {
     #[test]
     fn colours_number_the_entries_and_icons_draw_them() {
         let (style, body) = dress(Look::Colours, ROOM_PREVIEW).page(&list(3)).unwrap();
-        assert!(body.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/stations.png\"/> Stationen 3</div>"), "{body}");
+        assert!(body.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/t/stations.png\"/> Stationen 3</div>"), "the symbol of a title is the one on the colour of the band: {body}");
         assert!(body.contains("<p><b>1</b> <a accesskey=\"1\" href=\"/brew/wap/list/1\">Station 1</a> 1 km</p>"), "{body}");
         assert!(body.contains("<p class=\"o\"><b>2</b> <a accesskey=\"2\" href=\"/brew/wap/list/2\">Station 2</a> 2 km</p>"), "every second line is shaded: {body}");
         assert!(body.ends_with("<b>0</b> <a accesskey=\"0\" href=\"/brew/wap\">Zur&#252;ck</a></p>"), "{body}");
@@ -400,9 +421,23 @@ mod tests {
 
     #[test]
     fn symbols_are_small_pictures() {
-        for (name, png) in ICON_FILES {
+        for (name, png) in ICON_FILES.into_iter().chain(BAND_FILES) {
             assert!(png.starts_with(b"\x89PNG") && png.len() <= 300, "{name}: {} octets", png.len());
             assert!(name.bytes().all(|b| b.is_ascii_lowercase()), "{name}");
         }
+    }
+
+    /// A radio draws a symbol with its own background: in a title that is the colour of the band.
+    #[test]
+    fn symbols_of_the_titles_stand_on_the_colour_of_the_band() {
+        let band: Vec<u8> = BAND[1..].chars().map(|c| c.to_digit(16).unwrap() as u8 * 17).collect();
+        assert!(Rules::default().sheet().starts_with(&format!(".t{{background-color:{BAND};")));
+        for ((name, _), (band_name, png)) in ICON_FILES.into_iter().zip(BAND_FILES) {
+            assert_eq!(name, band_name, "every symbol has one for the titles");
+            let (width, height, pixels) = crate::wap_picture::tests::pixels(png);
+            assert_eq!((width, height), (16, 16), "{name}");
+            for corner in [0, 15, 240, 255] { assert_eq!(pixels[corner][..], band[..], "{name}"); }
+        }
+        assert_eq!(ICON_FILES.len(), BAND_FILES.len());
     }
 }

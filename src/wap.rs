@@ -701,18 +701,17 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
                 Kind::Networks => format!("{base}/{}?{}", i.id, stamp()),
                 _ => format!("{base}/{}", i.id),
             };
-            // What is behind the entry: how many, or that it leaves the server
+            // What is behind the entry: how many and an arrow where it opens a menu of its own, or that it leaves the server
             let more = match i.kind {
-                Kind::Stations => stations(state).await.len().to_string(),
-                Kind::Radios => radios(state).await.len().to_string(),
-                Kind::Positions => positions(state).await.len().to_string(),
-                Kind::Networks => networks_on(state, t),
+                Kind::Stations => format!("{} >", stations(state).await.len()),
+                Kind::Radios => format!("{} >", radios(state).await.len()),
+                Kind::Positions => format!("{} >", positions(state).await.len()),
+                Kind::Networks => ">".to_owned(),
                 Kind::Link => format!("({})", t.web),
                 Kind::Page | Kind::Pictures | Kind::Picture => String::new(),
             };
-            let _ = write!(out, "<a href=\"{}\">{}</a>{}{}<br>", esc(&to), esc(i.name(language)), if more.is_empty() { "" } else { " " }, more);
-            let on = (i.kind == Kind::Networks && !more.is_empty()).then(|| more != t.off);
-            rows.push(Row::Entry { to, name: i.name(language).into(), more, icon: icon(i.kind), on });
+            let _ = write!(out, "<a href=\"{}\">{}</a>{}{}<br>", esc(&to), esc(i.name(language)), if more.is_empty() { "" } else { " " }, esc(&more));
+            rows.push(Row::Entry { to, name: i.name(language).into(), more, icon: icon(i.kind), on: None });
         }
         let other = language.other();
         let _ = write!(out, "<a href=\"{all}/{}\">{}</a><br>", other.part(), other.name());
@@ -725,8 +724,13 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
     let back = |status, text: &str| page(status, &cfg.title, &format!("{}<br><a href=\"{base}\">{}</a>", esc(text), t.menu));
     // The symbols of the looks are open to every station.
     if id == wap_look::ICONS {
+        // Those of the titles are below `t/`.
         let file = rest.unwrap_or_default().strip_suffix(".png");
-        return match wap_look::ICON_FILES.iter().find(|(name, _)| file == Some(*name)) {
+        let (files, file) = match file.and_then(|f| f.strip_prefix(wap_look::BAND_ICONS)).and_then(|f| f.strip_prefix('/')) {
+            Some(file) => (&wap_look::BAND_FILES, Some(file)),
+            None => (&wap_look::ICON_FILES, file),
+        };
+        return match files.iter().find(|(name, _)| file == Some(*name)) {
             Some((_, png)) => (StatusCode::OK, [(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "no-store")], *png).into_response(),
             None => back(StatusCode::NOT_FOUND, t.missing),
         };
@@ -1059,18 +1063,6 @@ async fn positions_for(state: &Arc<AppState>, asker: &Asker) -> (Vec<crate::tele
         all.sort_by(|a, b| { let (a, b) = (key(a), key(b)); (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)) });
     }
     (all, own)
-}
-
-/// For the menu: how many networks of Multi Network are switched on.
-fn networks_on(state: &AppState, t: &Texts) -> String {
-    let Ok(cfg) = state.networks.read().map(|c| c.clone()) else { return String::new() };
-    let slots = state.netlinks.slots(&cfg);
-    let listed = || cfg.networks.iter().filter(|n| slots.contains_key(&n.name));
-    match (listed().count(), cfg.enabled) {
-        (0, _) => String::new(),
-        (_, false) => t.off.to_owned(),
-        _ => format!("{} {}", listed().filter(|n| n.enabled).count(), t.on),
-    }
 }
 
 /// Where the asking radio is itself, when it has sent a position.

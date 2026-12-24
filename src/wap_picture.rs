@@ -335,7 +335,7 @@ pub(crate) mod tests {
     }
 
     /// The pixels of a PNG.
-    fn pixels(png: &[u8]) -> (usize, usize, Vec<Rgb>) {
+    pub(crate) fn pixels(png: &[u8]) -> (usize, usize, Vec<Rgb>) {
         let mut d = png::Decoder::new(Cursor::new(png));
         d.set_transformations(png::Transformations::normalize_to_color8());
         let mut r = d.read_info().unwrap();
