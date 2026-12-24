@@ -24,8 +24,8 @@
 //! page for a moment.
 //!
 //! The pages come in a look ([`crate::wap_look`]): as text, which every station
-//! can pass on, or built for the browser of a radio with colours or symbols, for
-//! a station that passes such a page on as it is.
+//! can pass on, or built for the browser of a radio with colours and number keys,
+//! for a station that passes such a page on as it is.
 //!
 //! Switching a network needs a listed ISSI, a question that is answered with
 //! *Yes*, and works once per question: a page that a station or a radio loads
@@ -58,7 +58,7 @@ const ASK_FOR: Duration = Duration::from_secs(300);
 
 /// `[wap]`. `language`: of the pages, `en` or `de`; a radio can choose the other one. `timezone`: of the times on them, empty = UTC.
 /// `map`: a map below the place of a radio or a station, loaded from OpenStreetMap. `map_look`: `black-white`, `grey`, `colours-4` or `colours-8`.
-/// `look`: of the pages, `text`, `colours` or `icons`; the last two only through a station that passes them on.
+/// `look`: of the pages, `colours` or `text`; colours only through a station that passes them on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WapConfig {
@@ -494,7 +494,7 @@ fn ready(title: &str, style: &str, body: &str) -> Response {
     (StatusCode::OK, headers, html).into_response()
 }
 
-/// The symbol of an entry of the menu and of what is in its list.
+/// The symbol in the title of the page of an entry of the menu.
 fn icon(kind: Kind) -> &'static str {
     match kind {
         Kind::Stations => "stations", Kind::Radios => "radios", Kind::Positions => "positions", Kind::Networks => "networks",
@@ -551,7 +551,7 @@ const ZOOMS: [(&str, u8); 3] = [("map", crate::wap_map::WIDE), ("mid", crate::wa
 const NAME_MAX: usize = 20;
 
 /// The lines of a page, with the way back to its list (`back`, below the menu) and to the menu. `out` is the page in
-/// the look `text`, `rows` is what the other looks are made of; `icon` belongs to the entries that follow.
+/// the look `text`, `rows` is what the look for a radio is made of; `icon` is the symbol in the titles that follow.
 struct Lines<'a> { base: &'a str, id: &'a str, t: &'static Texts, back: Option<&'a str>, out: String, rows: Vec<Row>, dress: &'a Dress, icon: &'static str }
 
 impl Lines<'_> {
@@ -560,17 +560,17 @@ impl Lines<'_> {
     /// A value that only a look with room for it shows with its name.
     fn value(&mut self, label: &str, value: &str) {
         self.plain(value);
-        self.rows.push(Row::Field { label: label.into(), value: vec![value.into()], plain: vec![value.into()] });
+        self.rows.push(Row::Field { label: label.into(), value: vec![value.into()] });
     }
     /// A value that every look shows with its name.
     fn field(&mut self, label: &str, value: &str) {
         let line = format!("{label}: {value}");
         self.plain(&line);
-        self.rows.push(Row::Field { label: label.into(), value: vec![value.into()], plain: vec![line] });
+        self.rows.push(Row::Field { label: label.into(), value: vec![value.into()] });
     }
     fn link(&mut self, path: &str, name: &str, more: &str) {
         let _ = write!(self.out, "<a href=\"{}/{path}\">{}</a>{}{}<br>", self.base, esc(name), if more.is_empty() { "" } else { " " }, esc(more));
-        self.rows.push(Row::Entry { to: format!("{}/{path}", self.base), name: name.into(), more: more.into(), icon: self.icon, on: None });
+        self.rows.push(Row::Entry { to: format!("{}/{path}", self.base), name: name.into(), more: more.into(), on: None });
     }
     /// The name of a page without a list, where a look has a place for it.
     fn title(&mut self, name: &str) { self.rows.push(Row::Title { name: name.into(), more: String::new(), icon: self.icon, before: None, after: None }); }
@@ -604,7 +604,7 @@ impl Lines<'_> {
         let way = self.t.way(own, at);
         let line = format!("{way} {}", self.t.from_you);
         self.plain(&line);
-        self.rows.push(Row::Field { label: self.t.distance.into(), value: vec![way], plain: vec![line] });
+        self.rows.push(Row::Field { label: self.t.distance.into(), value: vec![way] });
     }
     /// A picture of this entry. A station passes on what fits into one answer.
     fn picture(&mut self, name: &str, file: &str) {
@@ -618,8 +618,8 @@ impl Lines<'_> {
         let side = |value: f64, plus: usize, minus: usize| format!("{:.5} {}", value.abs(), p[if value < 0.0 { minus } else { plus }]);
         let [locator, lat, lon] = [locator(lat, lon), side(lat, 0, 4), side(lon, 2, 6)];
         for s in [&locator, &lat, &lon] { self.plain(s); }
-        self.rows.push(Row::Field { label: "Locator".into(), value: vec![locator.clone()], plain: vec![locator] });
-        self.rows.push(Row::Field { label: self.t.latlon.into(), value: vec![lat.clone(), lon.clone()], plain: vec![lat, lon] });
+        self.rows.push(Row::Field { label: "Locator".into(), value: vec![locator] });
+        self.rows.push(Row::Field { label: self.t.latlon.into(), value: vec![lat, lon] });
     }
     /// The page with the map of a place at zoom `z`, and the ways to the other zooms. These are
     /// above the map: what does not fit on one page of a station goes to a second one.
@@ -711,26 +711,21 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
                 Kind::Page | Kind::Pictures | Kind::Picture => String::new(),
             };
             let _ = write!(out, "<a href=\"{}\">{}</a>{}{}<br>", esc(&to), esc(i.name(language)), if more.is_empty() { "" } else { " " }, esc(&more));
-            rows.push(Row::Entry { to, name: i.name(language).into(), more, icon: icon(i.kind), on: None });
+            rows.push(Row::Entry { to, name: i.name(language).into(), more, on: None });
         }
         let other = language.other();
         let _ = write!(out, "<a href=\"{all}/{}\">{}</a><br>", other.part(), other.name());
-        rows.push(Row::Entry { to: format!("{all}/{}", other.part()), name: other.name().into(), more: String::new(), icon: "language", on: None });
+        rows.push(Row::Entry { to: format!("{all}/{}", other.part()), name: other.name().into(), more: String::new(), on: None });
         return match dress.page(&rows) {
             Some((style, body)) => ready(&cfg.title, &style, &body),
             None => page(StatusCode::OK, &cfg.title, &out),
         };
     }
     let back = |status, text: &str| page(status, &cfg.title, &format!("{}<br><a href=\"{base}\">{}</a>", esc(text), t.menu));
-    // The symbols of the looks are open to every station.
+    // The symbols of the titles are open to every station.
     if id == wap_look::ICONS {
-        // Those of the titles are below `t/`.
-        let file = rest.unwrap_or_default().strip_suffix(".png");
-        let (files, file) = match file.and_then(|f| f.strip_prefix(wap_look::BAND_ICONS)).and_then(|f| f.strip_prefix('/')) {
-            Some(file) => (&wap_look::BAND_FILES, Some(file)),
-            None => (&wap_look::ICON_FILES, file),
-        };
-        return match files.iter().find(|(name, _)| file == Some(*name)) {
+        let file = rest.and_then(|f| f.strip_prefix(wap_look::BAND_ICONS)).and_then(|f| f.strip_prefix('/')).and_then(|f| f.strip_suffix(".png"));
+        return match wap_look::BAND_FILES.iter().find(|(name, _)| file == Some(*name)) {
             Some((_, png)) => (StatusCode::OK, [(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "no-store")], *png).into_response(),
             None => back(StatusCode::NOT_FOUND, t.missing),
         };
@@ -851,10 +846,10 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
             l.link(&format!("{id}/style"), t.style, "");
             l.done(title)
         }
-        // What the browser of the radio draws of a style sheet: in every look, for a station that passes it on.
+        // What the browser of the radio draws of a style sheet: in both looks, for a station that passes it on.
         (Kind::Pictures, Some("style" | "style/2")) => {
             let second = rest == Some("style/2");
-            let symbol = format!("{all}/{}/stations.png", wap_look::ICONS);
+            let symbol = format!("{all}/{}/{}/stations.png", wap_look::ICONS, wap_look::BAND_ICONS);
             let (style, body) = style_test(t, second, &format!("{base}/{id}/style"), &symbol, &format!("{base}/{id}"));
             if asker.room < wap_look::wire(&style) + wap_look::wire(&body) { l.title(t.style); l.text(t.text_only); return l.done(title); }
             ready(title, &style, &body)
@@ -943,7 +938,7 @@ async fn networks(state: &Arc<AppState>, menu: &str, item: &WapItem, base: &str,
     let now = stamp();
     let to = |path: &str| format!("{base}/{path}?{now}");
     let link = |path: &str, name: &str| format!("<a href=\"{}\">{}</a><br>", to(path), esc(name));
-    let entry = |path: &str, name: &str, more: &str, on| Row::Entry { to: to(path), name: name.into(), more: more.into(), icon: "networks", on };
+    let entry = |path: &str, name: &str, more: &str, on| Row::Entry { to: to(path), name: name.into(), more: more.into(), on };
     let title = |name: &str, more: String, before, after| Row::Title { name: name.into(), more, icon: "networks", before, after };
     let dress = Dress { query: format!("?{now}"), ..dress.clone() };
     let done = |status, mut out: String, mut rows: Vec<Row>| {
@@ -1023,7 +1018,7 @@ async fn networks(state: &Arc<AppState>, menu: &str, item: &WapItem, base: &str,
             let mut status = word(on).to_owned();
             if on && cfg.enabled { let _ = write!(status, ", {}", if crate::netlink::connected(state).contains(network) { t.up } else { t.down }); }
             let _ = write!(out, "{}: {status}<br>", t.status);
-            rows.push(Row::Field { label: t.status.into(), value: vec![status.clone()], plain: vec![format!("{}: {status}", t.status)] });
+            rows.push(Row::Field { label: t.status.into(), value: vec![status] });
             if !cfg.enabled { let _ = write!(out, "{}<br>", t.all_off); rows.push(Row::text(t.all_off)); }
             for (path, on) in [("on", true), ("off", false)] {
                 let mut w = word(on).to_owned();

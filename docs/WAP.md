@@ -120,28 +120,29 @@ radio must draw PNG pictures; the picture test shows that.
 
 | Look | `look` | What the radio gets |
 | --- | --- | --- |
-| Text (default) | `text` | text, links and small pictures; every station passes that on |
-| Colours and number keys | `colours` | a light blue title band with a symbol, a line below each entry, every second one shaded; the keys 1 to 9 open the entries and 0 leads back, each key on yellow; values stand below their name on a shaded band; what is switched on stands on green |
-| Symbols | `icons` | the title band and a small symbol in front of each entry, the lines as in *Text* |
+| Colours and number keys (default) | `colours` | a light blue title band with a symbol, a line below each entry, every second one shaded; the keys 1 to 9 open the entries and 0 leads back, each key on yellow; values stand below their name on a shaded band; what is switched on stands on green |
+| Text only | `text` | text, links and small pictures; every station passes that on |
 
-*Colours* and *Symbols* are pages built for the browser of a radio: XHTML with a
-style sheet. A station passes such a page on as it is when it runs Bost
-FlowStation v0.8.23 or newer and the radio takes answers that are large enough.
-Every other station gets *Text*, so nothing changes there.
+*Colours* is a page built for the browser of a radio: XHTML with a style sheet.
+A station passes such a page on as it is when it runs Bost FlowStation v0.8.23
+or newer and the radio takes answers that are large enough. Every other station
+gets *Text*, so nothing changes there.
 
-- They take longer on air. Such a page has up to about 1400 octets instead of
-  545, and each symbol is a request of its own the first time a radio shows it.
+- It takes longer on air. Such a page has up to about 1400 octets instead of
+  545, and the symbol of a title is a request of its own the first time a radio
+  shows it.
 - What a radio draws of a style sheet is up to its browser. *Style test* at the
   end of the picture test shows it in 14 numbered lines, whatever the look is. A
-  photo of the display tells which look fits the radio.
-- Both looks keep to what a Motorola MTP6650 draws (UP.Browser 6.3, style test
+  photo of the display tells whether the look fits the radio. If it does not,
+  choose *Text only*.
+- The look keeps to what a Motorola MTP6650 draws (UP.Browser 6.3, style test
   of 24 December 2026): the background of a line and of a number key, borders,
   symbols and the number keys themselves. That browser leaves the colour, the
   weight and the size of the text as they are, floats nothing and draws no
   background behind a link. So all text is dark on a light background.
 - A page that is longer than one answer comes in parts, with `<` and `>` between
-  them. In *Colours* a part has at most nine entries, one for each number key.
-- Own pages and links to web sites stay as they are in every look.
+  them. A part has at most nine entries, one for each number key.
+- Own pages and links to web sites stay as they are in both looks.
 - The preview on the dashboard shows the chosen look.
 
 How a station asks for such a page: it names the octets it has for the style
@@ -193,7 +194,7 @@ language = "en"               # of the pages: en or de; a radio can choose the o
 timezone = "Europe/Vienna"    # of the times on them; without it UTC
 map = true                    # map below a place, from OpenStreetMap
 map_look = "grey"             # black-white, grey, colours-4 or colours-8
-look = "text"                 # of the pages: text, colours or icons
+look = "colours"              # of the pages: colours or text
 
 [[wap.items]]
 id = "positions"              # address: /brew/wap/positions

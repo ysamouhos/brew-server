@@ -38,7 +38,8 @@ async fn network_at(file: std::path::PathBuf) -> Arc<AppState> {
     state
 }
 
-fn cfg() -> WapConfig { WapConfig { language: Language::De, ..Default::default() } }
+/// The pages in German and as text: a test of the look for a radio sets it.
+fn cfg() -> WapConfig { WapConfig { language: Language::De, look: Look::Text, ..Default::default() } }
 fn me() -> Asker { Asker { issis: vec![ME], ..Default::default() } }
 
 async fn get(state: &Arc<AppState>, cfg: &WapConfig, path: &str, who: &Asker) -> (u16, String) {
@@ -585,8 +586,10 @@ fn every_kind(state: &AppState) -> WapConfig {
 #[test]
 fn the_look_of_the_pages_has_a_name_in_the_config() {
     let read = |s: &str| toml::from_str::<WapConfig>(s).map(|c| c.look);
-    assert_eq!(read("").unwrap(), Look::Text, "a section written before there were looks");
-    for (name, look) in [("text", Look::Text), ("colours", Look::Colours), ("icons", Look::Icons)] {
+    assert_eq!(read("").unwrap(), Look::Colours, "a section written before there were looks");
+    assert_eq!(WapConfig::default().look, Look::Colours);
+    assert_eq!(read("look = \"icons\"").unwrap(), Look::Colours, "a look of an earlier version");
+    for (name, look) in [("text", Look::Text), ("colours", Look::Colours)] {
         assert_eq!(read(&format!("look = \"{name}\"")).unwrap(), look);
         assert_eq!(serde_json::to_value(look).unwrap(), name);
         let c = WapConfig { look, ..cfg() };
@@ -597,22 +600,21 @@ fn the_look_of_the_pages_has_a_name_in_the_config() {
 
 /// A station that names no room, as every station before the looks, gets the same octets whatever the look is.
 #[tokio::test]
-async fn a_station_that_passes_on_text_gets_text_in_every_look() {
+async fn a_station_that_passes_on_text_gets_text_in_both_looks() {
     let state = network().await;
     let mut text = every_kind(&state);
     text.map = false;
     let pages = ["", "stations", "stations/100001", "radios", "radios/2320973", "positions", "positions/2320973", "pics", "pics/width", "pics/style/key", "runde", "nothing", "_en"];
-    for look in [Look::Colours, Look::Icons] {
-        let c = WapConfig { look, ..text.clone() };
-        for path in pages {
-            // Too little room is no room.
-            for who in [me(), passing(wap_look::ROOM_MIN - 1)] {
-                let (status, is_ready, ..) = dressed(&state, &c, path, &who).await;
-                assert!(!is_ready, "{look:?} {path}");
-                let (as_text, in_look) = (get(&state, &text, path, &me()).await, get(&state, &c, path, &who).await);
-                let stampless = |s: &str| s.split("?").map(|p| p.trim_start_matches(|c: char| c.is_ascii_hexdigit())).collect::<String>();
-                assert_eq!((status, stampless(&in_look.1)), (as_text.0, stampless(&as_text.1)), "{look:?} {path}");
-            }
+    let look = Look::Colours;
+    let c = WapConfig { look, ..text.clone() };
+    for path in pages {
+        // Too little room is no room.
+        for who in [me(), passing(wap_look::ROOM_MIN - 1)] {
+            let (status, is_ready, ..) = dressed(&state, &c, path, &who).await;
+            assert!(!is_ready, "{look:?} {path}");
+            let (as_text, in_look) = (get(&state, &text, path, &me()).await, get(&state, &c, path, &who).await);
+            let stampless = |s: &str| s.split("?").map(|p| p.trim_start_matches(|c: char| c.is_ascii_hexdigit())).collect::<String>();
+            assert_eq!((status, stampless(&in_look.1)), (as_text.0, stampless(&as_text.1)), "{look:?} {path}");
         }
     }
     // And a station with room gets text as long as that is the look.
@@ -620,7 +622,7 @@ async fn a_station_that_passes_on_text_gets_text_in_every_look() {
 }
 
 #[tokio::test]
-async fn the_menu_comes_in_colours_or_with_symbols() {
+async fn the_menu_comes_in_colours() {
     let state = network().await;
     let mut c = every_kind(&state);
     let who = passing(wap_look::ROOM_PREVIEW);
@@ -638,30 +640,23 @@ async fn the_menu_comes_in_colours_or_with_symbols() {
     state.networks.write().unwrap().enabled = false;
     assert!(dressed(&state, &c, "", &who).await.3.contains(">Netze</a> &gt;</p>"));
 
-    c.look = Look::Icons;
-    let (_, is_ready, style, body) = dressed(&state, &c, "", &who).await;
-    assert!(is_ready && body.starts_with(&format!("{band}<img alt=\"\" src=\"/brew/wap/_i/stations.png\"/> <a href=\"/brew/wap/stations\">Stationen</a> 2 &gt;<br/>")), "{body}");
-    for (symbol, name) in [("radios", "Funkger&#228;te"), ("positions", "Positionen"), ("networks", "Netze"), ("pictures", "Bildtest"), ("page", "Runde &lt;Montag&gt;"), ("link", "Wetter"), ("language", "English")] {
-        assert!(body.contains(&format!("<img alt=\"\" src=\"/brew/wap/_i/{symbol}.png\"/> <a href=\"")) && body.contains(&format!("\">{name}</a>")), "{symbol} {name}: {body}");
-    }
-    assert!(!body.contains("accesskey") && !style.contains("em{"), "{body}");
+    assert_eq!(body.matches("<img").count(), 1, "the only symbol is the one of the title: {body}");
 
-    // In the other language the ways lead on in it, the symbols stay where they are.
+    // In the other language the ways lead on in it, the symbol stays where it is.
     let (_, is_ready, _, body) = dressed(&state, &c, "_en", &who).await;
-    assert!(is_ready && body.contains("src=\"/brew/wap/_i/radios.png\"/> <a href=\"/brew/wap/_en/radios\">Radios</a> 2 &gt;<br/>") && body.ends_with("href=\"/brew/wap/_de\">Deutsch</a><br/>"), "{body}");
+    assert!(is_ready && body.starts_with(&band) && body.contains("href=\"/brew/wap/_en/radios\">Radios</a> 2 &gt;</p>") && body.ends_with("href=\"/brew/wap/_de\">Deutsch</a></p>"), "{body}");
 
-    // Every symbol a page names is there, for every station.
-    let symbols = wap_look::ICON_FILES.into_iter().map(|(name, png)| (format!("_i/{name}.png"), name, png));
-    for (path, name, png) in symbols.chain(wap_look::BAND_FILES.into_iter().map(|(name, png)| (format!("_i/t/{name}.png"), name, png))) {
+    // Every symbol a title names is there, for every station.
+    for (path, name, png) in wap_look::BAND_FILES.into_iter().map(|(name, png)| (format!("_i/t/{name}.png"), name, png)) {
         let r = render(&state, &c, "/brew/wap", &path, &Asker::default()).await;
         assert_eq!((r.status().as_u16(), r.headers()[header::CONTENT_TYPE].to_str().unwrap()), (200, "image/png"), "{name}");
         assert_eq!(&axum::body::to_bytes(r.into_body(), 9999).await.unwrap()[..], png);
         assert!(png.len() <= PICTURE_MAX, "{name} fits into one answer of every station");
     }
-    for gone in ["_i", "_i/nothing.png", "_i/stations", "_i/stations.png/x"] { assert_eq!(get(&state, &c, gone, &who).await.0, 404, "{gone}"); }
+    for gone in ["_i", "_i/t", "_i/stations.png", "_i/t/nothing.png", "_i/t/stations", "_i/t/stations.png/x", "_i/t/back.png"] { assert_eq!(get(&state, &c, gone, &who).await.0, 404, "{gone}"); }
 }
 
-/// Every page that can be reached from the menu, in both looks and for a short and a long answer.
+/// Every page that can be reached from the menu, for a short and a long answer.
 #[tokio::test]
 async fn every_page_of_a_look_fits_the_room_of_its_station() {
     let state = network().await;
@@ -669,31 +664,30 @@ async fn every_page_of_a_look_fits_the_room_of_its_station() {
     c.map = false;
     c.title = "Österreich Tetra-Runde Süd & Öst".into();
     state.issi_names.write().unwrap().insert(ME.to_string(), "Ä".repeat(30));
-    for look in [Look::Colours, Look::Icons] {
-        c.look = look;
-        for room in [wap_look::ROOM_MIN, wap_look::ROOM_PREVIEW] {
-            let who = passing(room);
-            let (mut open, mut seen, mut ready) = (vec![String::new()], std::collections::BTreeSet::new(), 0);
-            while let Some(path) = open.pop() {
-                if !seen.insert(path.clone()) { continue; }
-                let (status, is_ready, style, body) = dressed(&state, &c, &path, &who).await;
-                assert!(status == 200 || path == "web", "{look:?} {path}: {status}");
-                // The operator's own page and the link to the web are not the server's to dress.
-                assert_eq!(is_ready, !["web", "runde"].contains(&path.as_str()), "{look:?} {path}");
-                if !is_ready { continue; }
-                ready += 1;
-                assert!(style.len() + wap_look::wire(&body) <= room, "{look:?} {path}: {} octets for {room}", style.len() + wap_look::wire(&body));
-                assert!(body.is_ascii() && style.is_ascii(), "{look:?} {path}: {body}");
-                assert!(!body.contains("<br>") && body.matches("<img ").count() == body.matches("\"/>").count(), "XHTML: {look:?} {path}: {body}");
-                assert!(path.is_empty() || path.starts_with("pics/style") || body.contains("href=\"/brew/wap"), "{look:?} {path} leads nowhere: {body}");
-                for to in body.split("href=\"/brew/wap").skip(1).map(|p| p.split(['"', '?']).next().unwrap().trim_matches('/').to_owned()) {
-                    // Each answer makes a new question; one is enough.
-                    if to.contains("/yes/") || to.starts_with('_') { continue; }
-                    open.push(to);
-                }
+    let look = Look::Colours;
+    c.look = look;
+    for room in [wap_look::ROOM_MIN, wap_look::ROOM_PREVIEW] {
+        let who = passing(room);
+        let (mut open, mut seen, mut ready) = (vec![String::new()], std::collections::BTreeSet::new(), 0);
+        while let Some(path) = open.pop() {
+            if !seen.insert(path.clone()) { continue; }
+            let (status, is_ready, style, body) = dressed(&state, &c, &path, &who).await;
+            assert!(status == 200 || path == "web", "{look:?} {path}: {status}");
+            // The operator's own page and the link to the web are not the server's to dress.
+            assert_eq!(is_ready, !["web", "runde"].contains(&path.as_str()), "{look:?} {path}");
+            if !is_ready { continue; }
+            ready += 1;
+            assert!(style.len() + wap_look::wire(&body) <= room, "{look:?} {path}: {} octets for {room}", style.len() + wap_look::wire(&body));
+            assert!(body.is_ascii() && style.is_ascii(), "{look:?} {path}: {body}");
+            assert!(!body.contains("<br>") && body.matches("<img ").count() == body.matches("\"/>").count(), "XHTML: {look:?} {path}: {body}");
+            assert!(path.is_empty() || path.starts_with("pics/style") || body.contains("href=\"/brew/wap"), "{look:?} {path} leads nowhere: {body}");
+            for to in body.split("href=\"/brew/wap").skip(1).map(|p| p.split(['"', '?']).next().unwrap().trim_matches('/').to_owned()) {
+                // Each answer makes a new question; one is enough.
+                if to.contains("/yes/") || to.starts_with('_') { continue; }
+                open.push(to);
             }
-            assert!(ready >= 22 && seen.contains("net/1/off") && seen.contains("pics/style/2") && seen.contains(&format!("positions/{FRIEND}")), "{look:?} {room}: {seen:?}");
         }
+        assert!(ready >= 22 && seen.contains("net/1/off") && seen.contains("pics/style/2") && seen.contains(&format!("positions/{FRIEND}")), "{look:?} {room}: {seen:?}");
     }
 }
 
@@ -716,14 +710,6 @@ async fn lists_and_places_in_colours_have_names_and_keys() {
     }
     assert!(one.ends_with("<b>0</b> <a accesskey=\"0\" href=\"/brew/wap/positions\">Zur&#252;ck</a> | <a href=\"/brew/wap\">Men&#252;</a></p>"), "{one}");
     assert!(style.contains(".o{background-color:") && !style.replace("background-color:", "").contains("color:"), "{style}");
-
-    // With symbols the lines are those of the text.
-    c.look = Look::Icons;
-    let (_, _, _, one) = dressed(&state, &c, &format!("positions/{FRIEND}"), &who).await;
-    assert!(one.contains("</div>2320973<br/>9,4 km O von dir<br/>") && one.contains("Alter: 7 min<br/>JN88ge<br/>48.20820 N<br/>16.50000 O<br/>"), "{one}");
-    assert!(one.ends_with("<img alt=\"\" src=\"/brew/wap/_i/back.png\"/> <a href=\"/brew/wap/positions\">Zur&#252;ck</a> | <a href=\"/brew/wap\">Men&#252;</a>"), "{one}");
-    let (_, _, _, radio) = dressed(&state, &c, &format!("radios/{FRIEND}"), &who).await;
-    assert!(radio.contains("<img alt=\"\" src=\"/brew/wap/_i/positions.png\"/> <a href=\"/brew/wap/positions/2320973\">Position</a><br/>"), "the way to the place has its symbol: {radio}");
 }
 
 #[tokio::test]
@@ -785,7 +771,7 @@ async fn a_map_in_a_look_has_its_strips_below_the_zooms() {
     state.wap_maps.fill(View::at(48.2082, 16.5, WIDE).unwrap(), |x, y| if (x * 7919 + y * 104_729 + x * y * 31) % 97 < 9 { [60; 3] } else { [230; 3] });
     let text = get(&state, &c, "positions/2320973/map", &me()).await.1;
     let strips = text.matches("<img ").count();
-    for (look, room) in [(Look::Colours, wap_look::ROOM_PREVIEW), (Look::Icons, wap_look::ROOM_PREVIEW), (Look::Colours, wap_look::ROOM_MIN)] {
+    for (look, room) in [(Look::Colours, wap_look::ROOM_PREVIEW), (Look::Colours, wap_look::ROOM_MIN)] {
         c.look = look;
         let (_, is_ready, style, body) = dressed(&state, &c, "positions/2320973/map", &passing(room)).await;
         assert!(is_ready && body.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/t/map.png\"/> OE1TST 2320973</div>"), "{body}");
@@ -803,7 +789,7 @@ async fn the_style_test_shows_what_a_radio_draws() {
     c.items.push(WapItem { id: "pics".into(), title: "Bildtest".into(), kind: Kind::Pictures, for_all: false, issis: vec![ME], hidden: false, html: String::new(), url: String::new(), picture: String::new() });
     assert!(get(&state, &c, "pics", &me()).await.1.contains("<a href=\"/brew/wap/pics/style\">Stiltest</a><br>"));
     // In every look, also as text: it is how to find out which look a radio can show.
-    for look in [Look::Text, Look::Colours, Look::Icons] {
+    for look in [Look::Text, Look::Colours] {
         c.look = look;
         let who = passing(wap_look::ROOM_MIN);
         let (status, is_ready, style, first) = dressed(&state, &c, "pics/style", &who).await;
@@ -811,7 +797,7 @@ async fn the_style_test_shows_what_a_radio_draws() {
         assert!(first.starts_with("<div class=\"a\">1 Klasse: wei&#223; auf blau</div><div style=\"background-color:#c22;color:#fff\">2 inline") && first.contains("<td bgcolor=\"#ffcc00\">4 "), "{first}");
         assert!(first.ends_with("<a href=\"/brew/wap/pics/style/2\">8 - 14</a> | <a href=\"/brew/wap/pics\">Zur&#252;ck</a>"), "{first}");
         let (_, is_ready, other, second) = dressed(&state, &c, "pics/style/2", &who).await;
-        assert!(is_ready && second.contains("<a accesskey=\"5\" href=\"/brew/wap/pics/style/key\">11 Taste 5 dr&#252;cken</a>") && second.contains("<img alt=\"\" src=\"/brew/wap/_i/stations.png\"/> 12 Symbol"), "{second}");
+        assert!(is_ready && second.contains("<a accesskey=\"5\" href=\"/brew/wap/pics/style/key\">11 Taste 5 dr&#252;cken</a>") && second.contains("<img alt=\"\" src=\"/brew/wap/_i/t/stations.png\"/> 12 Symbol"), "{second}");
         assert!(second.ends_with("<a href=\"/brew/wap/pics/style\">1 - 7</a> | <a href=\"/brew/wap/pics\">Zur&#252;ck</a>"), "{second}");
         for (style, body) in [(&style, &first), (&other, &second)] {
             assert!(style.len() + wap_look::wire(body) <= wap_look::ROOM_MIN, "{} octets", style.len() + wap_look::wire(body));
@@ -858,9 +844,9 @@ async fn a_station_names_its_room_with_the_request() {
         assert!(page.starts_with("HTTP/1.1 200") && !page.to_ascii_lowercase().contains("x-brew-wap-page") && page.contains("<body>Stations 2<br><a href="), "{old}: {page}");
     }
     // The symbols need the login of a station, but no radio.
-    let symbol = as_station(addr, "/brew/wap/_i/stations.png", "100001", "secret", "").await;
+    let symbol = as_station(addr, "/brew/wap/_i/t/stations.png", "100001", "secret", "").await;
     assert!(symbol.starts_with("HTTP/1.1 200") && symbol.to_ascii_lowercase().contains("content-type: image/png"), "{}", &symbol[..200.min(symbol.len())]);
-    assert!(http(addr, "/brew/wap/_i/stations.png", "").await.starts_with("HTTP/1.1 401"));
+    assert!(http(addr, "/brew/wap/_i/t/stations.png", "").await.starts_with("HTTP/1.1 401"));
 }
 
 #[tokio::test]
@@ -870,13 +856,11 @@ async fn the_preview_shows_the_look_of_the_settings() {
     let body = |r: Response| async { serde_json::from_slice::<serde_json::Value>(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap() };
     let v = body(ask(Look::Text, "").await).await;
     assert!(v["ready"] == false && !v["html"].as_str().unwrap().contains("<style>."), "{v}");
-    for look in [Look::Colours, Look::Icons] {
-        let v = body(ask(look, "").await).await;
-        let html = v["html"].as_str().unwrap();
-        assert!(v["ready"] == true && html.contains("<style>.t{background-color:") && html.contains("<div class=\"t\"><img alt=\"\" src=\"data:image/png;base64,"), "{v}");
-        assert!(!html.contains("src=\"/brew/wap/"), "the symbols come with the page: {html}");
-    }
-    assert_eq!(state.wap.read().unwrap().look, Look::Text, "nothing was saved");
+    let v = body(ask(Look::Colours, "").await).await;
+    let html = v["html"].as_str().unwrap();
+    assert!(v["ready"] == true && html.contains("<style>.t{background-color:") && html.contains("<div class=\"t\"><img alt=\"\" src=\"data:image/png;base64,"), "{v}");
+    assert!(!html.contains("src=\"/brew/wap/"), "the symbol comes with the page: {html}");
+    assert_eq!(*state.wap.read().unwrap(), WapConfig::default(), "nothing was saved");
 }
 
 /// An entry with an own picture: a photo of 416 x 312 pixels as a dashboard uploads it. Returns what the config keeps of it.
@@ -918,19 +902,18 @@ async fn an_own_picture_comes_in_strips_that_join_to_it() {
 }
 
 #[tokio::test]
-async fn an_own_picture_has_its_place_in_every_look() {
+async fn an_own_picture_has_its_place_in_the_look_for_a_radio() {
     let state = network().await;
-    for look in [Look::Colours, Look::Icons] {
-        let mut c = WapConfig { look, ..cfg() };
-        let text = with_picture(&mut c, crate::wap_picture::Look::Grey);
-        let strips = crate::wap_picture::Picture::kept(&text).unwrap().strips().unwrap().len();
-        let (status, is_ready, _, body) = dressed(&state, &c, "mast", &passing(wap_look::ROOM_PREVIEW)).await;
-        assert!(status == 200 && is_ready, "{look:?}: {body}");
-        assert!(body.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/t/pictures.png\"/> Sendemast</div>"), "{look:?}: {body}");
-        assert_eq!(body.matches("<img alt=\"\" src=\"/brew/wap/mast/").count(), strips, "{look:?}: {body}");
-        let (_, _, _, menu) = dressed(&state, &c, "", &passing(wap_look::ROOM_PREVIEW)).await;
-        assert!(menu.contains("href=\"/brew/wap/mast\">Sendemast</a>"), "{look:?}: {menu}");
-    }
+    let look = Look::Colours;
+    let mut c = WapConfig { look, ..cfg() };
+    let text = with_picture(&mut c, crate::wap_picture::Look::Grey);
+    let strips = crate::wap_picture::Picture::kept(&text).unwrap().strips().unwrap().len();
+    let (status, is_ready, _, body) = dressed(&state, &c, "mast", &passing(wap_look::ROOM_PREVIEW)).await;
+    assert!(status == 200 && is_ready, "{look:?}: {body}");
+    assert!(body.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/t/pictures.png\"/> Sendemast</div>"), "{look:?}: {body}");
+    assert_eq!(body.matches("<img alt=\"\" src=\"/brew/wap/mast/").count(), strips, "{look:?}: {body}");
+    let (_, _, _, menu) = dressed(&state, &c, "", &passing(wap_look::ROOM_PREVIEW)).await;
+    assert!(menu.contains("href=\"/brew/wap/mast\">Sendemast</a>"), "{look:?}: {menu}");
     // The dashboard gets the strips with the page.
     let mut c = cfg();
     let text = with_picture(&mut c, crate::wap_picture::Look::BlackWhite);
