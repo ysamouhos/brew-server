@@ -14,6 +14,22 @@ Version 2.0.15 (WAP: map below a position) changes:
 - **English or German on the radio:** at the end of the menu each radio can
   choose the other language; the server keeps it. Standard names in the menu are
   translated too.
+- **Clearer pages on the radio:** the menu shows how many stations, radios and
+  positions there are, how many networks are switched on, and which entry opens
+  a web site. A list starts with its name and the number of its entries.
+  Positions come nearest first with their distance, the asking radio last. A
+  single page says where it is in the list (2 of 3) and shows the distance
+  first; the date has no year while it is this year's, latitude and longitude
+  carry N, S, E or W, and *Back* and *Menu* share the last line. Distances from
+  10 km on are in whole kilometres.
+- **Look of the pages:** *Look of the pages* in the settings of the WAP page:
+  text as before, colours with number keys (a title band, a line below each
+  entry, keys 1 to 9 for the entries and 0 for the way back, values below their
+  name) or symbols in front of the entries. Colours and symbols need a Bost
+  FlowStation that passes such pages on (v0.8.23 or newer) and take longer to
+  load; every other station shows text as before. *Style test* in the picture
+  test shows what the browser of a radio draws. The preview on the dashboard
+  shows the chosen look.
 - **Preview with pictures** on the WAP page.
 - Fixed: after typing an own page, the field *Title on the radio* showed a number.
 

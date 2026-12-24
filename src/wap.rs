@@ -23,12 +23,17 @@
 //! and stands in the addresses (`/brew/wap/_de/...`), because a station keeps a
 //! page for a moment.
 //!
+//! The pages come in a look ([`crate::wap_look`]): as text, which every station
+//! can pass on, or built for the browser of a radio with colours or symbols, for
+//! a station that passes such a page on as it is.
+//!
 //! Switching a network needs a listed ISSI, a question that is answered with
 //! *Yes*, and works once per question: a page that a station or a radio loads
 //! again never switches anything a second time.
 
 use crate::dashboard::html_escape as esc;
 use crate::state::{AppState, ClientMode};
+use crate::wap_look::{self, Dress, Look, Row};
 use axum::extract::{OriginalUri, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -53,6 +58,7 @@ const ASK_FOR: Duration = Duration::from_secs(300);
 
 /// `[wap]`. `language`: of the pages, `en` or `de`; a radio can choose the other one. `timezone`: of the times on them, empty = UTC.
 /// `map`: a map below the place of a radio or a station, loaded from OpenStreetMap. `map_look`: `black-white`, `grey`, `colours-4` or `colours-8`.
+/// `look`: of the pages, `text`, `colours` or `icons`; the last two only through a station that passes them on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WapConfig {
@@ -63,6 +69,7 @@ pub struct WapConfig {
     pub timezone: String,
     pub map: bool,
     pub map_look: crate::wap_map::Look,
+    pub look: Look,
     pub items: Vec<WapItem>,
 }
 
@@ -163,6 +170,7 @@ impl Default for WapConfig {
             timezone: String::new(),
             map: true,
             map_look: Default::default(),
+            look: Look::default(),
             // Where somebody is right now is nobody's business until it is opened.
             items: vec![item("stations", "Stations", Kind::Stations, true), item("radios", "Radios", Kind::Radios, true), item("positions", "Positions", Kind::Positions, false)],
         }
@@ -221,6 +229,8 @@ pub struct Asker {
     pub issis: Vec<u32>,
     /// Only looked at on the dashboard: nothing is switched.
     pub preview: bool,
+    /// Octets of a page that the station passes on as it is built, see [`wap_look::ROOM_HEADER`]; 0: it passes on text.
+    pub room: usize,
 }
 
 impl WapItem {
@@ -252,38 +262,56 @@ struct Texts {
     all_off: &'static str, too_old: &'static str, only_shown: &'static str, failed: &'static str,
     width: &'static str, strips: &'static str, site: &'static str, not_set: &'static str,
     map: &'static str, wide: &'static str, mid: &'static str, near: &'static str, no_map: &'static str,
+    of: &'static str, you: &'static str, web: &'static str,
+    distance: &'static str, time: &'static str, latlon: &'static str, style: &'static str, text_only: &'static str, key_works: &'static str,
+    styles: [&'static str; 18],
 }
 
 const EN: Texts = Texts {
     none: "Nothing to show", offline: "offline", radios: "Radios", station: "Station", groups: "Groups", position: "Position",
-    other: "other server", menu: "Menu", back: "Back", age: "Age", from_you: "From you", now: "now", closed: "Not open for this radio", missing: "Page not found",
+    other: "other server", menu: "Menu", back: "Back", age: "Age", from_you: "from you", now: "now", closed: "Not open for this radio", missing: "Page not found",
     points: ["N", "NE", "E", "SE", "S", "SW", "W", "NW"], comma: false,
     status: "Status", on: "on", off: "off", up: "connected", down: "not connected",
     ask_on: "Switch on?", ask_off: "Switch off?", yes: "Yes", no: "No", is_now: "is now", is_already: "was already",
     all_off: "Multi Network is switched off on the server", too_old: "This question is no longer valid", only_shown: "Preview: nothing was switched", failed: "Not saved",
     width: "Width", strips: "Map in strips", site: "Location", not_set: "not set",
     map: "Map", wide: "Wide", mid: "Mid", near: "Near", no_map: "The map cannot be loaded right now",
+    of: "of", you: "you", web: "Web",
+    distance: "Distance", time: "Time", latlon: "Lat / Lon", style: "Style test", text_only: "This station passes on text only", key_works: "The number key works",
+    styles: ["1 class: white on blue", "2 inline: white on red", "3 element: white on green", "4 table cell: yellow", "5 frame around", "right", "6 float", "7 right aligned",
+        "8 left", "right", "9 bold", "small", "big", "10 link: white on blue", "11 press key 5", "12 symbol", "13 line above", "14 space around"],
 };
 const DE: Texts = Texts {
     none: "Nichts vorhanden", offline: "offline", radios: "Funkgeräte", station: "Station", groups: "Gruppen", position: "Position",
-    other: "anderer Server", menu: "Menü", back: "Zurück", age: "Alter", from_you: "Von dir", now: "jetzt", closed: "Für dieses Funkgerät nicht freigegeben", missing: "Seite nicht gefunden",
+    other: "anderer Server", menu: "Menü", back: "Zurück", age: "Alter", from_you: "von dir", now: "jetzt", closed: "Für dieses Funkgerät nicht freigegeben", missing: "Seite nicht gefunden",
     points: ["N", "NO", "O", "SO", "S", "SW", "W", "NW"], comma: true,
     status: "Status", on: "an", off: "aus", up: "verbunden", down: "nicht verbunden",
     ask_on: "Einschalten?", ask_off: "Ausschalten?", yes: "Ja", no: "Nein", is_now: "ist jetzt", is_already: "war schon",
     all_off: "Multi Network ist am Server ausgeschaltet", too_old: "Diese Frage gilt nicht mehr", only_shown: "Vorschau: nichts geschaltet", failed: "Nicht gespeichert",
     width: "Breite", strips: "Karte in Streifen", site: "Standort", not_set: "nicht eingetragen",
     map: "Karte", wide: "Weit", mid: "Mittel", near: "Nah", no_map: "Karte gerade nicht erreichbar",
+    of: "von", you: "du", web: "Web",
+    distance: "Entfernung", time: "Zeit", latlon: "Breite / Länge", style: "Stiltest", text_only: "Diese Station gibt nur Text weiter", key_works: "Die Zifferntaste geht",
+    styles: ["1 Klasse: weiß auf blau", "2 inline: weiß auf rot", "3 Element: weiß auf grün", "4 Tabellenzelle: gelb", "5 Rahmen rundum", "rechts", "6 float", "7 rechtsbündig",
+        "8 links", "rechts", "9 fett", "klein", "groß", "10 Link: weiß auf blau", "11 Taste 5 drücken", "12 Symbol", "13 Linie darüber", "14 Abstand rundum"],
 };
 
 impl Texts {
     fn of(l: Language) -> &'static Self { match l { Language::En => &EN, Language::De => &DE } }
 
-    /// Date and time to the second, in the zone of the settings.
-    fn time(&self, cfg: &WapConfig, at_ms: u64) -> String {
+    /// Date and time to the second, in the zone of the settings. The year only when it is not
+    /// the one of `now_ms`: without it the line fits a small display.
+    fn time(&self, cfg: &WapConfig, at_ms: u64, now_ms: u64) -> String {
         let zone = crate::pool_schedule::zone(&cfg.timezone).unwrap_or(jiff::tz::TimeZone::UTC);
-        let Ok(at) = jiff::Timestamp::from_millisecond(at_ms as i64) else { return "-".into() };
-        let format = if self.comma { "%d.%m.%Y %H:%M:%S" } else { "%Y-%m-%d %H:%M:%S" };
-        format!("{}{}", at.to_zoned(zone).strftime(format), if cfg.timezone.is_empty() { " UTC" } else { "" })
+        let (Ok(at), Ok(now)) = (jiff::Timestamp::from_millisecond(at_ms as i64), jiff::Timestamp::from_millisecond(now_ms as i64)) else { return "-".into() };
+        let (at, now) = (at.to_zoned(zone.clone()), now.to_zoned(zone));
+        let format = match (self.comma, at.year() == now.year()) {
+            (true, true) => "%d.%m. %H:%M:%S",
+            (true, false) => "%d.%m.%Y %H:%M:%S",
+            (false, true) => "%d %b %H:%M:%S",
+            (false, false) => "%d %b %Y %H:%M:%S",
+        };
+        format!("{}{}", at.strftime(format), if cfg.timezone.is_empty() { " UTC" } else { "" })
     }
 
     /// "3 min", "5 h", "2 d": short, for a small display.
@@ -296,12 +324,13 @@ impl Texts {
         }
     }
 
-    /// "850 m NE", "12.3 km S" from `a` to `b`.
+    /// "850 m NE", "8.3 km S", "25 km W" from `a` to `b`.
     fn way(&self, a: (f64, f64), b: (f64, f64)) -> String {
         let km = crate::fleet_bulk::distance_km(a, b);
         let far = match km {
-            k if k < 1.0 => format!("{} m", (k * 100.0).round() as u32 * 10),
-            k if k < 100.0 => format!("{k:.1} km"),
+            // The limits are where the shorter form would round up to the next one
+            k if k < 0.995 => format!("{} m", (k * 100.0).round() as u32 * 10),
+            k if k < 9.95 => format!("{k:.1} km"),
             k => format!("{k:.0} km"),
         };
         let far = if self.comma { far.replace('.', ",") } else { far };
@@ -451,6 +480,46 @@ fn page(status: StatusCode, title: &str, body: &str) -> Response {
     (status, [(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], html).into_response()
 }
 
+/// A page built for the browser of a radio, see [`wap_look`]: the station passes its style sheet and its content on.
+fn ready(title: &str, style: &str, body: &str) -> Response {
+    let html = format!("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>{}</title><style>{style}</style></head><body>{body}</body></html>", esc(title));
+    let headers = [(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store"), (header::HeaderName::from_static("x-brew-wap-page"), wap_look::PAGE_READY)];
+    (StatusCode::OK, headers, html).into_response()
+}
+
+/// The symbol of an entry of the menu and of what is in its list.
+fn icon(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Stations => "stations", Kind::Radios => "radios", Kind::Positions => "positions", Kind::Networks => "networks",
+        Kind::Pictures => "pictures", Kind::Page => "page", Kind::Link => "link",
+    }
+}
+
+/// For [`Kind::Pictures`]: what the browser of a radio draws of a style sheet. Every line names what it tries, so that a
+/// photo of the display tells which of it a look can use. Two pages, each small enough for the shortest
+/// answer of such a station. Style sheet and content.
+fn style_test(t: &Texts, second: bool, own: &str, symbol: &str, back: &str) -> (String, String) {
+    let (s, back_name) = (t.styles.map(wap_look::asc), wap_look::asc(t.back));
+    if !second {
+        let style = ".a{background-color:#249;color:#fff}.b{border:1px solid #000}.c{float:right}.d{text-align:right}u{background-color:#2a2;color:#fff;text-decoration:none}";
+        let body = format!(
+            "<div class=\"a\">{}</div><div style=\"background-color:#c22;color:#fff\">{}</div><u>{}</u><br/>\
+             <table><tr><td bgcolor=\"#ffcc00\">{}</td></tr></table><div class=\"b\">{}</div><span class=\"c\">{}</span>{}<br/><div class=\"d\">{}</div>\
+             <a href=\"{own}/2\">8 - 14</a> | <a href=\"{back}\">{}</a>",
+            s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], back_name,
+        );
+        return (style.into(), body);
+    }
+    let style = ".a{background-color:#249;color:#fff}.e{font-size:small}.f{border-top:2px solid #c22}.g{background-color:#ccd;padding:4px}";
+    let body = format!(
+        "<table width=\"100%\"><tr><td>{}</td><td align=\"right\">{}</td></tr></table><b>{}</b> <span class=\"e\">{}</span> <big>{}</big><br/>\
+         <a class=\"a\" href=\"{own}/key\">{}</a><br/><a accesskey=\"5\" href=\"{own}/key\">{}</a><br/><img alt=\"\" src=\"{symbol}\"/> {}<br/>\
+         <div class=\"f\">{}</div><div class=\"g\">{}</div><a href=\"{own}\">1 - 7</a> | <a href=\"{back}\">{}</a>",
+        s[8], s[9], s[10], s[11], s[12], s[13], s[14], s[15], s[16], s[17], back_name,
+    );
+    (style.into(), body)
+}
+
 /// A picture has to fit into one answer of the station.
 #[cfg(test)]
 const PICTURE_MAX: usize = 541;
@@ -474,29 +543,77 @@ const ZOOMS: [(&str, u8); 3] = [("map", crate::wap_map::WIDE), ("mid", crate::wa
 /// Octets of a name above a map.
 const NAME_MAX: usize = 20;
 
-/// The lines of a page, with the way back to its list (`back`, below the menu) and to the menu.
-struct Lines<'a> { base: &'a str, id: &'a str, t: &'static Texts, back: Option<&'a str>, out: String }
+/// The lines of a page, with the way back to its list (`back`, below the menu) and to the menu. `out` is the page in
+/// the look `text`, `rows` is what the other looks are made of; `icon` belongs to the entries that follow.
+struct Lines<'a> { base: &'a str, id: &'a str, t: &'static Texts, back: Option<&'a str>, out: String, rows: Vec<Row>, dress: &'a Dress, icon: &'static str }
 
 impl Lines<'_> {
-    fn text(&mut self, s: &str) { let _ = write!(self.out, "{}<br>", esc(s)); }
+    fn plain(&mut self, s: &str) { let _ = write!(self.out, "{}<br>", esc(s)); }
+    fn text(&mut self, s: &str) { self.plain(s); self.rows.push(Row::text(s)); }
+    /// A value that only a look with room for it shows with its name.
+    fn value(&mut self, label: &str, value: &str) {
+        self.plain(value);
+        self.rows.push(Row::Field { label: label.into(), value: vec![value.into()], plain: vec![value.into()] });
+    }
+    /// A value that every look shows with its name.
+    fn field(&mut self, label: &str, value: &str) {
+        let line = format!("{label}: {value}");
+        self.plain(&line);
+        self.rows.push(Row::Field { label: label.into(), value: vec![value.into()], plain: vec![line] });
+    }
     fn link(&mut self, path: &str, name: &str, more: &str) {
         let _ = write!(self.out, "<a href=\"{}/{path}\">{}</a>{}{}<br>", self.base, esc(name), if more.is_empty() { "" } else { " " }, esc(more));
+        self.rows.push(Row::Entry { to: format!("{}/{path}", self.base), name: name.into(), more: more.into(), icon: self.icon, on: None });
+    }
+    /// The name of a page without a list, where a look has a place for it.
+    fn title(&mut self, name: &str) { self.rows.push(Row::Title { name: name.into(), more: String::new(), icon: self.icon, before: None, after: None }); }
+    /// A list starts with its name and how many entries it has.
+    fn count(&mut self, name: &str, entries: usize) {
+        if entries > 0 { self.plain(&format!("{name} {entries}")); }
+        let more = if entries > 0 { entries.to_string() } else { String::new() };
+        self.rows.push(Row::Title { name: name.into(), more, icon: self.icon, before: None, after: None });
     }
     /// The name of what the page shows, with a way to the one before and after it in the list.
-    fn head(&mut self, name: &str, keys: &[String], key: &str) {
+    /// Below it `more` and where it is in the list.
+    fn head(&mut self, name: &str, more: &str, keys: &[String], key: &str) {
         let at = keys.iter().position(|k| k == key);
-        let way = |to: Option<&String>, sign: &str| to.map(|k| format!("<a href=\"{}/{}/{k}\">{sign}</a>", self.base, self.id)).unwrap_or_default();
-        let before = way(at.and_then(|i| keys.get(i.checked_sub(1)?)), "&lt;");
-        let after = way(at.and_then(|i| keys.get(i + 1)), "&gt;");
-        let _ = write!(self.out, "{}<br>", [before, esc(name), after].iter().filter(|s| !s.is_empty()).map(String::as_str).collect::<Vec<_>>().join(" "));
+        let to = |to: Option<&String>| to.map(|k| format!("{}/{}/{k}", self.base, self.id));
+        let (before, after) = (to(at.and_then(|i| keys.get(i.checked_sub(1)?))), to(at.and_then(|i| keys.get(i + 1))));
+        let way = |to: &Option<String>, sign: &str| to.as_ref().map(|to| format!("<a href=\"{to}\">{sign}</a>")).unwrap_or_default();
+        let _ = write!(self.out, "{}<br>", [way(&before, "&lt;"), esc(name), way(&after, "&gt;")].iter().filter(|s| !s.is_empty()).map(String::as_str).collect::<Vec<_>>().join(" "));
+        let place = at.filter(|_| keys.len() > 1).map(|i| format!("{} {} {}", i + 1, self.t.of, keys.len()));
+        let short = at.filter(|_| keys.len() > 1).map(|i| format!("{}/{}", i + 1, keys.len())).unwrap_or_default();
+        self.rows.push(Row::Title { name: name.into(), more: short, icon: self.icon, before, after });
+        match (more.is_empty(), place) {
+            (true, Some(place)) => self.plain(&place),
+            (false, Some(place)) => { self.plain(&format!("{more} ({place})")); self.rows.push(Row::text(more)); }
+            (false, None) => self.text(more),
+            (true, None) => {}
+        }
+    }
+    /// How far it is from the asking radio.
+    fn far(&mut self, own: Option<(f64, f64)>, at: (f64, f64)) {
+        let Some(own) = own else { return };
+        let way = self.t.way(own, at);
+        let line = format!("{way} {}", self.t.from_you);
+        self.plain(&line);
+        self.rows.push(Row::Field { label: self.t.distance.into(), value: vec![way], plain: vec![line] });
     }
     /// A picture of this entry. A station passes on what fits into one answer.
     fn picture(&mut self, name: &str, file: &str) {
         let label = if name.is_empty() { String::new() } else { format!("{name}<br>") };
         let _ = write!(self.out, "{label}<img src=\"{}/{}/{file}\" alt=\"-\"><br>", self.base, self.id);
+        self.rows.push(Row::Picture { label: name.into(), src: format!("{}/{}/{file}", self.base, self.id) });
     }
     /// Locator, latitude and longitude, each on a line of its own.
-    fn place(&mut self, lat: f64, lon: f64) { for s in [locator(lat, lon), format!("{lat:.5}"), format!("{lon:.5}")] { self.text(&s); } }
+    fn place(&mut self, lat: f64, lon: f64) {
+        let p = &self.t.points;
+        let side = |value: f64, plus: usize, minus: usize| format!("{:.5} {}", value.abs(), p[if value < 0.0 { minus } else { plus }]);
+        let [locator, lat, lon] = [locator(lat, lon), side(lat, 0, 4), side(lon, 2, 6)];
+        for s in [&locator, &lat, &lon] { self.plain(s); }
+        self.rows.push(Row::Field { label: "Locator".into(), value: vec![locator.clone()], plain: vec![locator] });
+        self.rows.push(Row::Field { label: self.t.latlon.into(), value: vec![lat.clone(), lon.clone()], plain: vec![lat, lon] });
+    }
     /// The page with the map of a place at zoom `z`, and the ways to the other zooms. These are
     /// above the map: what does not fit on one page of a station goes to a second one.
     async fn map(mut self, state: &AppState, look: crate::wap_map::Look, name: &str, at: (f64, f64), z: u8, title: &str) -> Response {
@@ -505,12 +622,15 @@ impl Lines<'_> {
         // Short enough for all strips to stay on the page.
         let mut short = String::new();
         for c in name.chars() { if short.len() + c.len_utf8() > NAME_MAX { break; } short.push(c); }
-        self.text(short.trim_end());
-        let zooms: Vec<String> = ZOOMS.iter().map(|(to, zoom)| {
+        self.plain(short.trim_end());
+        self.rows.push(Row::Title { name: short.trim_end().into(), more: String::new(), icon: "map", before: None, after: None });
+        let ways: Vec<(Option<String>, String)> = ZOOMS.iter().map(|(to, zoom)| {
             let name = match *to { "map" => self.t.wide, "mid" => self.t.mid, _ => self.t.near };
-            if *zoom == z { name.to_owned() } else { format!("<a href=\"{}/{place}/{to}\">{name}</a>", self.base) }
+            ((*zoom != z).then(|| format!("{}/{place}/{to}", self.base)), name.to_owned())
         }).collect();
+        let zooms: Vec<String> = ways.iter().map(|(to, name)| to.as_ref().map_or_else(|| name.clone(), |to| format!("<a href=\"{to}\">{name}</a>"))).collect();
         let _ = write!(self.out, "{}<br>", zooms.join(" "));
+        self.rows.push(Row::Ways(ways));
         let view = View::at(at.0, at.1, z);
         let strips = match view { Some(v) => state.wap_maps.strips(v, look).await, None => None };
         if let (Some(v), Some(strips)) = (view, strips) {
@@ -520,14 +640,29 @@ impl Lines<'_> {
             self.text(self.t.no_map);
         }
         let _ = write!(self.out, "<a href=\"{}/{place}\">{}</a>", self.base, self.t.back);
-        page(StatusCode::OK, title, &self.out)
+        self.rows.push(Row::Foot(vec![(format!("{}/{place}", self.base), self.t.back.into())]));
+        self.end(title)
     }
     fn done(mut self, title: &str) -> Response {
         if self.out.is_empty() { self.text(self.t.none); }
-        // From a list the menu is the way back.
-        let menu = if let Some(list) = self.back { self.link(list, self.t.back, ""); self.t.menu } else { self.t.back };
-        let _ = write!(self.out, "<a href=\"{}\">{menu}</a>", self.base);
-        page(StatusCode::OK, title, &self.out)
+        // From a list the menu is the way back. Below it both ways are on one line.
+        let (base, t) = (self.base, self.t);
+        let _ = match self.back {
+            Some(list) => write!(self.out, "<a href=\"{base}/{list}\">{}</a> | <a href=\"{base}\">{}</a>", t.back, t.menu),
+            None => write!(self.out, "<a href=\"{base}\">{}</a>", t.back),
+        };
+        self.rows.push(Row::Foot(match self.back {
+            Some(list) => vec![(format!("{base}/{list}"), t.back.into()), (base.into(), t.menu.into())],
+            None => vec![(base.into(), t.back.into())],
+        }));
+        self.end(title)
+    }
+    /// The page in the look of the settings for a station that passes that on, else as text.
+    fn end(self, title: &str) -> Response {
+        match self.dress.page(&self.rows) {
+            Some((style, body)) => ready(title, &style, &body),
+            None => page(StatusCode::OK, title, &self.out),
+        }
     }
 }
 
@@ -542,21 +677,53 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
     let all = base;
     let base = with_language.as_deref().unwrap_or(base);
     let t = Texts::of(language);
+    // `<page>/~<n>`: part n of a page that is longer than one answer in its look.
+    let (path, part) = {
+        let (front, last) = path.rsplit_once('/').unwrap_or(("", path));
+        last.strip_prefix('~').and_then(|n| n.parse::<usize>().ok()).map_or((path, 0), |n| (front, n))
+    };
+    let here = if path.is_empty() { base.to_owned() } else { format!("{base}/{path}") };
+    let dress = Dress { look: cfg.look, room: asker.room, menu: all.to_owned(), own: here, query: String::new(), part };
     let (id, rest) = path.split_once('/').map_or((path, None), |(id, rest)| (id, Some(rest)));
     if id.is_empty() {
         let mut out = format!("<b>{}</b><br>", esc(&cfg.title));
+        let mut rows = vec![Row::Title { name: cfg.title.clone(), more: String::new(), icon: "stations", before: None, after: None }];
         for i in cfg.items.iter().filter(|i| i.open_for(asker)) {
             let to = match i.kind {
-                Kind::Link => esc(&i.url),
+                Kind::Link => i.url.clone(),
                 Kind::Networks => format!("{base}/{}?{}", i.id, stamp()),
                 _ => format!("{base}/{}", i.id),
             };
-            let _ = write!(out, "<a href=\"{to}\">{}</a><br>", esc(i.name(language)));
+            // What is behind the entry: how many, or that it leaves the server
+            let more = match i.kind {
+                Kind::Stations => stations(state).await.len().to_string(),
+                Kind::Radios => radios(state).await.len().to_string(),
+                Kind::Positions => positions(state).await.len().to_string(),
+                Kind::Networks => networks_on(state, t),
+                Kind::Link => format!("({})", t.web),
+                Kind::Page | Kind::Pictures => String::new(),
+            };
+            let _ = write!(out, "<a href=\"{}\">{}</a>{}{}<br>", esc(&to), esc(i.name(language)), if more.is_empty() { "" } else { " " }, more);
+            let on = (i.kind == Kind::Networks && !more.is_empty()).then(|| more != t.off);
+            rows.push(Row::Entry { to, name: i.name(language).into(), more, icon: icon(i.kind), on });
         }
-        let _ = write!(out, "<a href=\"{all}/{}\">{}</a><br>", language.other().part(), language.other().name());
-        return page(StatusCode::OK, &cfg.title, &out);
+        let other = language.other();
+        let _ = write!(out, "<a href=\"{all}/{}\">{}</a><br>", other.part(), other.name());
+        rows.push(Row::Entry { to: format!("{all}/{}", other.part()), name: other.name().into(), more: String::new(), icon: "language", on: None });
+        return match dress.page(&rows) {
+            Some((style, body)) => ready(&cfg.title, &style, &body),
+            None => page(StatusCode::OK, &cfg.title, &out),
+        };
     }
     let back = |status, text: &str| page(status, &cfg.title, &format!("{}<br><a href=\"{base}\">{}</a>", esc(text), t.menu));
+    // The symbols of the looks are open to every station.
+    if id == wap_look::ICONS {
+        let file = rest.unwrap_or_default().strip_suffix(".png");
+        return match wap_look::ICON_FILES.iter().find(|(name, _)| file == Some(*name)) {
+            Some((_, png)) => (StatusCode::OK, [(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "no-store")], *png).into_response(),
+            None => back(StatusCode::NOT_FOUND, t.missing),
+        };
+    }
     let Some(item) = cfg.items.iter().find(|i| i.id == id && !i.hidden) else { return back(StatusCode::NOT_FOUND, t.missing) };
     if !item.open_for(asker) { return back(StatusCode::FORBIDDEN, t.closed); }
     // `<key>/map`, `<key>/mid` and `<key>/near`: the maps of a place, with the place as the way back.
@@ -565,7 +732,7 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
         _ => (rest, None),
     };
     let place = format!("{id}/{}", rest.unwrap_or_default());
-    let mut l = Lines { base, id, t, back: rest.map(|_| if map.is_some() { place.as_str() } else { id }), out: String::new() };
+    let mut l = Lines { base, id, t, back: rest.map(|_| if map.is_some() { place.as_str() } else { id }), out: String::new(), rows: Vec::new(), dress: &dress, icon: icon(item.kind) };
     let now = crate::telemetry::now_ms();
     let title = item.name(language);
     match (item.kind, rest) {
@@ -581,7 +748,12 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
         }
         (Kind::Link, None) => (StatusCode::FOUND, [(header::LOCATION, item.url.clone())]).into_response(),
         (Kind::Stations, None) => {
-            for s in stations(state).await { l.link(&format!("{id}/{}", s.key), &s.name, if s.online { "" } else { t.offline }); }
+            let (all, own) = (stations(state).await, own_place(state, asker).await);
+            l.count(title, all.len());
+            for s in all {
+                let more = if s.online { own.zip(s.at).map(|(own, at)| t.way(own, at)).unwrap_or_default() } else { t.offline.to_owned() };
+                l.link(&format!("{id}/{}", s.key), &s.name, &more);
+            }
             l.done(title)
         }
         (Kind::Stations | Kind::Positions, Some(file)) if cfg.map && file.starts_with("map-") => {
@@ -598,68 +770,96 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
             let all = stations(state).await;
             let Some(s) = all.iter().find(|s| s.key == key) else { return back(StatusCode::NOT_FOUND, t.missing) };
             if let (Some(z), Some(at)) = (map, s.at) { return l.map(state, cfg.map_look, &s.name, at, z, title).await; }
-            l.head(&s.name, &all.iter().map(|s| s.key.clone()).collect::<Vec<_>>(), key);
-            if s.online { l.text(&format!("{}: {}", t.radios, s.radios)); } else { l.text(t.offline); }
+            l.head(&s.name, "", &all.iter().map(|s| s.key.clone()).collect::<Vec<_>>(), key);
+            if s.online { l.field(t.radios, &s.radios.to_string()); } else { l.text(t.offline); }
             let Some(at) = s.at else {
-                l.text(&format!("{}: {}", t.site, t.not_set));
+                l.field(t.site, t.not_set);
                 return l.done(title);
             };
-            l.text(&format!("{}:", t.site));
+            l.far(own_place(state, asker).await, at);
             l.place(at.0, at.1);
-            if let Some(own) = own_place(state, asker).await { l.text(&format!("{}: {}", t.from_you, t.way(own, at))); }
+            l.icon = "map";
             if cfg.map { l.link(&format!("{place}/map"), t.map, ""); }
             l.done(title)
         }
         (Kind::Radios, None) => {
-            for r in radios(state).await { l.link(&format!("{id}/{}", r.issi), &r.name, ""); }
+            let all = radios(state).await;
+            l.count(title, all.len());
+            for r in all { l.link(&format!("{id}/{}", r.issi), &r.name, ""); }
             l.done(title)
         }
         (Kind::Radios, Some(issi)) => {
             let all = radios(state).await;
             let Some(r) = all.iter().find(|r| r.issi.to_string() == issi) else { return back(StatusCode::NOT_FOUND, t.missing) };
-            l.head(&r.name, &all.iter().map(|r| r.issi.to_string()).collect::<Vec<_>>(), issi);
-            l.text(&format!("{}: {}", t.station, r.station.as_deref().unwrap_or(t.other)));
-            if !r.groups.is_empty() { l.text(&format!("{}: {}", t.groups, r.groups.iter().map(u32::to_string).collect::<Vec<_>>().join(", "))); }
+            let call = name_of(state, r.issi);
+            l.head(call.as_deref().unwrap_or(issi), call.as_ref().map_or("", |_| issi), &all.iter().map(|r| r.issi.to_string()).collect::<Vec<_>>(), issi);
+            l.field(t.station, r.station.as_deref().unwrap_or(t.other));
+            if !r.groups.is_empty() { l.field(t.groups, &r.groups.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")); }
             // The position has its own right.
+            l.icon = "positions";
             if let Some(p) = cfg.items.iter().find(|i| i.kind == Kind::Positions && i.open_for(asker)) {
                 if positions(state).await.iter().any(|f| f.issi == r.issi) { l.link(&format!("{}/{}", p.id, r.issi), t.position, ""); }
             }
             l.done(title)
         }
         (Kind::Positions, None) => {
-            let own = own_place(state, asker).await;
-            for f in positions(state).await {
-                let mut more = t.age(now.saturating_sub(f.at_ms));
-                if f.emergency { more.insert_str(0, "SOS "); }
-                if let Some(own) = own.filter(|_| !asker.issis.contains(&f.issi)) { let _ = write!(more, ", {}", t.way(own, (f.lat, f.lon))); }
-                l.link(&format!("{id}/{}", f.issi), &name_of(state, f.issi).unwrap_or_else(|| f.issi.to_string()), &more);
+            let (all, own) = positions_for(state, asker).await;
+            l.count(title, all.len());
+            for f in all {
+                let (age, is_own) = (now.saturating_sub(f.at_ms), asker.issis.contains(&f.issi));
+                // The age only when it is worth a word: a line of the display is short
+                let mut more = Vec::new();
+                if f.emergency { more.push("SOS".to_owned()); }
+                if age >= 60_000 { more.push(t.age(age)); }
+                if is_own { more.push(format!("({})", t.you)); } else if let Some(own) = own { more.push(t.way(own, (f.lat, f.lon))); }
+                if more.is_empty() { more.push(t.now.to_owned()); }
+                l.link(&format!("{id}/{}", f.issi), &name_of(state, f.issi).unwrap_or_else(|| f.issi.to_string()), &more.join(", "));
             }
             l.done(title)
         }
         (Kind::Positions, Some(issi)) => {
-            let all = positions(state).await;
+            let (all, own) = positions_for(state, asker).await;
             let Some(f) = all.iter().find(|f| f.issi.to_string() == issi) else { return back(StatusCode::NOT_FOUND, t.missing) };
             if let Some(z) = map { return l.map(state, cfg.map_look, &named(state, f.issi), (f.lat, f.lon), z, title).await; }
-            l.head(&named(state, f.issi), &all.iter().map(|f| f.issi.to_string()).collect::<Vec<_>>(), issi);
+            let call = name_of(state, f.issi);
+            l.head(call.as_deref().unwrap_or(issi), call.as_ref().map_or("", |_| issi), &all.iter().map(|f| f.issi.to_string()).collect::<Vec<_>>(), issi);
             if f.emergency { l.text("SOS"); }
-            l.text(&t.time(cfg, f.at_ms));
-            if now.saturating_sub(f.at_ms) >= 60_000 { l.text(&format!("{}: {}", t.age, t.age(now.saturating_sub(f.at_ms)))); }
+            l.far(own.filter(|_| !asker.issis.contains(&f.issi)), (f.lat, f.lon));
+            l.value(t.time, &t.time(cfg, f.at_ms, now));
+            if now.saturating_sub(f.at_ms) >= 60_000 { l.field(t.age, &t.age(now.saturating_sub(f.at_ms))); }
             l.place(f.lat, f.lon);
-            if let Some(own) = own_place(state, asker).await.filter(|_| !asker.issis.contains(&f.issi)) { l.text(&format!("{}: {}", t.from_you, t.way(own, (f.lat, f.lon)))); }
+            l.icon = "map";
             if cfg.map { l.link(&format!("{place}/map"), t.map, ""); }
             l.done(title)
         }
         (Kind::Pictures, None) => {
+            l.title(title);
             for (name, file) in [("PNG", "sample.png"), ("GIF", "sample.gif"), ("JPEG", "sample.jpg"), ("WBMP", "sample.wbmp")] { l.picture(name, file); }
             l.link(&format!("{id}/width"), t.width, "");
             l.link(&format!("{id}/strips"), t.strips, "");
+            l.link(&format!("{id}/style"), t.style, "");
+            l.done(title)
+        }
+        // What the browser of the radio draws of a style sheet: in every look, for a station that passes it on.
+        (Kind::Pictures, Some("style" | "style/2")) => {
+            let second = rest == Some("style/2");
+            let symbol = format!("{all}/{}/stations.png", wap_look::ICONS);
+            let (style, body) = style_test(t, second, &format!("{base}/{id}/style"), &symbol, &format!("{base}/{id}"));
+            if asker.room < wap_look::wire(&style) + wap_look::wire(&body) { l.title(t.style); l.text(t.text_only); return l.done(title); }
+            ready(title, &style, &body)
+        }
+        (Kind::Pictures, Some("style/key")) => {
+            l.title(t.style);
+            l.text(t.key_works);
             l.done(title)
         }
         (Kind::Pictures, Some("width")) => {
+            l.title(t.width);
             for (name, file) in [("120", "width-120.png"), ("160", "width-160.png"), ("200", "width-200.png"), ("240", "width-240.png")] { l.picture(name, file); }
             l.done(title)
         }
         (Kind::Pictures, Some("strips")) => {
+            l.title(t.strips);
             for file in ["strip-1.png", "strip-2.png", "strip-3.png"] { l.picture("", file); }
             l.done(title)
         }
@@ -667,7 +867,7 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
             Some((_, kind, bytes)) => (StatusCode::OK, [(header::CONTENT_TYPE, *kind), (header::CACHE_CONTROL, "no-store")], *bytes).into_response(),
             None => back(StatusCode::NOT_FOUND, t.missing),
         },
-        (Kind::Networks, rest) => networks(state, &cfg.title, item, base, t, rest.unwrap_or_default(), asker).await,
+        (Kind::Networks, rest) => networks(state, &cfg.title, item, base, t, rest.unwrap_or_default(), asker, &dress).await,
         _ => back(StatusCode::NOT_FOUND, t.missing),
     }
 }
@@ -703,7 +903,7 @@ impl Asks {
 
 /// The switches of Multi Network: the list, `<slot>`, `<slot>/on`, `<slot>/off` (the question)
 /// and `yes/<key>` (the answer). The main switch is only on the dashboard.
-async fn networks(state: &Arc<AppState>, menu: &str, item: &WapItem, base: &str, t: &'static Texts, rest: &str, asker: &Asker) -> Response {
+async fn networks(state: &Arc<AppState>, menu: &str, item: &WapItem, base: &str, t: &'static Texts, rest: &str, asker: &Asker, dress: &Dress) -> Response {
     let cfg = state.networks.read().map(|c| c.clone()).unwrap_or_default();
     let slots = state.netlinks.slots(&cfg);
     let word = |on| if on { t.on } else { t.off };
@@ -713,29 +913,50 @@ async fn networks(state: &Arc<AppState>, menu: &str, item: &WapItem, base: &str,
     let listed: Vec<(u8, &str)> = cfg.networks.iter().filter_map(|n| Some((slots.get(&n.name).copied()?, n.name.as_str()))).collect();
     // Every link is new, see `stamp`. The menu too: its link to this page is.
     let now = stamp();
-    let link = |path: &str, name: &str| format!("<a href=\"{base}/{path}?{now}\">{}</a><br>", esc(name));
-    let done = |status, mut out: String| {
-        // From the list the menu is the way back, as in `Lines::done`.
-        let _ = write!(out, "<a href=\"{base}?{now}\">{}</a>", if rest.is_empty() { t.back } else { t.menu });
-        page(status, menu, &out)
+    let to = |path: &str| format!("{base}/{path}?{now}");
+    let link = |path: &str, name: &str| format!("<a href=\"{}\">{}</a><br>", to(path), esc(name));
+    let entry = |path: &str, name: &str, more: &str, on| Row::Entry { to: to(path), name: name.into(), more: more.into(), icon: "networks", on };
+    let title = |name: &str, more: String, before, after| Row::Title { name: name.into(), more, icon: "networks", before, after };
+    let dress = Dress { query: format!("?{now}"), ..dress.clone() };
+    let done = |status, mut out: String, mut rows: Vec<Row>| {
+        // From the list the menu is the way back, below it both ways are on one line, as in `Lines::done`.
+        let _ = match rest.is_empty() {
+            true => write!(out, "<a href=\"{base}?{now}\">{}</a>", t.back),
+            false => write!(out, "<a href=\"{base}/{id}?{now}\">{}</a> | <a href=\"{base}?{now}\">{}</a>", t.back, t.menu),
+        };
+        rows.push(Row::Foot(match rest.is_empty() {
+            true => vec![(format!("{base}?{now}"), t.back.into())],
+            false => vec![(to(id), t.back.into()), (format!("{base}?{now}"), t.menu.into())],
+        }));
+        match dress.page(&rows) {
+            Some((style, body)) if status == StatusCode::OK => ready(menu, &style, &body),
+            _ => page(status, menu, &out),
+        }
     };
-    let missing = || done(StatusCode::NOT_FOUND, format!("{}<br>", t.missing));
+    let missing = || done(StatusCode::NOT_FOUND, format!("{}<br>", t.missing), Vec::new());
     if rest.is_empty() {
         let mut out = format!("<b>{}</b><br>", esc(&item.title));
-        if cfg.networks.is_empty() { let _ = write!(out, "{}<br>", t.none); return done(StatusCode::OK, out); }
-        if !cfg.enabled { let _ = write!(out, "{}<br>", t.all_off); }
-        for (s, n) in &listed { let _ = write!(out, "{}", link(&format!("{id}/{s}"), n)); }
-        return done(StatusCode::OK, out);
+        let mut rows = vec![title(&item.title, String::new(), None, None)];
+        if cfg.networks.is_empty() { let _ = write!(out, "{}<br>", t.none); rows.push(Row::text(t.none)); return done(StatusCode::OK, out, rows); }
+        if !cfg.enabled { let _ = write!(out, "{}<br>", t.all_off); rows.push(Row::text(t.all_off)); }
+        for (s, n) in &listed {
+            let on = is_on(&cfg, n).unwrap_or(false);
+            let _ = write!(out, "{} {}<br>", link(&format!("{id}/{s}"), n).replace("<br>", ""), word(on));
+            rows.push(entry(&format!("{id}/{s}"), n, word(on), Some(on)));
+        }
+        return done(StatusCode::OK, out, rows);
     }
     let (first, second) = rest.split_once('/').unwrap_or((rest, ""));
     if first == "yes" {
         let Some(ask) = asker.issis.first().and_then(|i| state.wap_asks.take(second, *i)) else {
-            return done(StatusCode::OK, format!("{}<br>{}", t.too_old, link(id, t.back)));
+            return done(StatusCode::OK, format!("{}<br>", t.too_old), vec![Row::text(t.too_old)]);
         };
         let mut out = format!("{}<br>", esc(&ask.network));
+        let mut rows = vec![title(&ask.network, String::new(), None, None)];
         let Some(was) = is_on(&cfg, &ask.network) else { return missing() };
         if was == ask.on {
             let _ = write!(out, "{} {}<br>", t.is_already, word(ask.on));
+            rows.push(Row::text(format!("{} {}", t.is_already, word(ask.on))));
         } else {
             let mut new = cfg.clone();
             for x in new.networks.iter_mut().filter(|x| x.name == ask.network) { x.enabled = ask.on; }
@@ -743,51 +964,89 @@ async fn networks(state: &Arc<AppState>, menu: &str, item: &WapItem, base: &str,
             if let Err(e) = crate::netlink::apply(state, new, &format!("WAP, ISSI {}", ask.issi)).await {
                 tracing::error!(error = %e, "Multi Network switch of a radio (WAP)");
                 let _ = write!(out, "{}<br>", t.failed);
+                rows.push(Row::text(t.failed));
             }
             // What is really set, also after an error.
             let set = state.networks.read().ok().and_then(|c| is_on(&c, &ask.network)).unwrap_or(was);
             let _ = write!(out, "{} {}<br>", t.is_now, word(set));
+            rows.push(Row::text(format!("{} {}", t.is_now, word(set))));
         }
-        if let Some(s) = slots.get(&ask.network) { let _ = write!(out, "{}", link(&format!("{id}/{s}"), t.status)); }
-        let _ = write!(out, "{}", link(id, t.back));
-        return done(StatusCode::OK, out);
+        if let Some(s) = slots.get(&ask.network) {
+            let _ = write!(out, "{}", link(&format!("{id}/{s}"), t.status));
+            rows.push(entry(&format!("{id}/{s}"), t.status, "", None));
+        }
+        return done(StatusCode::OK, out, rows);
     }
     let Ok(slot) = first.parse::<u8>() else { return missing() };
     let Some(at) = listed.iter().position(|(s, _)| *s == slot) else { return missing() };
     let network = listed[at].1;
     let Some(on) = is_on(&cfg, network) else { return missing() };
     let mut out = format!("<b>{}</b><br>", esc(network));
+    let mut rows = Vec::new();
     match second {
         "" => {
             // A way to the network before and after it.
+            let (before, after) = (at.checked_sub(1).and_then(|i| listed.get(i)), listed.get(at + 1));
             let way = |to: Option<&(u8, &str)>, sign| to.map(|(s, _)| link(&format!("{id}/{s}"), sign).replace("<br>", "")).unwrap_or_default();
-            let (before, after) = (way(at.checked_sub(1).and_then(|i| listed.get(i)), "<"), way(listed.get(at + 1), ">"));
-            out = format!("{} <b>{}</b> {}", before, esc(network), after).trim().to_owned() + "<br>";
-            let _ = write!(out, "{}: {}", t.status, word(on));
-            if on && cfg.enabled { let _ = write!(out, ", {}", if crate::netlink::connected(state).contains(network) { t.up } else { t.down }); }
-            out.push_str("<br>");
-            if !cfg.enabled { let _ = write!(out, "{}<br>", t.all_off); }
-            for (to, on) in [("on", true), ("off", false)] {
+            out = format!("{} <b>{}</b> {}", way(before, "<"), esc(network), way(after, ">")).trim().to_owned() + "<br>";
+            let place = if listed.len() > 1 { format!("{}/{}", at + 1, listed.len()) } else { String::new() };
+            let address = |net: Option<&(u8, &str)>| net.map(|(s, _)| to(&format!("{id}/{s}")));
+            rows.push(title(network, place, address(before), address(after)));
+            let mut status = word(on).to_owned();
+            if on && cfg.enabled { let _ = write!(status, ", {}", if crate::netlink::connected(state).contains(network) { t.up } else { t.down }); }
+            let _ = write!(out, "{}: {status}<br>", t.status);
+            rows.push(Row::Field { label: t.status.into(), value: vec![status.clone()], plain: vec![format!("{}: {status}", t.status)] });
+            if !cfg.enabled { let _ = write!(out, "{}<br>", t.all_off); rows.push(Row::text(t.all_off)); }
+            for (path, on) in [("on", true), ("off", false)] {
                 let mut w = word(on).to_owned();
                 w[..1].make_ascii_uppercase();
-                let _ = write!(out, "{}", link(&format!("{id}/{slot}/{to}"), &w));
+                let _ = write!(out, "{}", link(&format!("{id}/{slot}/{path}"), &w));
+                rows.push(entry(&format!("{id}/{slot}/{path}"), &w, "", None));
             }
-            let _ = write!(out, "{}", link(id, t.back));
         }
         "on" | "off" => {
             let want = second == "on";
-            let _ = write!(out, "{}<br>", if want { t.ask_on } else { t.ask_off });
+            let question = if want { t.ask_on } else { t.ask_off };
+            let _ = write!(out, "{question}<br>");
+            rows.extend([title(network, String::new(), None, None), Row::text(question)]);
             if asker.preview {
                 let _ = write!(out, "{}<br>", t.only_shown);
+                rows.push(Row::text(t.only_shown));
             } else if let Some(&issi) = asker.issis.first() {
                 let key = state.wap_asks.add(Ask { issi, network: network.to_owned(), on: want, since: Instant::now() });
                 let _ = write!(out, "{}", link(&format!("{id}/yes/{key}"), t.yes));
+                rows.push(entry(&format!("{id}/yes/{key}"), t.yes, "", None));
             }
             let _ = write!(out, "{}", link(&format!("{id}/{slot}"), t.no));
+            rows.push(entry(&format!("{id}/{slot}"), t.no, "", None));
         }
         _ => return missing(),
     }
-    done(StatusCode::OK, out)
+    done(StatusCode::OK, out, rows)
+}
+
+/// The positions in the order of their list, and where the asking radio is itself: emergencies
+/// first, then the nearest, the asking radio last. Without its place the newest comes first.
+async fn positions_for(state: &Arc<AppState>, asker: &Asker) -> (Vec<crate::telemetry::PositionFix>, Option<(f64, f64)>) {
+    let mut all = positions(state).await;
+    let own = all.iter().find(|f| asker.issis.contains(&f.issi)).map(|f| (f.lat, f.lon));
+    if let Some(own) = own {
+        let key = |f: &crate::telemetry::PositionFix| (asker.issis.contains(&f.issi), !f.emergency, crate::fleet_bulk::distance_km(own, (f.lat, f.lon)));
+        all.sort_by(|a, b| { let (a, b) = (key(a), key(b)); (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)) });
+    }
+    (all, own)
+}
+
+/// For the menu: how many networks of Multi Network are switched on.
+fn networks_on(state: &AppState, t: &Texts) -> String {
+    let Ok(cfg) = state.networks.read().map(|c| c.clone()) else { return String::new() };
+    let slots = state.netlinks.slots(&cfg);
+    let listed = || cfg.networks.iter().filter(|n| slots.contains_key(&n.name));
+    match (listed().count(), cfg.enabled) {
+        (0, _) => String::new(),
+        (_, false) => t.off.to_owned(),
+        _ => format!("{} {}", listed().filter(|n| n.enabled).count(), t.on),
+    }
 }
 
 /// Where the asking radio is itself, when it has sent a position.
@@ -806,7 +1065,7 @@ async fn asker(state: &AppState, login: &str, issi: Option<u32>) -> Asker {
     if !here { return Asker::default(); }
     let mut issis = vec![issi];
     issis.extend(crate::map_track::visitor_homes(state).await.get(&issi).copied().filter(|h| *h != issi));
-    Asker { issis, preview: false }
+    Asker { issis, ..Default::default() }
 }
 
 /// `GET /brew/wap` and everything below it.
@@ -817,7 +1076,9 @@ pub async fn serve(State(state): State<Arc<AppState>>, OriginalUri(uri): Origina
     let asked = uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
     let Some(login) = crate::server::verify_digest(&state, &headers, "GET", asked).await else { return crate::server::digest_challenge(&state).await };
     let issi = headers.get(X_BREW_ISSI).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok());
-    let who = asker(&state, &login, issi).await;
+    // A station that passes on a page built for the radio names the room of one answer.
+    let room = headers.get(wap_look::ROOM_HEADER).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+    let who = Asker { room, ..asker(&state, &login, issi).await };
     let base = base(&state);
     let path = uri.path().strip_prefix(base.as_str()).unwrap_or_default().trim_matches('/');
     let res = render(&state, &cfg, &base, path, &who).await;
@@ -865,9 +1126,9 @@ pub async fn api_preview(State(state): State<Arc<AppState>>, Json(mut req): Json
     let base = base(&state);
     let path = req.path.strip_prefix(base.as_str()).unwrap_or(&req.path).trim_matches('/').to_owned();
     let path = path.split('?').next().unwrap_or_default().trim_matches('/');
-    let who = Asker { issis: (req.issi != 0).then_some(req.issi).into_iter().collect(), preview: true };
+    let who = Asker { issis: (req.issi != 0).then_some(req.issi).into_iter().collect(), preview: true, room: wap_look::ROOM_PREVIEW };
     let res = render(&state, &req.config, &base, path, &who).await;
-    let status = res.status().as_u16();
+    let (status, is_ready) = (res.status().as_u16(), res.headers().contains_key(wap_look::PAGE_HEADER));
     let mut html = axum::body::to_bytes(res.into_body(), 4 * 1024 * 1024).await.map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
     // The browser has no login for the pictures: they come with the page.
     let start = format!("src=\"{base}/");
@@ -882,7 +1143,7 @@ pub async fn api_preview(State(state): State<Arc<AppState>>, Json(mut req): Json
         html = html.replace(&format!("{start}{file}\""), &format!("src=\"data:{kind};base64,{data}\""));
     }
     // As JSON: the page is never a document of the dashboard's own origin.
-    Json(serde_json::json!({"status": status, "html": html})).into_response()
+    Json(serde_json::json!({"status": status, "html": html, "ready": is_ready})).into_response()
 }
 
 /// Address of the menu: `/brew/wap`.

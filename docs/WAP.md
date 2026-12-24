@@ -38,11 +38,16 @@ are written to the config file.
 | --- | --- |
 | Stations | every station with the number of its radios, or offline; with its location also distance and direction |
 | Radios | registered radios and terminals with call sign, station and groups |
-| Positions | last GPS position with its age, and distance and direction from the asking radio |
+| Positions | last GPS position with date and time, and distance and direction from the asking radio; the nearest first |
 | Multi Network | the links to other networks, to switch them on and off (see below) |
 | Picture test | small pictures in several formats and widths, to see what a radio can draw; needs Bost FlowStation v0.8.23 or newer |
 | Own page | HTML that you type or upload, at most 32 KB; text and links arrive on the radio |
 | Link | another web site; the station loads it without the Brew login |
+
+Behind an entry the menu shows how many there are (stations, radios, positions,
+networks switched on) and marks a link to another web site with *(Web)*. A list
+starts with its name and the number of its entries, a single page says where it
+is in the list (*2 of 3*).
 
 `<` and `>` next to a name lead to the entry before and after it in the list.
 *Map* below a position and below the location of a station shows the area around
@@ -81,6 +86,36 @@ was seen in the telemetry since the server started.
 
 **On the radio** next to the menu shows the pages as a radio sees them. Enter
 its ISSI under *Seen by* to check its rights.
+
+## Look of the pages
+
+*Look of the pages* in the settings, for all radios:
+
+| Look | `look` | What the radio gets |
+| --- | --- | --- |
+| Text (default) | `text` | text, links and small pictures; every station passes that on |
+| Colours and number keys | `colours` | a title band with a symbol, a line below each entry, every second one shaded; the keys 1 to 9 open the entries and 0 leads back; values stand below their name |
+| Symbols | `icons` | the title band and a small symbol in front of each entry, the lines as in *Text* |
+
+*Colours* and *Symbols* are pages built for the browser of a radio: XHTML with a
+style sheet. A station passes such a page on as it is when it runs Bost
+FlowStation v0.8.23 or newer and the radio takes answers that are large enough.
+Every other station gets *Text*, so nothing changes there.
+
+- They take longer on air. Such a page has up to about 1400 octets instead of
+  545, and each symbol is a request of its own the first time a radio shows it.
+- What a radio draws of a style sheet is up to its browser. *Style test* at the
+  end of the picture test shows it in 14 numbered lines, whatever the look is. A
+  photo of the display tells which look fits the radio.
+- A page that is longer than one answer comes in parts, with `<` and `>` between
+  them. In *Colours* a part has at most nine entries, one for each number key.
+- Own pages and links to web sites stay as they are in every look.
+- The preview on the dashboard shows the chosen look.
+
+How a station asks for such a page: it names the octets it has for the style
+sheet and the content of one answer in the request header `X-Brew-Wap-Room`,
+with each address of a link or a picture counted as 11 octets. The server marks
+the page with `X-Brew-Wap-Page: ready`.
 
 ## Language
 
@@ -126,6 +161,7 @@ language = "en"               # of the pages: en or de; a radio can choose the o
 timezone = "Europe/Vienna"    # of the times on them; without it UTC
 map = true                    # map below a place, from OpenStreetMap
 map_look = "grey"             # black-white, grey, colours-4 or colours-8
+look = "text"                 # of the pages: text, colours or icons
 
 [[wap.items]]
 id = "positions"              # address: /brew/wap/positions

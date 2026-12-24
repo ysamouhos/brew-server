@@ -230,7 +230,7 @@ a.tile{color:inherit;cursor:pointer}
 .sdsgrid{display:grid;gap:18px;grid-template-columns:minmax(0,1fr)}.sdsgrid>.card{margin:0}
 @media (min-width:1280px){.sdsgrid.two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 .wpg{display:grid;gap:16px;align-items:start}.wpi{display:flex;align-items:center;gap:10px;padding:10px 18px;border-top:1px solid var(--border);flex-wrap:wrap}.wpi.off{opacity:.55}.wpic{display:grid;place-items:center;color:var(--accent)}.wpt{flex:1;min-width:120px;overflow-wrap:anywhere}.wpt .sub{display:block}.wpb{display:flex;gap:6px}
-.wps img{display:block;max-width:100%;image-rendering:pixelated} .wps img+br{display:none}
+.wps img{display:block;max-width:100%;image-rendering:pixelated} .wps img+br{display:none} .wps img.wl-in{display:inline;vertical-align:-3px} .wps .wl p{margin:0}
 .wps{margin:6px auto 14px;width:min(240px,100%);min-height:180px;max-height:300px;overflow:auto;padding:10px;border:10px solid #2b2f36;border-radius:14px;background:#eef3f8;color:#10151c;font:14px/1.45 system-ui,sans-serif;overflow-wrap:anywhere}.sb .wps{margin:6px 0 0;min-height:90px}.wps button{all:unset;color:#1446b8;text-decoration:underline;cursor:pointer}.wps button:focus-visible{outline:2px solid #1446b8}
 .wpk{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:8px;margin-top:5px}.wpk button{display:grid;justify-items:center;gap:4px;padding:10px 4px;border:1px solid var(--border);border-radius:10px;background:none;color:inherit;font:inherit;font-size:12.5px;cursor:pointer}.wpk button[aria-checked=true]{border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
 @media(min-width:1000px){.wpg{grid-template-columns:minmax(0,1.7fr) minmax(300px,1fr)}}
@@ -3282,24 +3282,30 @@ R.wap=()=>{
 };
 const wpScreen=()=>`<div class="wps" aria-live="polite">${UI.wpHtml||'<span>…</span>'}</div>`;
 // The page as text and links. Parsed, never run: nothing of it gets into the dashboard but its text.
-function wpText(html){
+// With look, a page built for a radio also keeps its lines and letters and the plain rules of its style sheet, bound to the screen.
+function wpText(html,look){
   const doc=new DOMParser().parseFromString(html,'text/html');let out='';
+  const cls=c=>{const k=(c.getAttribute('class')||'').match(/^[a-z]$/);return k?` class="wl-${k[0]}"`:'';};
   const br=()=>{if(out&&!out.endsWith('<br>'))out+='<br>';};
   const walk=(n,a)=>{for(const c of n.childNodes){
     if(c.nodeType===3)out+=esc(c.nodeValue.replace(/\s+/g,' '));
     else if(c.nodeType===1){const t=c.tagName;if(/^(SCRIPT|STYLE|HEAD|TEMPLATE|NOSCRIPT)$/.test(t))continue;
       if(t==='BR'){out+='<br>';continue;}
-      if(t==='IMG'){const l=c.getAttribute('alt');if(a){if(l)out+=esc(l);}else{const s=c.getAttribute('src')||'';if(/^data:image\/(png|gif|jpeg);base64,/.test(s))out+=`<img src="${esc(s)}" alt="${esc(l||'')}">`;else if(/^(\/|data:image\/)/.test(s))out+='<span class="mut">[picture]</span>';}continue;}
+      if(t==='IMG'){const l=c.getAttribute('alt');if(a){if(l)out+=esc(l);}else{const s=c.getAttribute('src')||'';if(/^data:image\/(png|gif|jpeg);base64,/.test(s))out+=`<img${look&&!(c.nextSibling&&c.nextSibling.nodeName==='BR')?' class="wl-in"':''} src="${esc(s)}" alt="${esc(l||'')}">`;else if(/^(\/|data:image\/)/.test(s))out+='<span class="mut">[picture]</span>';}continue;}
+      if(look&&!a&&/^(DIV|P|B|I|EM|U|STRONG|SPAN|BIG|SMALL)$/.test(t)){const e=t.toLowerCase();out+=`<${e}${cls(c)}>`;walk(c,a);out+=`</${e}>`;continue;}
       const blk=/^(P|DIV|H[1-6]|UL|OL|LI|TR|TABLE|SECTION|ARTICLE|HEADER|FOOTER|HR|PRE)$/.test(t);if(blk)br();
-      if(t==='A'&&!a&&c.getAttribute('href')){out+=`<button type="button" data-h="${esc(c.getAttribute('href'))}" onclick="wpFollow(this.dataset.h)">`;walk(c,true);out+='</button>';}
+      if(t==='A'&&!a&&c.getAttribute('href')){out+=`<button type="button"${look?cls(c):''} data-h="${esc(c.getAttribute('href'))}" onclick="wpFollow(this.dataset.h)">`;walk(c,true);out+='</button>';}
       else walk(c,a);
       if(blk)br();}
   }};
-  walk(doc.body,false);return out||'(empty page)';
+  walk(doc.body,false);
+  if(look){const css=[...doc.querySelectorAll('style')].map(s=>s.textContent).join('');
+    out=`<style>${[...css.matchAll(/(\.[a-z]|[a-z]+)\{([-a-z0-9#:;%. ]*)\}/g)].map(([,s,d])=>`.wps .wl ${s[0]==='.'?'.wl-'+s[1]:s}{${d}}`).join('')}</style><div class="wl">${out}</div>`;}
+  return out||'(empty page)';
 }
 async function wpShow(path,cfg,box){
   const p=UI.wpPath=path||'';let h;
-  try{const r=await postJ('/api/wap/preview',{config:cfg||D.wap.config,path:p,issi:Number(UI.wpAs)||0});h=r.status===302?'(opens the web site)':wpText(r.html);}
+  try{const r=await postJ('/api/wap/preview',{config:cfg||D.wap.config,path:p,issi:Number(UI.wpAs)||0});h=r.status===302?'(opens the web site)':wpText(r.html,r.ready);}
   catch(e){h=esc(e.message);}
   if(p!==UI.wpPath)return;
   if(box){const b=$(box);if(b)b.innerHTML=h;return;}
@@ -3323,11 +3329,12 @@ function wpSettings(){
   const c=D.wap.config;$('sheet').classList.remove('full');
   $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">WAP settings</h3></div><div class="sb">
    <div><label class="l" for="wps-l">Language on the radio</label><select class="f" id="wps-l" style="width:100%">${[['en','English'],['de','Deutsch']].map(([k,l])=>`<option value="${k}" ${c.language===k?'selected':''}>${l}</option>`).join('')}</select><div class="mut" style="font-size:12px;margin-top:4px">Each radio can choose the other one at the end of the menu. Standard names such as <i>Positions</i> are translated, your own stay as you wrote them.</div></div>
+   <div><label class="l" for="wps-s">Look of the pages</label><select class="f" id="wps-s" style="width:100%">${[['text','Text (every station)'],['colours','Colours and number keys'],['icons','Symbols']].map(([k,l])=>`<option value="${k}" ${(c.look||'text')===k?'selected':''}>${l}</option>`).join('')}</select><div class="mut" style="font-size:12px;margin-top:4px">Colours and symbols need a station that passes such pages on, every other station shows text. They take longer to load, and what a radio draws of them is up to its browser: <i>Style test</i> in the picture test shows it.</div></div>
    <div><label class="l" for="wps-z">Time zone of the times</label><input class="f" id="wps-z" value="${esc(c.timezone||wpZone())}" placeholder="Europe/Vienna" autocomplete="off" spellcheck="false" style="width:100%"></div>
    <label style="display:flex;gap:12px;align-items:flex-start"><button type="button" class="tog" role="switch" id="wps-m" aria-label="Map" aria-checked="${c.map!==false}" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button><span><b>Map</b><div class="mut" style="font-size:12.5px">Below the place of a radio or a station. This server loads it from OpenStreetMap, which sees the area that is asked for.</div></span></label>
    <div><label class="l" for="wps-k">Look of the map</label><select class="f" id="wps-k" style="width:100%">${[['black-white','Black and white (fastest)'],['grey','Shades of grey'],['colours-4','4 colours'],['colours-8','8 colours']].map(([k,l])=>`<option value="${k}" ${(c.map_look||'grey')===k?'selected':''}>${l}</option>`).join('')}</select><div class="mut" style="font-size:12px;margin-top:4px">More colours take longer to load on a radio.</div></div>
    <div class="msg" id="sheet-msg" style="padding:0"></div></div>
-   <div class="acts"><button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="const c=wpCfg();c.map=$('wps-m').getAttribute('aria-checked')==='true';c.map_look=v('wps-k');c.language=v('wps-l');c.timezone=v('wps-z');c.zoned=true;wpSave(c,'Saved.')">Save</button></div>`;
+   <div class="acts"><button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="const c=wpCfg();c.map=$('wps-m').getAttribute('aria-checked')==='true';c.map_look=v('wps-k');c.look=v('wps-s');c.language=v('wps-l');c.timezone=v('wps-z');c.zoned=true;wpSave(c,'Saved.')">Save</button></div>`;
   $('scrim').classList.add('on');
 }
 function wpEdit(k){
@@ -4668,6 +4675,8 @@ mod tests {
         }
         for kind in ["stations:[", "radios:[", "positions:[", "networks:[", "pictures:[", "page:[", "link:["] { assert!(PAGE_HTML.contains(kind), "{kind}"); }
         assert!(PAGE_HTML.contains("postJ('/api/wap/settings',cfg)") && PAGE_HTML.contains("postJ('/api/wap/preview',{config:"), "preview before saving");
+        assert!(PAGE_HTML.contains("id=\"wps-s\"") && PAGE_HTML.contains("c.look=v('wps-s');") && PAGE_HTML.contains("wpText(r.html,r.ready)"), "the look of the pages is set and shown");
+        for look in ["['text','Text (every station)']", "['colours','Colours and number keys']", "['icons','Symbols']"] { assert!(PAGE_HTML.contains(look), "{look}"); }
     }
 
     #[test]
