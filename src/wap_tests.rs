@@ -860,7 +860,10 @@ async fn a_map_in_a_look_has_its_strips_below_the_zooms() {
         c.look = look;
         let (_, is_ready, style, body) = dressed(&state, &c, "positions/2320973/map", &passing(room)).await;
         assert!(is_ready && body.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/t/map.png\"/> OE1TST 2320973</div>"), "{body}");
-        assert!(body.contains(">Weit <a href=\"/brew/wap/positions/2320973/mid\">Mittel</a> <a href=\"/brew/wap/positions/2320973/near\">Nah</a><"), "{body}");
+        assert!(body.contains("><b>1</b>Weit <b>2</b><a accesskey=\"2\" href=\"/brew/wap/positions/2320973/mid\">Mittel</a> <b>3</b><a accesskey=\"3\" href=\"/brew/wap/positions/2320973/near\">Nah</a><"), "keys 1, 2, 3 for the zooms: {body}");
+        let (_, _, _, near) = dressed(&state, &c, "positions/2320973/near", &passing(room)).await;
+        assert!(near.contains("<b>1</b><a accesskey=\"1\" href=\"/brew/wap/positions/2320973/map\">Weit</a> <b>2</b><a accesskey=\"2\" href=\"/brew/wap/positions/2320973/mid\">Mittel</a> <b>3</b>Nah<"), "each key keeps its zoom: {near}");
+        assert!(near.contains("accesskey=\"0\"") && near.matches("accesskey=\"").count() == 3, "0 goes back: {near}");
         assert_eq!(body.matches("<img alt=\"\" src=\"/brew/wap/positions/map-").count(), strips, "all strips on one page: {body}");
         assert!(body.contains("&#169; OpenStreetMap") && body.contains("href=\"/brew/wap/positions/2320973\">Zur&#252;ck</a>") && !body.contains("Men&#252;"), "{body}");
         assert!(style.len() + wap_look::wire(&body) <= room);

@@ -5,7 +5,8 @@ All notable changes to brew-server, newest first.
 Version 2.0.15 (WAP: map below a position) changes:
 
 - **Map on the radio:** *Map* below the position of a radio and the location of
-  a station, in three zooms: *Wide*, *Mid* and *Near* (single houses). It
+  a station, in three zooms: *Wide*, *Mid* and *Near* (single houses), on the
+  keys 1, 2 and 3 in the look with colours. It
   arrives in at most 8 small pictures. *Look of the map* in the settings of the
   WAP page: black and white (fastest), shades of grey, 4 or 8 colours. The map
   comes from OpenStreetMap, which sees the area that is asked for; switch: *Map*

@@ -54,7 +54,8 @@ is in the list (*2 of 3*).
 `<` and `>` next to a name lead to the entry before and after it in the list.
 *Map* below a position and below the location of a station shows the area around
 it. Above the map are its three zooms: *Wide* (about 5 km), *Mid* (streets,
-about 650 m) and *Near* (single houses, about 170 m). The server loads the map
+about 650 m) and *Near* (single houses, about 170 m); in the look with colours
+the keys 1, 2 and 3 of the radio choose them. The server loads the map
 from OpenStreetMap, draws it in few colours and cuts it into PNG pictures of at
 most 541 octets, because a radio gets no more in one small answer (see *Larger
 pictures* for radios that take more). OpenStreetMap sees

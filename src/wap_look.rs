@@ -208,8 +208,14 @@ impl Dress {
             Row::Picture { label, src } => {
                 format!("{}<img alt=\"\" src=\"{}\"/><br/>", if label.is_empty() { String::new() } else { format!("{}<br/>", asc(label)) }, esc(src))
             }
+            // The zooms of a map: keys 1, 2 and 3, each always the same zoom. The one that is shown has no link.
+            // Key and name stand together, so that the three stay on one line of a radio.
             Row::Ways(ways) => {
-                let ways: Vec<String> = ways.iter().map(|(to, name)| to.as_ref().map_or_else(|| asc(name), |to| Self::link(to, name, ""))).collect();
+                pen.rules.keys = true;
+                let ways: Vec<String> = ways.iter().zip(1..).map(|((to, name), k)| match to {
+                    Some(to) => format!("<b>{k}</b>{}", Self::link(to, name, &format!(" accesskey=\"{k}\""))),
+                    None => format!("<b>{k}</b>{}", asc(name)),
+                }).collect();
                 self.line(ways.join(" "), pen)
             }
             // The last line of the page: key 0 goes back.
