@@ -11,6 +11,11 @@ Version 2.0.15 (WAP: map below a position) changes:
   comes from OpenStreetMap, which sees the area that is asked for; switch: *Map*
   in the settings of the WAP page. Who may see a position may see its map. Needs
   Bost FlowStation v0.8.23 or newer and a radio that draws PNG pictures.
+- **Larger pictures:** a station that says how large a picture may be for its
+  radio gets maps and own pictures in fewer parts, down to one picture without
+  lines between the parts. Other stations get the small parts as before.
+  Switch: *Larger pictures* in the settings of the WAP page. Needs Bost
+  FlowStation v0.8.23 or newer.
 - **Old radios, forms and WML on own pages:** *Page format for the radios* in
   the settings of the WAP page: *Automatic* (each radio gets what its browser
   takes, an older one WML), *XHTML (WAP 2)* or *WML (WAP 1)* for all radios. An

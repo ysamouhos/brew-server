@@ -60,6 +60,7 @@ const ASK_FOR: Duration = Duration::from_secs(300);
 /// `map`: a map below the place of a radio or a station, loaded from OpenStreetMap. `map_look`: `black-white`, `grey`, `colours-4` or `colours-8`.
 /// `look`: of the pages, `colours` or `text`; colours only through a station that passes them on.
 /// `markup`: what the stations send to the radios, `auto` (what the browser of each radio takes), `xhtml` or `wml`.
+/// `large_pictures`: maps and own pictures in as few parts as the station says its radio takes; off = always small parts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WapConfig {
@@ -72,6 +73,7 @@ pub struct WapConfig {
     pub map_look: crate::wap_map::Look,
     pub look: Look,
     pub markup: Markup,
+    pub large_pictures: bool,
     pub items: Vec<WapItem>,
 }
 
@@ -204,6 +206,7 @@ impl Default for WapConfig {
             map_look: Default::default(),
             look: Look::default(),
             markup: Markup::default(),
+            large_pictures: true,
             // Where somebody is right now is nobody's business until it is opened.
             items: vec![item("stations", "Stations", Kind::Stations, true), item("radios", "Radios", Kind::Radios, true), item("positions", "Positions", Kind::Positions, false)],
         }
@@ -266,6 +269,8 @@ pub struct Asker {
     pub preview: bool,
     /// Octets of a page that the station passes on as it is built, see [`wap_look::ROOM_HEADER`]; 0: it passes on text.
     pub room: usize,
+    /// Octets of the largest picture for this radio, see [`wap_look::PICTURE_HEADER`]; 0: one small packet.
+    pub picture: usize,
 }
 
 impl WapItem {
@@ -588,7 +593,11 @@ const NAME_MAX: usize = 20;
 
 /// The lines of a page, with the way back to its list (`back`, below the menu) and to the menu. `out` is the page in
 /// the look `text`, `rows` is what the look for a radio is made of; `icon` is the symbol in the titles that follow.
-struct Lines<'a> { base: &'a str, id: &'a str, t: &'static Texts, back: Option<&'a str>, out: String, rows: Vec<Row>, dress: &'a Dress, icon: &'static str }
+struct Lines<'a> {
+    base: &'a str, id: &'a str, t: &'static Texts, back: Option<&'a str>, out: String, rows: Vec<Row>, dress: &'a Dress, icon: &'static str,
+    /// Octets a strip of a map or a picture may have for the radio that asks.
+    strip: usize,
+}
 
 impl Lines<'_> {
     fn plain(&mut self, s: &str) { let _ = write!(self.out, "{}<br>", esc(s)); }
@@ -675,9 +684,9 @@ impl Lines<'_> {
         let _ = write!(self.out, "{}<br>", zooms.join(" "));
         self.rows.push(Row::Ways(ways));
         let view = View::at(at.0, at.1, z);
-        let strips = match view { Some(v) => state.wap_maps.strips(v, look).await, None => None };
+        let strips = match view { Some(v) => state.wap_maps.strips_of(v, look, self.strip).await, None => None };
         if let (Some(v), Some(strips)) = (view, strips) {
-            for n in 0..strips.len() { self.picture("", &v.file(look, n)); }
+            for n in 0..strips.len() { self.picture("", &v.file_of(look, n, self.strip)); }
             self.text("© OpenStreetMap");
         } else {
             self.text(self.t.no_map);
@@ -774,7 +783,7 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
         _ => (rest, None),
     };
     let place = format!("{id}/{}", rest.unwrap_or_default());
-    let mut l = Lines { base, id, t, back: rest.map(|_| if map.is_some() { place.as_str() } else { id }), out: String::new(), rows: Vec::new(), dress: &dress, icon: icon(item.kind) };
+    let mut l = Lines { base, id, t, back: rest.map(|_| if map.is_some() { place.as_str() } else { id }), out: String::new(), rows: Vec::new(), dress: &dress, icon: icon(item.kind), strip: crate::wap_map::strip_octets(asker.picture) };
     let now = crate::telemetry::now_ms();
     let title = item.name(language);
     match (item.kind, rest) {
@@ -804,7 +813,7 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
         }
         (Kind::Stations | Kind::Positions, Some(file)) if cfg.map && file.starts_with("map-") => {
             let strip = match crate::wap_map::View::parse(file) {
-                Some((view, look, n)) => state.wap_maps.strips(view, look).await.and_then(|s| s.get(n).cloned()),
+                Some((view, look, n, octets)) => state.wap_maps.strips_of(view, look, octets).await.and_then(|s| s.get(n).cloned()),
                 None => None,
             };
             match strip {
@@ -916,15 +925,15 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
         // An own picture, in strips like a map.
         (Kind::Picture, None) => {
             l.title(title);
-            match crate::wap_picture::Picture::kept(&item.picture).ok().and_then(|p| p.strips()) {
-                Some(strips) => for n in 0..strips.len() { l.picture("", &crate::wap_picture::file(&item.picture, n)); },
+            match crate::wap_picture::Picture::kept(&item.picture).ok().and_then(|p| p.strips_of(l.strip)) {
+                Some(strips) => for n in 0..strips.len() { l.picture("", &crate::wap_picture::file_of(&item.picture, n, l.strip)); },
                 None => l.text(t.missing),
             }
             l.done(title)
         }
         (Kind::Picture, Some(file)) => {
             let strip = crate::wap_picture::strip_of(&item.picture, file)
-                .and_then(|n| crate::wap_picture::Picture::kept(&item.picture).ok()?.strips()?.into_iter().nth(n));
+                .and_then(|(n, octets)| crate::wap_picture::Picture::kept(&item.picture).ok()?.strips_of(octets)?.into_iter().nth(n));
             match strip {
                 Some(png) => (StatusCode::OK, [(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "no-store")], png).into_response(),
                 None => back(StatusCode::NOT_FOUND, t.missing),
@@ -1129,7 +1138,9 @@ pub async fn serve(State(state): State<Arc<AppState>>, OriginalUri(uri): Origina
     let issi = headers.get(X_BREW_ISSI).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok());
     // A station that passes on a page built for the radio names the room of one answer.
     let room = headers.get(wap_look::ROOM_HEADER).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
-    let who = Asker { room: cfg.markup.room(room), ..asker(&state, &login, issi).await };
+    // And how large a picture may be for this radio, where that is more than one small packet.
+    let picture = headers.get(wap_look::PICTURE_HEADER).filter(|_| cfg.large_pictures).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+    let who = Asker { room: cfg.markup.room(room), picture, ..asker(&state, &login, issi).await };
     let base = base(&state);
     let path = uri.path().strip_prefix(base.as_str()).unwrap_or_default().trim_matches('/');
     let mut res = render(&state, &cfg, &base, path, &who).await;
@@ -1180,7 +1191,7 @@ pub async fn api_preview(State(state): State<Arc<AppState>>, Json(mut req): Json
     let base = base(&state);
     let path = req.path.strip_prefix(base.as_str()).unwrap_or(&req.path).trim_matches('/').to_owned();
     let path = path.split('?').next().unwrap_or_default().trim_matches('/');
-    let who = Asker { issis: (req.issi != 0).then_some(req.issi).into_iter().collect(), preview: true, room: req.config.markup.room(wap_look::ROOM_PREVIEW) };
+    let who = Asker { issis: (req.issi != 0).then_some(req.issi).into_iter().collect(), preview: true, room: req.config.markup.room(wap_look::ROOM_PREVIEW), picture: 0 };
     let res = render(&state, &req.config, &base, path, &who).await;
     let (status, is_ready) = (res.status().as_u16(), res.headers().contains_key(wap_look::PAGE_HEADER));
     let mut html = axum::body::to_bytes(res.into_body(), 4 * 1024 * 1024).await.map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();

@@ -22,6 +22,9 @@ use std::fmt::Write;
 
 /// Set by a station that passes on a page built for the radio: octets of one answer for the style sheet and the content.
 pub const ROOM_HEADER: &str = "X-Brew-Wap-Room";
+/// Set by a station that can pass on a picture larger than one packet, or knows that its radio takes
+/// larger packets: octets of the largest picture for this radio.
+pub const PICTURE_HEADER: &str = "X-Brew-Wap-Picture";
 /// Marks such a page.
 pub const PAGE_HEADER: &str = "X-Brew-Wap-Page";
 pub const PAGE_READY: &str = "ready";

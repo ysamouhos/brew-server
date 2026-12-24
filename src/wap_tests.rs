@@ -382,7 +382,7 @@ fn places_and_directions() {
     assert_eq!([EN.way((48.0, 16.0), (48.2, 16.15)), DE.way((48.0, 16.0), (48.0, 16.134))], ["25 km NE", "10 km O"], "whole kilometres from 10 km on");
     assert_eq!([EN.way((48.0, 16.0), (48.00896, 16.0)), EN.way((48.0, 16.0), (48.0089, 16.0))], ["1.0 km N", "990 m N"], "never 1000 m");
     let dress = Dress::default();
-    let mut south_west = Lines { base: "", id: "", t: &DE, back: None, out: String::new(), rows: Vec::new(), dress: &dress, icon: "" };
+    let mut south_west = Lines { base: "", id: "", t: &DE, back: None, out: String::new(), rows: Vec::new(), dress: &dress, icon: "", strip: crate::wap_map::STRIP_OCTETS };
     south_west.place(-33.5, -70.6);
     assert_eq!(south_west.out, "FF46qm<br>33.50000 S<br>70.60000 W<br>");
     assert_eq!([0, 59, 60 * 60, 49 * 3600].map(|s| EN.age(s * 1000)), ["now", "now", "1 h", "2 d"]);
@@ -617,6 +617,20 @@ async fn a_named_markup_is_told_to_the_station() {
 
     state.wap.write().unwrap().markup = Markup::Wml;
     let wml = head(as_station(addr, "/brew/wap", "100001", "secret", &extra).await);
+    // What the station names for a picture is read from its request.
+    state.wap.write().unwrap().markup = Markup::Auto;
+    let item = with_picture(&mut state.wap.write().unwrap(), Default::default());
+    let whole = crate::wap_picture::file_of(&item, 0, crate::wap_map::PICTURE_OCTETS);
+    let large = as_station(addr, "/brew/wap/mast", "100001", "secret", &format!("{extra}{}: 8188\r\n", wap_look::PICTURE_HEADER)).await;
+    assert!(large.contains(&whole) && large.matches("src=\"/brew/wap/mast/").count() == 1, "{large}");
+    let small = as_station(addr, "/brew/wap/mast", "100001", "secret", &extra).await;
+    assert!(!small.contains(&whole) && small.matches("src=\"/brew/wap/mast/").count() > 1, "{small}");
+    // Switched off on the server: small parts whatever the station names.
+    state.wap.write().unwrap().large_pictures = false;
+    let off = as_station(addr, "/brew/wap/mast", "100001", "secret", &format!("{extra}{}: 8188\r\n", wap_look::PICTURE_HEADER)).await;
+    assert!(!off.contains(&whole) && off.matches("src=\"/brew/wap/mast/").count() > 1, "{off}");
+    state.wap.write().unwrap().large_pictures = true;
+    state.wap.write().unwrap().markup = Markup::Wml;
     assert!(wml.contains("x-brew-wap-markup: wml") && !wml.contains("x-brew-wap-page"), "text and links for a deck of WML: {wml}");
     // Also what is refused says so: the station follows the last page it got.
     let refused = head(as_station(addr, "/brew/wap/positions", "100002", "other", &extra).await);
@@ -940,6 +954,60 @@ fn with_picture(c: &mut WapConfig, look: crate::wap_picture::Look) -> String {
     let text = crate::wap_picture::prepare(&upload(416, 312, photo), look, Default::default()).unwrap().text().unwrap();
     c.items.push(WapItem { id: "mast".into(), title: "Sendemast".into(), kind: Kind::Picture, for_all: true, issis: Vec::new(), hidden: false, html: String::new(), url: String::new(), picture: text.clone() });
     text
+}
+
+/// A station names how large a picture may be for its radio: map and own picture come in fewer
+/// pictures, in one where it fits. A station that names nothing gets the strips of one small packet.
+#[tokio::test]
+async fn larger_pictures_for_a_radio_whose_station_names_the_room() {
+    use crate::wap_map::{View, HEIGHT, PICTURE_OCTETS, STRIP_OCTETS, WIDE, WIDTH};
+    let state = network().await;
+    let mut c = cfg();
+    c.items[2].issis = vec![ME];
+    let text = with_picture(&mut c, Default::default());
+    c.tidy();
+    let area = View::at(48.2082, 16.5, WIDE).unwrap();
+    state.wap_maps.fill(area, |x, y| if (x * 7919 + y * 104_729 + x * y * 31) % 97 < 9 { [60; 3] } else { [230; 3] });
+    let size = |png: &[u8]| {
+        let reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().unwrap();
+        (reader.info().width as usize, reader.info().height as usize)
+    };
+    let own = crate::wap_picture::Picture::kept(&text).unwrap();
+    let mut counts = Vec::new();
+    for (named, octets) in [(0, STRIP_OCTETS), (545, STRIP_OCTETS), (1396, 1300), (8188, PICTURE_OCTETS)] {
+        let who = Asker { picture: named, ..me() };
+        let mut all = Vec::new();
+        for path in ["positions/2320973/map", "mast"] {
+            let page = get(&state, &c, path, &who).await.1;
+            let files: Vec<String> = page.split("src=\"/brew/wap/").skip(1).map(|p| p.split('"').next().unwrap().to_owned()).collect();
+            assert!(!files.is_empty(), "{path}: {page}");
+            let mut rows = 0;
+            for f in &files {
+                assert_eq!(f.ends_with(&format!("-{octets}.png")), octets != STRIP_OCTETS, "{f}");
+                // The picture is the same whoever asks for it: the station that keeps it names no room.
+                let res = render(&state, &c, "/brew/wap", f, &me()).await;
+                assert_eq!((res.status(), res.headers()[header::CONTENT_TYPE].to_str().unwrap()), (StatusCode::OK, "image/png"), "{f}");
+                let png = axum::body::to_bytes(res.into_body(), 99_999).await.unwrap();
+                assert!(png.len() <= octets, "{f}: {}", png.len());
+                rows += size(&png).1;
+            }
+            all.push((files.len(), rows));
+        }
+        counts.push(all);
+    }
+    // Nothing named, or one small packet: as before.
+    assert_eq!(counts[0], counts[1]);
+    assert!(counts[0][0].0 > 1 && counts[0][1].0 > 1, "{counts:?}");
+    // A larger packet: fewer strips of the same picture.
+    assert!(counts[2][0].0 < counts[0][0].0 && counts[2][1].0 < counts[0][1].0, "{counts:?}");
+    assert_eq!(counts[2][1].1, own.height, "{counts:?}");
+    // Answers of several packets: the whole map and the whole picture, each as one.
+    assert_eq!(counts[3], [(1, HEIGHT), (1, own.height)], "{counts:?}");
+    assert_eq!(WIDTH, 208);
+    // A size that this server does not give out is no address of a picture.
+    for bad in [format!("positions/{}", area.file_of(c.map_look, 0, 1234)), format!("mast/{}", crate::wap_picture::file_of(&text, 0, 1234)), format!("mast/{}", crate::wap_picture::file_of(&text, 1, PICTURE_OCTETS))] {
+        assert_eq!(get(&state, &c, &bad, &me()).await.0, 404, "{bad}");
+    }
 }
 
 #[tokio::test]

@@ -56,7 +56,8 @@ is in the list (*2 of 3*).
 it. Above the map are its three zooms: *Wide* (about 5 km), *Mid* (streets,
 about 650 m) and *Near* (single houses, about 170 m). The server loads the map
 from OpenStreetMap, draws it in few colours and cuts it into PNG pictures of at
-most 541 octets, because a radio gets no more in one answer. OpenStreetMap sees
+most 541 octets, because a radio gets no more in one small answer (see *Larger
+pictures* for radios that take more). OpenStreetMap sees
 which area is asked for, not for whom. The server keeps the map for a week in
 memory. The switch is *Map* in the settings of the page. The station needs Bost
 FlowStation v0.8.23 or newer.
@@ -113,6 +114,27 @@ again.
 The server keeps only the finished small picture, in the config file with its
 entry (`picture`). The station needs Bost FlowStation v0.8.23 or newer and the
 radio must draw PNG pictures; the picture test shows that.
+
+## Larger pictures
+
+A station names with every request how large a picture may be for its radio
+(`X-Brew-Wap-Picture`, in octets). The server then cuts maps and own pictures
+into as few parts as fit:
+
+| The radio takes | Parts of at most | A map arrives in |
+| --- | --- | --- |
+| small answers, or the station names nothing | 541 octets | up to 8 parts |
+| answers of 1400 octets | 1300 octets | fewer parts, mostly 2 or 3 |
+| an answer in several packets | 8000 octets | one picture, no lines between parts |
+
+The picture is the same in every case and takes about as long to load; a
+radio draws a part when all of it has arrived. If the browser of a radio does
+not take an answer in several packets after all, the station notices: that
+picture fails once, and from the next page on the radio gets parts again.
+
+*Larger pictures* in the settings of the page (`large_pictures`) is on unless
+you switch it off; off means parts of 541 octets for every radio. Switch it off
+if a radio shows no pictures. Needs Bost FlowStation v0.8.23 or newer.
 
 ## Own pages
 
@@ -228,6 +250,7 @@ map = true                    # map below a place, from OpenStreetMap
 map_look = "grey"             # black-white, grey, colours-4 or colours-8
 look = "colours"              # of the pages: colours or text
 markup = "auto"               # what the radios get: auto, xhtml or wml
+large_pictures = true         # maps and own pictures in as few parts as a radio takes
 
 [[wap.items]]
 id = "positions"              # address: /brew/wap/positions

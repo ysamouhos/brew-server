@@ -27,8 +27,15 @@ pub const WIDTH: usize = 208;
 pub const HEIGHT: usize = 128;
 /// So many fit on one page of a station, below the name and the other zooms.
 pub const MAX_STRIPS: usize = 8;
-/// The largest answer a station can give to a radio.
+/// The largest answer a station can give to a radio that takes no more than one small packet.
 pub const STRIP_OCTETS: usize = 541;
+/// The largest picture that is made for a radio, whatever its station names.
+pub const PICTURE_OCTETS: usize = 8000;
+
+/// How large a strip may be for a radio whose station names `named` octets for a picture (see
+/// [`crate::wap_look::PICTURE_HEADER`]; 0: it names none). In steps of 100, so that the radios of a
+/// station share their maps.
+pub fn strip_octets(named: usize) -> usize { (named.min(PICTURE_OCTETS) / 100 * 100).max(STRIP_OCTETS) }
 
 const TILE: usize = 256;
 /// OpenStreetMap asks to keep tiles for at least a week.
@@ -116,14 +123,25 @@ impl View {
     }
 
     /// `map-<zoom>-<x>-<y>-<look>-<strip>.png`
-    pub fn file(&self, look: Look, strip: usize) -> String { format!("map-{}-{}-{}-{}-{strip}.png", self.z, self.x, self.y, look.number()) }
+    pub fn file(&self, look: Look, strip: usize) -> String { self.file_of(look, strip, STRIP_OCTETS) }
 
-    pub fn parse(file: &str) -> Option<(Self, Look, usize)> {
+    /// The same for strips of up to `octets`, which are other pictures: `...-<strip>-<octets>.png`.
+    pub fn file_of(&self, look: Look, strip: usize, octets: usize) -> String {
+        let cut = if octets == STRIP_OCTETS { String::new() } else { format!("-{octets}") };
+        format!("map-{}-{}-{}-{}-{strip}{cut}.png", self.z, self.x, self.y, look.number())
+    }
+
+    /// View, look, strip and the octets a strip may have.
+    pub fn parse(file: &str) -> Option<(Self, Look, usize, usize)> {
         let mut p = file.strip_prefix("map-")?.strip_suffix(".png")?.split('-');
         let view = Self { z: p.next()?.parse().ok()?, x: p.next()?.parse().ok()?, y: p.next()?.parse().ok()? }.checked()?;
         let look = *Look::ALL.get(p.next()?.parse::<usize>().ok()?.checked_sub(1)?)?;
         let strip = p.next()?.parse().ok()?;
-        p.next().is_none().then_some((view, look, strip))
+        let octets = match p.next() {
+            Some(named) => named.parse().ok().filter(|o| *o != STRIP_OCTETS && strip_octets(*o) == *o)?,
+            None => STRIP_OCTETS,
+        };
+        p.next().is_none().then_some((view, look, strip, octets))
     }
 
     /// Left and top edge; can lie outside the world.
@@ -151,36 +169,39 @@ type Strips = Arc<Vec<Vec<u8>>>;
 #[derive(Default)]
 pub struct Maps {
     tiles: Mutex<HashMap<TileId, (Instant, Option<Pixels>)>>,
-    drawn: Mutex<HashMap<(View, Look), (Instant, Strips)>>,
+    drawn: Mutex<HashMap<(View, Look, usize), (Instant, Strips)>>,
     /// One map after the other, so two radios do not load the same tiles twice.
     turn: tokio::sync::Mutex<()>,
 }
 
 impl Maps {
     /// The strips of a map from top to bottom; `None` when it cannot be loaded.
-    pub async fn strips(&self, view: View, look: Look) -> Option<Strips> {
-        tokio::time::timeout(LOAD, self.load(view, look)).await.unwrap_or_else(|_| {
+    pub async fn strips(&self, view: View, look: Look) -> Option<Strips> { self.strips_of(view, look, STRIP_OCTETS).await }
+
+    /// The same in strips of up to `octets` (see [`strip_octets`]): fewer of them, and one when the whole map fits.
+    pub async fn strips_of(&self, view: View, look: Look, octets: usize) -> Option<Strips> {
+        tokio::time::timeout(LOAD, self.load(view, look, octets)).await.unwrap_or_else(|_| {
             tracing::warn!("map for a radio: OpenStreetMap does not answer in time");
             None
         })
     }
 
-    async fn load(&self, view: View, look: Look) -> Option<Strips> {
-        if let Some(s) = self.known(view, look) { return Some(s); }
+    async fn load(&self, view: View, look: Look, octets: usize) -> Option<Strips> {
+        if let Some(s) = self.known(view, look, octets) { return Some(s); }
         let _turn = self.turn.lock().await;
-        if let Some(s) = self.known(view, look) { return Some(s); }
+        if let Some(s) = self.known(view, look, octets) { return Some(s); }
         let ids = view.tiles();
         let tiles: Vec<Option<Pixels>> = futures_util::future::join_all(ids.iter().map(|id| self.tile(*id))).await;
         let tiles: HashMap<TileId, Pixels> = ids.into_iter().zip(tiles).map(|(id, p)| Some((id, p?))).collect::<Option<_>>()?;
-        let strips = Arc::new(fit(&draw(view, look, &tiles), look)?);
+        let strips = Arc::new(fit(&draw(view, look, &tiles), look, octets)?);
         let mut drawn = self.drawn.lock().unwrap_or_else(|e| e.into_inner());
         make_room(&mut drawn, MAX_DRAWN, |(at, _)| *at);
-        drawn.insert((view, look), (Instant::now(), strips.clone()));
+        drawn.insert((view, look, octets), (Instant::now(), strips.clone()));
         Some(strips)
     }
 
-    fn known(&self, view: View, look: Look) -> Option<Strips> {
-        self.drawn.lock().unwrap_or_else(|e| e.into_inner()).get(&(view, look)).filter(|(at, _)| at.elapsed() < KEEP_TILE).map(|(_, s)| s.clone())
+    fn known(&self, view: View, look: Look, octets: usize) -> Option<Strips> {
+        self.drawn.lock().unwrap_or_else(|e| e.into_inner()).get(&(view, look, octets)).filter(|(at, _)| at.elapsed() < KEEP_TILE).map(|(_, s)| s.clone())
     }
 
     async fn tile(&self, id: TileId) -> Option<Pixels> {
@@ -287,21 +308,21 @@ fn without_specks(map: Vec<u8>) -> Vec<u8> {
     }).collect()
 }
 
-/// The map around its middle, as high as [`MAX_STRIPS`] allow.
-fn fit(map: &[u8], look: Look) -> Option<Vec<Vec<u8>>> {
-    (0..HEIGHT / 2 - 8).step_by(4).find_map(|off| cut(&map[off * WIDTH..(HEIGHT - off) * WIDTH], look).filter(|s| s.len() <= MAX_STRIPS))
+/// The map around its middle, as high as [`MAX_STRIPS`] of up to `octets` allow.
+fn fit(map: &[u8], look: Look, octets: usize) -> Option<Vec<Vec<u8>>> {
+    (0..HEIGHT / 2 - 8).step_by(4).find_map(|off| cut(&map[off * WIDTH..(HEIGHT - off) * WIDTH], look, octets).filter(|s| s.len() <= MAX_STRIPS))
 }
 
-/// As few strips as possible, each at most [`STRIP_OCTETS`].
-fn cut(map: &[u8], look: Look) -> Option<Vec<Vec<u8>>> { cut_rows(map, WIDTH, look.depth(), look.palette()) }
+/// As few strips as possible, each at most `octets`.
+fn cut(map: &[u8], look: Look, octets: usize) -> Option<Vec<Vec<u8>>> { cut_rows(map, WIDTH, look.depth(), look.palette(), octets) }
 
 /// The same for any picture of `width`: its values row by row, the colours of the values (empty: shades from black to white).
-pub(crate) fn cut_rows(values: &[u8], width: usize, depth: png::BitDepth, palette: &[Rgb]) -> Option<Vec<Vec<u8>>> {
+pub(crate) fn cut_rows(values: &[u8], width: usize, depth: png::BitDepth, palette: &[Rgb], octets: usize) -> Option<Vec<Vec<u8>>> {
     let height = values.len() / width;
     let mut out = Vec::new();
     let mut top = 0;
     while top < height {
-        let fits = |rows: usize| encode(&values[top * width..(top + rows) * width], width, depth, palette).ok().filter(|b| b.len() <= STRIP_OCTETS);
+        let fits = |rows: usize| encode(&values[top * width..(top + rows) * width], width, depth, palette).ok().filter(|b| b.len() <= octets);
         // More rows are hardly ever smaller: halve the range.
         let (mut low, mut high, mut best) = (1, height - top, None);
         while low <= high {
@@ -358,7 +379,7 @@ mod tests {
         // Tile 12/2234/1420 covers the centre of Vienna.
         let v = View::at(48.2082, 16.3738, WIDE).unwrap();
         assert_eq!((v.x as usize / TILE, v.y as usize / TILE), (2234, 1420));
-        for look in Look::ALL { assert_eq!(View::parse(&v.file(look, 3)), Some((v, look, 3))); }
+        for look in Look::ALL { assert_eq!(View::parse(&v.file(look, 3)), Some((v, look, 3, STRIP_OCTETS))); }
         for bad in ["map-12-1-1-1.png", "map-12-1-1-1-1-1.png", "map-3-1-1-1-1.png", "map-12-1048576-1-1-1.png", "map-12--1-1-1-1.png", "map-12-1-1-0-1.png", "map-12-1-1-5-1.png", "width-120.png"] { assert_eq!(View::parse(bad), None, "{bad}"); }
         for (lat, lon) in [(86.0, 0.0), (f64::NAN, 0.0), (0.0, 181.0)] { assert_eq!(View::at(lat, lon, WIDE), None); }
         // At the edge of the world the map goes on on the other side.
@@ -416,6 +437,37 @@ mod tests {
         maps.fill(v, |x, y| if x % 20 == 0 && y % 20 == 0 { [217, 208, 201] } else { [255; 3] });
         let pixels: Vec<Rgb> = maps.strips(v, Look::Grey).await.unwrap().iter().flat_map(|s| read(s).2).collect();
         assert!(pixels.iter().all(|c| [[0; 3], [255; 3]].contains(c)));
+    }
+
+    #[tokio::test]
+    async fn a_radio_that_takes_larger_pictures_gets_fewer_strips_or_the_whole_map() {
+        assert_eq!([0, 540, 541, 545, 600, 1396, 8188, 100_000].map(strip_octets), [541, 541, 541, 541, 600, 1300, 8000, 8000]);
+        let v = View::at(48.2, 16.4, MID).unwrap();
+        assert_eq!(v.file_of(Look::Grey, 2, STRIP_OCTETS), v.file(Look::Grey, 2));
+        for octets in [600, 1300, 8000] { assert_eq!(View::parse(&v.file_of(Look::Grey, 2, octets)), Some((v, Look::Grey, 2, octets))); }
+        // Only the sizes that this server gives out: no radio makes it draw a map for every number.
+        for bad in [v.file_of(Look::Grey, 0, 1234), v.file_of(Look::Grey, 0, 8100), v.file_of(Look::Grey, 0, 500), format!("map-{}-{}-{}-1-0-541.png", v.z, v.x, v.y), format!("map-{}-{}-{}-1-0-1300-1.png", v.z, v.x, v.y)] {
+            assert_eq!(View::parse(&bad), None, "{bad}");
+        }
+        let maps = Maps::default();
+        let pixel = |x: usize, y: usize| match (x * 7919 + y * 104_729 + x * y * 31) % 97 { 0..=8 => [60; 3], _ => match (x / 9 + y / 7) % 4 { 0 => [173, 209, 158], 1 => [170, 211, 223], 2 => [217, 208, 201], _ => [255; 3] } };
+        maps.fill(v, pixel);
+        for look in Look::ALL {
+            let small = maps.strips(v, look).await.unwrap();
+            let larger = maps.strips_of(v, look, 1300).await.unwrap();
+            let whole = maps.strips_of(v, look, PICTURE_OCTETS).await.unwrap();
+            assert!(small.len() > larger.len() && larger.len() > 1 && larger.iter().all(|s| s.len() <= 1300), "{look:?} {:?}", larger.iter().map(Vec::len).collect::<Vec<_>>());
+            assert!(whole.len() == 1 && whole[0].len() <= PICTURE_OCTETS, "{look:?} {:?}", whole.iter().map(Vec::len).collect::<Vec<_>>());
+            // One picture is the whole map, and larger strips join to the same map.
+            let (width, height, pixels) = read(&whole[0]);
+            assert_eq!((width, height), (WIDTH, HEIGHT), "{look:?}");
+            let joined: Vec<Rgb> = larger.iter().flat_map(|s| read(s).2).collect();
+            let rows = joined.len() / WIDTH;
+            let top = (HEIGHT - rows) / 2 * WIDTH;
+            assert!(joined[..] == pixels[top..top + rows * WIDTH], "{look:?}: {rows} rows");
+        }
+        // The strips of one size stay what they were when another size is drawn.
+        assert!(maps.strips(v, Look::Grey).await.unwrap().iter().all(|s| s.len() <= STRIP_OCTETS));
     }
 
     #[tokio::test]

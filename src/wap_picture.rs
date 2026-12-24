@@ -11,7 +11,7 @@ use std::io::Cursor;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 
-use crate::wap_map::{cut_rows, encode, light, Rgb, MAX_STRIPS, WIDTH};
+use crate::wap_map::{cut_rows, encode, light, Rgb, MAX_STRIPS, STRIP_OCTETS, WIDTH};
 
 /// Octets of an upload.
 pub const UPLOAD_MAX: usize = 1024 * 1024;
@@ -60,8 +60,11 @@ pub struct Picture {
 }
 
 impl Picture {
-    /// From top to bottom, each small enough for one answer.
-    pub fn strips(&self) -> Option<Vec<Vec<u8>>> { cut_rows(&self.values, self.width, self.depth, &self.palette) }
+    /// From top to bottom, each small enough for one answer of a radio that takes no more than one small packet.
+    pub fn strips(&self) -> Option<Vec<Vec<u8>>> { self.strips_of(STRIP_OCTETS) }
+
+    /// The same in strips of up to `octets` (see [`crate::wap_map::strip_octets`]): one when the whole picture fits.
+    pub fn strips_of(&self, octets: usize) -> Option<Vec<Vec<u8>>> { cut_rows(&self.values, self.width, self.depth, &self.palette, octets) }
 
     /// As the config keeps it.
     pub fn text(&self) -> Result<String, String> {
@@ -105,12 +108,25 @@ impl Picture {
 
 /// `<stamp>-<strip>.png`: the address of a strip. Another picture has another stamp,
 /// so that no radio shows a strip it has kept of the old one.
-pub fn file(text: &str, strip: usize) -> String { format!("{}-{strip}.png", stamp(text)) }
+pub fn file(text: &str, strip: usize) -> String { file_of(text, strip, STRIP_OCTETS) }
 
-/// The strip a file name stands for, if it is one of this picture.
-pub fn strip_of(text: &str, file: &str) -> Option<usize> {
-    let (stamp_of, strip) = file.strip_suffix(".png")?.split_once('-')?;
-    (stamp_of == stamp(text)).then(|| strip.parse().ok())?
+/// The same for strips of up to `octets`, which are other pictures: `<stamp>-<strip>-<octets>.png`.
+pub fn file_of(text: &str, strip: usize, octets: usize) -> String {
+    if octets == STRIP_OCTETS { format!("{}-{strip}.png", stamp(text)) } else { format!("{}-{strip}-{octets}.png", stamp(text)) }
+}
+
+/// The strip a file name stands for and the octets a strip may have, if it is one of this picture.
+pub fn strip_of(text: &str, file: &str) -> Option<(usize, usize)> {
+    let (stamp_of, rest) = file.strip_suffix(".png")?.split_once('-')?;
+    if stamp_of != stamp(text) { return None; }
+    match rest.split_once('-') {
+        Some((strip, octets)) => {
+            let octets: usize = octets.parse().ok()?;
+            (octets != STRIP_OCTETS && crate::wap_map::strip_octets(octets) == octets).then_some(())?;
+            Some((strip.parse().ok()?, octets))
+        }
+        None => Some((rest.parse().ok()?, STRIP_OCTETS)),
+    }
 }
 
 fn stamp(text: &str) -> String { format!("{:x}", md5::compute(text))[..8].to_owned() }
@@ -420,7 +436,12 @@ pub(crate) mod tests {
     #[test]
     fn another_picture_has_another_address() {
         let (a, b) = (prepare(&upload(100, 60, sign), Look::Grey, Size::Small).unwrap().text().unwrap(), prepare(&upload(100, 60, photo), Look::Grey, Size::Small).unwrap().text().unwrap());
-        assert_eq!(strip_of(&a, &file(&a, 3)), Some(3));
+        assert_eq!(strip_of(&a, &file(&a, 3)), Some((3, STRIP_OCTETS)));
+        // Larger strips are other pictures and have other addresses.
+        assert_eq!(file_of(&a, 3, STRIP_OCTETS), file(&a, 3));
+        assert_eq!(strip_of(&a, &file_of(&a, 0, 1300)), Some((0, 1300)));
+        assert_ne!(file_of(&a, 0, 1300), file(&a, 0));
+        for bad in [file_of(&a, 0, 1234), file_of(&a, 0, 9000), file_of(&b, 0, 1300), format!("{}-0-541.png", stamp(&a)), format!("{}-0-1300-1.png", stamp(&a))] { assert_eq!(strip_of(&a, &bad), None, "{bad}"); }
         assert_ne!(file(&a, 0), file(&b, 0));
         for bad in [file(&b, 0), "sample.png".into(), format!("{}-x.png", stamp(&a)), format!("{}-1.gif", stamp(&a))] { assert_eq!(strip_of(&a, &bad), None, "{bad}"); }
     }
