@@ -623,7 +623,8 @@ lon = 23.7640
 # id = "net"
 # title = "Monday net"
 # kind = "page"
-# html = "<p>20:00 on TG 91</p>"
+# html = "<p>20:00 on TG 91</p>"   # with <img src="picture1"> for the first of its pictures
+# pictures = ["iVBORw0KGgo…"]       # inserted on the dashboard's WAP page, which writes them here
 # for_all = true
 # [[wap.items]]
 # id = "mast"

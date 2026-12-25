@@ -66,7 +66,7 @@ legacy_ui = true
 
 **WAP pages** ([docs/WAP.md](docs/WAP.md)): the *WAP* page (Integrations) builds a menu
 for the browser of the radios, with stations, radios, positions, the weather where
-the radio is, own pages (HTML, XHTML or WML, with forms), own pictures and links, each open for all or only for listed ISSIs. The stations load
+the radio is, own pages (HTML, XHTML or WML, with forms and pictures), own pictures and links, each open for all or only for listed ISSIs. The stations load
 it over the Brew port with their Brew login. Listed radios can also switch the
 links to other networks (Multi Network) on and off there. The pages come in
 colours with number keys or as text only (*Look of the pages*), and as WML for

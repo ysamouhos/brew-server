@@ -32,8 +32,9 @@ pub const PAGE_READY: &str = "ready";
 pub const ADDRESS_OCTETS: usize = 11;
 /// With less room a menu would come in many small parts: such a station gets `text`.
 pub const ROOM_MIN: usize = 900;
-/// What a station names for a radio that takes answers of 1400 octets. For the preview on the dashboard.
-pub const ROOM_PREVIEW: usize = 1324;
+/// The room of two packets of 1400 octets, which a station names for a browser that takes an answer in several
+/// packets. The preview on the dashboard has it too: nine entries with what is behind them fit into it.
+pub const ROOM_PREVIEW: usize = 2720;
 /// Left free of the room.
 const SPARE: usize = 16;
 /// Entries of one part in `colours`: each has a number key.
@@ -89,6 +90,9 @@ pub enum Row {
     Ways(Vec<(Option<String>, String)>),
     /// The ways back, at the end of the page.
     Foot(Vec<(String, String)>),
+    /// The way back to the first part, for a page that has no page above it (the menu): its address and
+    /// name. The last row; the first part does not show it.
+    Start(String, String),
 }
 
 impl Row {
@@ -287,6 +291,7 @@ impl Dress {
                 }
                 self.line(links.join(" | "), pen)
             }
+            Row::Start(to, name) => self.row(&Row::Foot(vec![(to.clone(), name.clone())]), pen),
         }
     }
 
@@ -314,13 +319,15 @@ impl Dress {
     /// The part of the page that is asked for, cut to the room: the number of parts, the style sheet, the body.
     fn laid(&self, rows: &[Row], flat: bool) -> (usize, String, String) {
         let (head, rest) = match rows.split_first() { Some((t @ Row::Title { .. }, rest)) => (Some(t), rest), _ => (None, rows) };
-        let (foot, middle) = match rest.split_last() { Some((f @ Row::Foot(_), middle)) => (Some(f), middle), _ => (None, rest) };
+        let (foot, middle) = match rest.split_last() { Some((f @ (Row::Foot(_) | Row::Start(..)), middle)) => (Some(f), middle), _ => (None, rest) };
         // What every part has around its rows: the rules of the whole page, its name and the ways back.
         let mut all = Pen::widest(flat);
         for row in rows { self.row(row, &mut all); }
         // A part in the middle has a way to both sides.
         let between = wire(&self.parts(97, 99, &mut all));
         let around: usize = head.iter().chain(foot.iter()).map(|r| wire(&self.row(r, &mut Pen::widest(flat)))).sum();
+        // What the first part does not show is free there.
+        let first = foot.filter(|f| matches!(f, Row::Start(..))).map_or(0, |f| wire(&self.row(f, &mut Pen::widest(flat))));
         let fixed = all.rules.sheet().len() + around + SPARE;
         let cut = |room: usize| {
             let mut parts: Vec<Vec<&Row>> = vec![Vec::new()];
@@ -328,7 +335,7 @@ impl Dress {
             for row in middle {
                 let is_entry = matches!(row, Row::Entry { .. });
                 let size = wire(&self.row(row, &mut Pen::widest(flat)));
-                let full = octets + size > room || (is_entry && entries == ENTRIES_MAX);
+                let full = octets + size > room + if parts.len() == 1 { first } else { 0 } || (is_entry && entries == ENTRIES_MAX);
                 if full && !parts.last().is_some_and(Vec::is_empty) {
                     parts.push(Vec::new());
                     (octets, entries) = (0, 0);
@@ -346,7 +353,7 @@ impl Dress {
         if let Some(head) = head { body.push_str(&self.row(head, &mut pen)); }
         for row in &parts[at] { body.push_str(&self.row(row, &mut pen)); }
         if parts.len() > 1 { body.push_str(&self.parts(at, parts.len(), &mut pen)); }
-        if let Some(foot) = foot { body.push_str(&self.row(foot, &mut pen)); }
+        if let Some(foot) = foot.filter(|f| at > 0 || !matches!(f, Row::Start(..))) { body.push_str(&self.row(foot, &mut pen)); }
         (parts.len(), pen.rules.sheet(), body)
     }
 }
@@ -354,6 +361,9 @@ impl Dress {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The room of one packet of 1400 octets
+    const ROOM_ONE: usize = 1324;
 
     fn dress(look: Look, room: usize) -> Dress { Dress { look, room, menu: "/brew/wap".into(), own: "/brew/wap/list".into(), query: String::new(), part: 0 } }
     fn entry(n: usize) -> Row { Row::Entry { to: format!("/brew/wap/list/{n}"), name: format!("Station {n}"), more: format!("{n} km"), on: None } }
@@ -365,10 +375,44 @@ mod tests {
 
     #[test]
     fn text_and_a_station_without_room_get_no_look() {
-        assert!(dress(Look::Text, ROOM_PREVIEW).page(&list(3)).is_none());
+        assert!(dress(Look::Text, ROOM_ONE).page(&list(3)).is_none());
         assert!(dress(Look::Colours, 0).page(&list(3)).is_none(), "an older station names no room");
         assert!(dress(Look::Colours, ROOM_MIN - 1).page(&list(3)).is_none());
         assert!(dress(Look::Colours, ROOM_MIN).page(&list(3)).is_some());
+    }
+
+    /// With the room of two packets the first part has an entry on each number key, with what is behind it at
+    /// the right edge.
+    #[test]
+    fn two_packets_have_room_for_nine_entries_with_their_right_edge() {
+        let page = |room: usize, part: usize| Dress { part, ..dress(Look::Colours, room) }.page(&list(11)).unwrap();
+        let (style, body) = page(ROOM_PREVIEW, 0);
+        assert!(body.contains("accesskey=\"9\"") && body.contains("1/2 <a"), "{body}");
+        assert_eq!(body.matches("<td align=\"right\">").count(), 9, "{body}");
+        assert!(wire(&style) + wire(&body) <= ROOM_PREVIEW);
+        let (_, body) = page(ROOM_PREVIEW, 1);
+        assert_eq!(body.matches("<td align=\"right\">").count(), 2, "{body}");
+        assert!(page(ROOM_ONE, 0).1.matches("<td align=\"right\">").count() < 9, "one packet has no room for that");
+    }
+
+    /// The menu has no page above it: key 0 leads from its further parts to the first, which stays as it was.
+    #[test]
+    fn key_0_leads_from_a_further_part_of_the_menu_to_the_first() {
+        let menu = |entries: usize, start: bool| -> Vec<Row> {
+            let mut rows = list(entries);
+            rows.pop();
+            if start { rows.push(Row::Start("/brew/wap".into(), "Zurück".into())); }
+            rows
+        };
+        let at = |part: usize, rows: &[Row]| Dress { part, ..dress(Look::Colours, ROOM_ONE) }.page(rows).unwrap();
+        let back = "<b>0</b> <a accesskey=\"0\" href=\"/brew/wap\">Zur&#252;ck</a>";
+        assert!(at(1, &menu(11, true)).1.contains(back), "{}", at(1, &menu(11, true)).1);
+        for entries in [3, 11] { assert_eq!(at(0, &menu(entries, true)), at(0, &menu(entries, false)), "the first part of {entries} entries"); }
+        for part in 0..9 {
+            let (style, body) = at(part, &menu(60, true));
+            assert_eq!(body.contains(back), part > 0, "part {part}");
+            assert!(wire(&style) + wire(&body) <= ROOM_ONE, "part {part}");
+        }
     }
 
     /// Colours are the look unless the settings say `text`. `icons`, a look of an earlier version, means colours.
@@ -395,7 +439,7 @@ mod tests {
 
     #[test]
     fn colours_number_the_entries() {
-        let (style, body) = dress(Look::Colours, ROOM_PREVIEW).page(&list(3)).unwrap();
+        let (style, body) = dress(Look::Colours, ROOM_ONE).page(&list(3)).unwrap();
         assert!(body.starts_with("<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/t/stations.png\"/> Stationen 3</div>"), "the symbol of a title is the one on the colour of the band: {body}");
         assert!(body.contains("<table width=\"100%\"><tr><td><b>1</b> <a accesskey=\"1\" href=\"/brew/wap/list/1\">Station 1</a></td><td align=\"right\">1&#160;km</td></tr></table>"), "{body}");
         assert!(body.contains("<table width=\"100%\" class=\"o\"><tr><td><b>2</b> <a accesskey=\"2\" href=\"/brew/wap/list/2\">Station 2</a></td><td align=\"right\">2&#160;km</td></tr></table>"), "every second line is shaded: {body}");
@@ -408,7 +452,7 @@ mod tests {
     #[test]
     fn a_switch_shows_whether_it_is_on() {
         let net = |on| Row::Entry { to: "/n".into(), name: "OE".into(), more: if on { "an" } else { "aus" }.into(), on: Some(on) };
-        let (style, body) = dress(Look::Colours, ROOM_PREVIEW).page(&[net(true), net(false)]).unwrap();
+        let (style, body) = dress(Look::Colours, ROOM_ONE).page(&[net(true), net(false)]).unwrap();
         assert!(body.contains("</a></td><td align=\"right\"><b class=\"g\">an</b></td>") && body.contains("</a></td><td align=\"right\">aus</td>"), "{body}");
         assert!(style.contains(".g{background-color:"), "{style}");
     }
@@ -420,7 +464,7 @@ mod tests {
     fn what_is_behind_an_entry_stands_at_the_right_edge() {
         let entry = |name: &str, more: &str| Row::Entry { to: "/e".into(), name: name.into(), more: more.into(), on: None };
         let rows = [entry("Stationen", "3 >"), entry("Seite", ""), entry("OE1TST", "7 min, 9,4 km O"), entry("Kahlenberg", "8,2 km N"), entry("Wien", "12 km NO")];
-        let (style, body) = dress(Look::Colours, ROOM_PREVIEW).page(&rows).unwrap();
+        let (style, body) = dress(Look::Colours, ROOM_ONE).page(&rows).unwrap();
         let link = |n: u8, name: &str| format!("<b>{n}</b> <a accesskey=\"{n}\" href=\"/e\">{name}</a>");
         let cells = |n: u8, name: &str, more: &str| format!("<tr><td>{}</td><td align=\"right\">{more}</td></tr></table>", link(n, name));
         assert_eq!(body, format!(
@@ -432,11 +476,11 @@ mod tests {
             assert!(style.contains(rule), "{rule} in {style}");
         }
         // The longest that shares a line, and one character more
-        let (_, fits) = dress(Look::Colours, ROOM_PREVIEW).page(&[entry("Bisamberg", "14 km")]).unwrap();
-        let (_, wraps) = dress(Look::Colours, ROOM_PREVIEW).page(&[entry("Bisamberg", "14 km N")]).unwrap();
+        let (_, fits) = dress(Look::Colours, ROOM_ONE).page(&[entry("Bisamberg", "14 km")]).unwrap();
+        let (_, wraps) = dress(Look::Colours, ROOM_ONE).page(&[entry("Bisamberg", "14 km N")]).unwrap();
         assert!(fits.starts_with("<table") && wraps.starts_with("<div>"), "{fits} {wraps}");
         // A page without such an entry carries no rule for one
-        let (style, _) = dress(Look::Colours, ROOM_PREVIEW).page(&[entry("Seite", "")]).unwrap();
+        let (style, _) = dress(Look::Colours, ROOM_ONE).page(&[entry("Seite", "")]).unwrap();
         assert!(!style.contains("table{") && !style.contains(".d{") && !style.contains(".e{"), "{style}");
     }
 
@@ -447,7 +491,7 @@ mod tests {
         let rows: Vec<Row> = (1..=6).map(|n| Row::Entry { to: format!("/brew/wap/list/{n}"), name: format!("Station {n}"), more: "3 >".into(), on: None }).collect();
         let flat = |room: usize| (0..9).map(|part| Dress { part, ..dress(Look::Colours, room) }.page(&rows).unwrap().1).collect::<Vec<_>>();
         // Room for all six at the right edge
-        let wide = flat(ROOM_PREVIEW);
+        let wide = flat(ROOM_ONE);
         assert!(wide[0].contains("<td align=\"right\">3&#160;&gt;</td>") && wide[0].contains("Station 6") && !wide[0].contains("1/2"), "{}", wide[0]);
         // Room for all six in their lines only: one part, as before there was a right edge
         let tight = flat(ROOM_MIN);
@@ -455,7 +499,7 @@ mod tests {
         assert_eq!(tight[0], tight[1]);
         // More parts either way: the right edge stays
         let rows: Vec<Row> = (1..=10).map(|n| Row::Entry { to: format!("/brew/wap/list/{n}"), name: format!("Station {n}"), more: "3 >".into(), on: None }).collect();
-        let (_, body) = dress(Look::Colours, ROOM_PREVIEW).page(&rows).unwrap();
+        let (_, body) = dress(Look::Colours, ROOM_ONE).page(&rows).unwrap();
         assert!(body.contains("<td align=\"right\">") && body.contains("1/2"), "{body}");
     }
 
@@ -465,7 +509,7 @@ mod tests {
     fn a_line_with_a_symbol_is_not_shaded() {
         let mark = |name: &str, more: &str| Row::Mark { src: format!("/brew/wap/_i/w/{name}.png"), name: name.into(), more: more.into() };
         let rows = [Row::Field { label: "Days".into(), value: Vec::new() }, mark("rain", "8/4\u{b0} 20%"), mark("sun", "9/4\u{b0}"), Row::text("after")];
-        let (style, body) = dress(Look::Colours, ROOM_PREVIEW).page(&rows).unwrap();
+        let (style, body) = dress(Look::Colours, ROOM_ONE).page(&rows).unwrap();
         assert_eq!(body, "<div class=\"o\">Days</div>\
             <table width=\"100%\"><tr><td><img alt=\"\" src=\"/brew/wap/_i/w/rain.png\"/> rain</td><td align=\"right\">8/4&#176;&#160;20%</td></tr></table>\
             <table width=\"100%\"><tr><td><img alt=\"\" src=\"/brew/wap/_i/w/sun.png\"/> sun</td><td align=\"right\">9/4&#176;</td></tr></table><p class=\"o\">after</p>");
@@ -490,14 +534,14 @@ mod tests {
             let rgb: Vec<u32> = all[at + 18..at + 21].chars().map(|c| c.to_digit(16).unwrap() * 17).collect();
             assert!(rgb[0] * 3 + rgb[1] * 6 + rgb[2] >= 1700, "{} is too dark for dark text", &all[at..at + 21]);
         }
-        let (_, body) = dress(Look::Colours, ROOM_PREVIEW).page(&list(3)).unwrap();
+        let (_, body) = dress(Look::Colours, ROOM_ONE).page(&list(3)).unwrap();
         for tag in ["<u>", "<em>", "<i>", "<strong>", "<small>", "class=\"w\""] { assert!(!body.contains(tag), "{tag} in {body}"); }
     }
 
     #[test]
     fn a_value_has_its_name_above_it() {
         let rows = [Row::Field { label: "Entfernung".into(), value: vec!["1,2 km".into()] }, Row::text("SOS")];
-        let (style, body) = dress(Look::Colours, ROOM_PREVIEW).page(&rows).unwrap();
+        let (style, body) = dress(Look::Colours, ROOM_ONE).page(&rows).unwrap();
         assert_eq!(body, "<div class=\"o\">Entfernung</div><p>1,2 km</p><p>SOS</p>");
         assert!(style.contains(".o{background-color:") && style.contains("p{margin:0;border-bottom:"), "{style}");
     }
@@ -505,7 +549,7 @@ mod tests {
     /// Every part with its style sheet fits the room the station has named, whatever the room and the length.
     #[test]
     fn long_page_comes_in_parts_that_fit_the_room() {
-        for room in [ROOM_MIN, 910, 1000, ROOM_PREVIEW, 4000] {
+        for room in [ROOM_MIN, 910, 1000, ROOM_ONE, 4000] {
             for entries in [0, 1, 9, 10, 19, 40, 120] {
                 let rows = list(entries);
                 let mut seen = 0;

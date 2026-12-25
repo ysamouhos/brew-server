@@ -113,7 +113,7 @@ fn with_networks(state: &AppState) -> WapConfig {
     let net = |name: &str| crate::config::NetworkConfig { name: name.into(), enabled: true, remote_host: "127.0.0.1:9".into(), username: "1".into(), password: "pw".into(), ..Default::default() };
     *state.networks.write().unwrap() = crate::config::MultiNetworkConfig { networks: vec![net("Tetra <Pack>"), net("Beta")], ..Default::default() };
     let mut c = cfg();
-    c.items.push(WapItem { id: "net".into(), title: "Netze".into(), kind: Kind::Networks, for_all: false, issis: vec![ME], hidden: false, html: String::new(), url: String::new(), picture: String::new() });
+    c.items.push(WapItem { id: "net".into(), title: "Netze".into(), kind: Kind::Networks, for_all: false, issis: vec![ME], hidden: false, html: String::new(), url: String::new(), picture: String::new(), pictures: Vec::new() });
     c.validate().unwrap();
     c
 }
@@ -310,7 +310,7 @@ async fn a_station_shows_its_place() {
 async fn own_pages_and_links_join_the_menu() {
     let state = network().await;
     let mut c = cfg();
-    let item = |id: &str, kind, html: &str, url: &str| WapItem { id: id.into(), title: id.into(), kind, for_all: true, issis: vec![], hidden: false, html: html.into(), url: url.into(), picture: String::new() };
+    let item = |id: &str, kind, html: &str, url: &str| WapItem { id: id.into(), title: id.into(), kind, for_all: true, issis: vec![], hidden: false, html: html.into(), url: url.into(), picture: String::new(), pictures: Vec::new() };
     c.items = vec![item("info", Kind::Page, "Runde <a href=\"plan\">Plan</a>", ""), item("plan", Kind::Page, "<HTML><body>Ä</body></HTML>", ""), item("orf", Kind::Link, "", "https://orf.at/?a=1&b=2")];
     c.validate().unwrap();
     assert!(get(&state, &c, "", &me()).await.1.contains("<a href=\"https://orf.at/?a=1&amp;b=2\">orf</a> (Web)<br>"));
@@ -344,7 +344,7 @@ fn the_section_survives_the_config_file() {
     let mut w = c.wap.clone();
     w.items.clear();
     assert_eq!(toml::from_str::<WapConfig>(&toml::to_string(&w).unwrap()).unwrap(), w, "an empty menu stays empty");
-    w.items = vec![WapItem { id: "a".into(), title: "A".into(), kind: Kind::Page, for_all: false, issis: vec![ME], hidden: true, html: "x\n\"\"\" 'y' \\".into(), url: String::new(), picture: String::new() }];
+    w.items = vec![WapItem { id: "a".into(), title: "A".into(), kind: Kind::Page, for_all: false, issis: vec![ME], hidden: true, html: "x\n\"\"\" 'y' \\".into(), url: String::new(), picture: String::new(), pictures: Vec::new() }];
     assert_eq!(toml::from_str::<WapConfig>(&toml::to_string(&w).unwrap()).unwrap(), w);
     let i: WapItem = toml::from_str("id = \"p\"\ntitle = \"P\"\nkind = \"positions\"").unwrap();
     assert!(!i.for_all, "closed when nothing is said");
@@ -577,7 +577,7 @@ fn way(body: &str, name: &str) -> String {
 fn every_kind(state: &AppState) -> WapConfig {
     let mut c = with_networks(state);
     c.items[2].issis = vec![ME];
-    let item = |id: &str, title: &str, kind| WapItem { id: id.into(), title: title.into(), kind, for_all: true, issis: Vec::new(), hidden: false, html: String::new(), url: String::new(), picture: String::new() };
+    let item = |id: &str, title: &str, kind| WapItem { id: id.into(), title: title.into(), kind, for_all: true, issis: Vec::new(), hidden: false, html: String::new(), url: String::new(), picture: String::new(), pictures: Vec::new() };
     c.items.extend([item("pics", "Bildtest", Kind::Pictures), WapItem { html: "<p>Montag 20 Uhr</p>".into(), ..item("runde", "Runde <Montag>", Kind::Page) }, WapItem { url: "https://example.org/a?b=1&c=2".into(), ..item("web", "Wetter", Kind::Link) }]);
     c.validate().unwrap();
     c
@@ -641,7 +641,7 @@ async fn a_named_markup_is_told_to_the_station() {
 async fn a_deck_of_wml_stays_one_as_an_own_page() {
     let state = network().await;
     let mut c = cfg();
-    let item = |id: &str, html: &str| WapItem { id: id.into(), title: id.into(), kind: Kind::Page, for_all: true, issis: vec![], hidden: false, html: html.into(), url: String::new(), picture: String::new() };
+    let item = |id: &str, html: &str| WapItem { id: id.into(), title: id.into(), kind: Kind::Page, for_all: true, issis: vec![], hidden: false, html: html.into(), url: String::new(), picture: String::new(), pictures: Vec::new() };
     let deck = "<?xml version=\"1.0\"?>\n<WML><card id=\"a\" title=\"Suche\"><p>Eins</p></card><card id=\"b\"><p>Wort: <input name=\"q\"/><anchor>Los<go href=\"http://search.example/find?q=$(q)\"/></anchor></p></CARD></WML>";
     c.items = vec![item("suche", deck), item("leer", "<wml></wml>"), item("seite", "<p>Kein Deck</p>")];
     c.validate().unwrap();
@@ -802,7 +802,7 @@ async fn a_long_menu_in_colours_comes_in_parts() {
     let state = network().await;
     let mut c = cfg();
     c.look = Look::Colours;
-    for n in 0..14 { c.items.push(WapItem { id: format!("p{n}"), title: format!("Seite {n}"), kind: Kind::Page, for_all: true, issis: Vec::new(), hidden: false, html: "x".into(), url: String::new(), picture: String::new() }); }
+    for n in 0..14 { c.items.push(WapItem { id: format!("p{n}"), title: format!("Seite {n}"), kind: Kind::Page, for_all: true, issis: Vec::new(), hidden: false, html: "x".into(), url: String::new(), picture: String::new(), pictures: Vec::new() }); }
     let who = passing(wap_look::ROOM_PREVIEW);
     let (_, _, _, first) = dressed(&state, &c, "", &who).await;
     assert!(first.contains("<b>9</b> <a accesskey=\"9\" href=\"/brew/wap/p6\">Seite 6</a>") && !first.contains("Seite 7") && first.contains("1/2 <a href=\"/brew/wap/~1\">&gt;</a></p>"), "{first}");
@@ -874,7 +874,7 @@ async fn a_map_in_a_look_has_its_strips_below_the_zooms() {
 async fn the_style_test_shows_what_a_radio_draws() {
     let state = network().await;
     let mut c = cfg();
-    c.items.push(WapItem { id: "pics".into(), title: "Bildtest".into(), kind: Kind::Pictures, for_all: false, issis: vec![ME], hidden: false, html: String::new(), url: String::new(), picture: String::new() });
+    c.items.push(WapItem { id: "pics".into(), title: "Bildtest".into(), kind: Kind::Pictures, for_all: false, issis: vec![ME], hidden: false, html: String::new(), url: String::new(), picture: String::new(), pictures: Vec::new() });
     assert!(get(&state, &c, "pics", &me()).await.1.contains("<a href=\"/brew/wap/pics/style\">Stiltest</a><br>"));
     // In every look, also as text: it is how to find out which look a radio can show.
     for look in [Look::Text, Look::Colours] {
@@ -955,7 +955,7 @@ async fn the_preview_shows_the_look_of_the_settings() {
 fn with_picture(c: &mut WapConfig, look: crate::wap_picture::Look) -> String {
     use crate::wap_picture::tests::{photo, upload};
     let text = crate::wap_picture::prepare(&upload(416, 312, photo), look, Default::default()).unwrap().text().unwrap();
-    c.items.push(WapItem { id: "mast".into(), title: "Sendemast".into(), kind: Kind::Picture, for_all: true, issis: Vec::new(), hidden: false, html: String::new(), url: String::new(), picture: text.clone() });
+    c.items.push(WapItem { id: "mast".into(), title: "Sendemast".into(), kind: Kind::Picture, for_all: true, issis: Vec::new(), hidden: false, html: String::new(), url: String::new(), picture: text.clone(), pictures: Vec::new() });
     text
 }
 
@@ -1066,6 +1066,54 @@ async fn an_own_picture_has_its_place_in_the_look_for_a_radio() {
     assert!(!html.contains("src=\"/brew/wap/"), "{html}");
 }
 
+/// An own page with pictures between its text and its links. What is typed line by line stays in lines.
+#[tokio::test]
+async fn an_own_page_shows_pictures_text_and_links() {
+    let state = network().await;
+    let mut c = cfg();
+    let first = with_picture(&mut c, crate::wap_picture::Look::Grey);
+    let second = with_picture(&mut c, crate::wap_picture::Look::BlackWhite);
+    c.items.truncate(c.items.len() - 2);
+    let html = "Unser Mast\n<img src=\"picture1\">\nMehr: <a href=\"https://example.org/\">Verein</a>\n<IMG alt='x' src='picture3'/>\n<img src=\"https://example.org/a.png\"> <img src=\"picture9\">Ende";
+    c.items.push(WapItem { id: "mast".into(), title: "Mast".into(), kind: Kind::Page, for_all: true, issis: vec![], hidden: false, html: html.into(), url: String::new(), picture: String::new(), pictures: vec![first.clone(), second.clone(), second.clone(), first.clone()] });
+    c.tidy();
+    assert_eq!(c.items.last().unwrap().pictures, [first.clone(), String::new(), second.clone()], "what the page does not show is not kept, and the numbers stay");
+    assert_eq!(c.validate(), Ok(()));
+    assert_eq!(toml::from_str::<WapConfig>(&toml::to_string(&c).unwrap()).unwrap(), c);
+    for (named, one) in [(0, false), (8188, true)] {
+        let (status, page) = get(&state, &c, "mast", &Asker { picture: named, ..me() }).await;
+        let files: Vec<&str> = page.split("<img src=\"/brew/wap/").skip(1).map(|s| s.split('"').next().unwrap()).collect();
+        assert!(status == 200 && (files.len() == 2) == one && files.len() >= 2, "{page}");
+        let (text, link, end) = (page.find("Unser Mast<br><img src=\"/brew/wap/mast/").unwrap(), page.find("<br>Mehr: <a href=\"https://example.org/\">Verein</a><br><img src=\"/brew/wap/mast/").unwrap(), page.find("Ende<br><a href=\"/brew/wap\">").unwrap());
+        assert!(text < link && link < end && !page.contains("src='picture3'"), "{page}");
+        for f in files {
+            let r = render(&state, &c, "/brew/wap", f, &me()).await;
+            assert_eq!((r.status(), r.headers()["content-type"].to_str().unwrap()), (StatusCode::OK, "image/png"), "{f}");
+        }
+    }
+    assert_eq!(get(&state, &c, "mast/00000000-0.png", &me()).await.0, 404);
+    // The dashboard gets the pictures with the page.
+    let r = api_preview(State(state.clone()), Json(PreviewRequest { config: c.clone(), path: "mast".into(), issi: ME })).await;
+    let v: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap();
+    assert_eq!(v["html"].as_str().unwrap().matches("src=\"data:image/png;base64,").count(), [&first, &second].map(|p| crate::wap_picture::Picture::kept(p).unwrap().strips().unwrap().len()).iter().sum::<usize>(), "{v}");
+    assert!(!v["html"].as_str().unwrap().contains("src=\"/brew/wap/"), "{v}");
+    // Closed for a radio that is not on its list, with its pictures.
+    let file = format!("mast/{}", crate::wap_picture::file(&first, 0));
+    assert_eq!(render(&state, &c, "/brew/wap", &file, &me()).await.status(), StatusCode::OK);
+    c.items.last_mut().unwrap().for_all = false;
+    assert_eq!(get(&state, &c, &file, &me()).await.0, 403);
+    let bad = |pictures: Vec<String>| { let mut c = c.clone(); c.items.last_mut().unwrap().pictures = pictures; c.validate().unwrap_err() };
+    assert!(bad(vec!["x".repeat(40)]).starts_with("Mast, picture 1: "));
+    assert_eq!(bad(vec![String::new(); PICTURES_MAX + 1]), format!("Mast: at most {PICTURES_MAX} pictures on a page"));
+}
+
+#[test]
+fn lines_of_typed_text_stay_and_those_of_html_do_not() {
+    assert_eq!(with_lines("eins\r\n<b>zwei</b>\n\n<a href=\"/x\">drei</a>\n"), "eins<br><b>zwei</b><br><br><a href=\"/x\">drei</a>");
+    for html in ["<p>eins</p>\n<p>zwei</p>", "eins<br>\nzwei", "<!-- x -->\neins", "a < b\nc"] { assert_eq!(with_lines(html), html); }
+    assert_eq!(with_pictures("<img src=picture0><img src=\"picture1\"", |n| Some(n.to_string())), "<img src=picture0><img src=\"picture1\"");
+}
+
 #[test]
 fn an_entry_for_a_picture_needs_one_that_a_radio_can_load() {
     let mut c = cfg();
@@ -1112,7 +1160,7 @@ async fn the_dashboard_gets_an_upload_back_as_radios_will_see_it() {
 /// The menu of [`cfg`] with the weather, open for all.
 fn with_weather() -> WapConfig {
     let mut c = cfg();
-    c.items.push(WapItem { id: "wetter".into(), title: "Weather".into(), kind: Kind::Weather, for_all: true, issis: Vec::new(), hidden: false, html: String::new(), url: String::new(), picture: String::new() });
+    c.items.push(WapItem { id: "wetter".into(), title: "Weather".into(), kind: Kind::Weather, for_all: true, issis: Vec::new(), hidden: false, html: String::new(), url: String::new(), picture: String::new(), pictures: Vec::new() });
     c
 }
 
