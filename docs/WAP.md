@@ -175,7 +175,7 @@ Needs Bost FlowStation v0.8.23 or newer; an older station sends XHTML.
 
 | Look | `look` | What the radio gets |
 | --- | --- | --- |
-| Colours and number keys (default) | `colours` | a light blue title band with a symbol, a line below each entry, every second one shaded; the keys 1 to 9 open the entries and 0 leads back, each key on yellow; values stand below their name on a shaded band; what is switched on stands on green |
+| Colours and number keys (default) | `colours` | a light blue title band with a symbol, a line below each entry, every second one shaded; the keys 1 to 9 open the entries and 0 leads back, each key on yellow; what is behind an entry (a count, a distance, on or off) stands at the right edge; values stand below their name on a shaded band; what is switched on stands on green |
 | Text only | `text` | text, links and small pictures; every station passes that on |
 
 *Colours* is a page built for the browser of a radio: XHTML with a style sheet.
@@ -197,6 +197,10 @@ gets *Text*, so nothing changes there.
   background behind a link. So all text is dark on a light background.
 - A page that is longer than one answer comes in parts, with `<` and `>` between
   them. A part has at most nine entries, one for each number key.
+- What is behind an entry stands at the right edge: in the line of the entry
+  where both fit it, else in a line of its own below it. That takes about 60
+  octets an entry. Where it would cost the page a further part, as in a menu
+  with nine entries, the page is written with it right behind the name instead.
 - Own pages and links to web sites stay as they are in both looks.
 - The preview on the dashboard shows the chosen look.
 

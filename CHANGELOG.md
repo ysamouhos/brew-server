@@ -36,7 +36,9 @@ Version 2.0.15 (WAP: map below a position) changes:
   10 km on are in whole kilometres.
 - **Look of the pages:** the pages come in colours with number keys: a light
   title band with a symbol, a line below each entry, keys 1 to 9 for the
-  entries and 0 for the way back on yellow, values below their name. The look
+  entries and 0 for the way back on yellow, values below their name. What is
+  behind an entry (a count, a distance, on or off) stands at the right edge
+  where the page has the room. The look
   keeps to what the browser of a Motorola MTP6650 draws: dark text on light
   backgrounds, no coloured or bold text. It needs a Bost FlowStation that
   passes such pages on (v0.8.23 or newer) and takes longer to load; every other
