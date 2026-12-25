@@ -450,7 +450,7 @@ pub struct MsPosition {
 }
 
 impl TelemetryBts {
-    fn new(id: String, ip: Option<String>) -> Self {
+    pub(crate) fn new(id: String, ip: Option<String>) -> Self {
         Self {
             id,
             conn: 0,

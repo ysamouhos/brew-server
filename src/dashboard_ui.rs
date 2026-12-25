@@ -230,7 +230,8 @@ a.tile{color:inherit;cursor:pointer}
 .sdsgrid{display:grid;gap:18px;grid-template-columns:minmax(0,1fr)}.sdsgrid>.card{margin:0}
 @media (min-width:1280px){.sdsgrid.two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 .wpg{display:grid;gap:16px;align-items:start}.wpi{display:flex;align-items:center;gap:10px;padding:10px 18px;border-top:1px solid var(--border);flex-wrap:wrap}.wpi.off{opacity:.55}.wpic{display:grid;place-items:center;color:var(--accent)}.wpt{flex:1;min-width:120px;overflow-wrap:anywhere}.wpt .sub{display:block}.wpb{display:flex;gap:6px}
-.wps{margin:6px auto 14px;width:min(240px,100%);min-height:180px;max-height:300px;overflow:auto;padding:10px;border:10px solid #2b2f36;border-radius:14px;background:#eef3f8;color:#10151c;font:14px/1.45 system-ui,sans-serif;overflow-wrap:anywhere}.sb .wps{margin:6px 0 0;min-height:90px}.wps button{all:unset;color:#1446b8;text-decoration:underline;cursor:pointer}.wps button:focus-visible{outline:2px solid #1446b8}
+.wps img{display:block;max-width:100%;image-rendering:pixelated} .wps img+br{display:none} .wps img.wl-in{display:inline;vertical-align:-3px} .wps .wl p{margin:0}
+.wps{margin:6px auto 14px;width:min(240px,100%);min-height:180px;max-height:300px;overflow:auto;padding:10px;border:10px solid #2b2f36;border-radius:14px;background:#eef3f8;color:#10151c;font:14px/1.45 system-ui,sans-serif;overflow-wrap:anywhere}.sb .wps{margin:6px 0 0;min-height:90px}.wps button{all:unset;color:#1446b8;text-decoration:underline;cursor:pointer}.wps button:focus-visible{outline:2px solid #1446b8}.wps .wpf{display:inline-block;min-width:62%;border:1px solid #5b6675;background:#fff;padding:0 4px;margin:1px 0}.wps .wpb{display:inline-block;border:1px solid #5b6675;border-radius:3px;background:#dbe2ea;padding:0 7px;margin:2px 0}
 .wpk{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:8px;margin-top:5px}.wpk button{display:grid;justify-items:center;gap:4px;padding:10px 4px;border:1px solid var(--border);border-radius:10px;background:none;color:inherit;font:inherit;font-size:12.5px;cursor:pointer}.wpk button[aria-checked=true]{border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
 @media(min-width:1000px){.wpg{grid-template-columns:minmax(0,1.7fr) minmax(300px,1fr)}}
 .tw.sdsl{max-height:62vh;overflow-y:auto}.tw.sdsl th,.sheet.full .tw th{position:sticky;top:0;z-index:1;background:linear-gradient(color-mix(in srgb,var(--text) 2.5%,transparent),color-mix(in srgb,var(--text) 2.5%,transparent)),var(--bg2)}
@@ -570,6 +571,7 @@ const I={
  bts:'<path d="M12 11v10M8 21h8M9.5 21l2.5-10 2.5 10"/><circle cx="12" cy="9" r="1.4"/><path d="M7.8 5.8a6 6 0 0 0 0 6.4M16.2 5.8a6 6 0 0 1 0 6.4"/>',
  routing:'<circle cx="5" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="12" r="2"/><path d="M7 6h3a4 4 0 0 1 4 4 2 2 0 0 0 2 2h1M7 18h3a4 4 0 0 0 4-4"/>',
  roam:'<path d="M7 4L3 8l4 4M3 8h13a5 5 0 0 1 0 10h-2M17 20l4-4-4-4M21 16H8"/>',
+ cloud:'<path d="M7.5 18.5h9.5a4 4 0 0 0 .6-7.96 6 6 0 0 0-11.5 1.1A3.5 3.5 0 0 0 7.5 18.5z"/>',
  globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
  tele:'<path d="M3 12h4l3-7 4 14 3-7h4"/>',
  fleet:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7M14 17.5h7"/>',
@@ -577,6 +579,8 @@ const I={
  sip:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h4M7 14h7M16 10h1"/>',
  sipcfg:'<path d="M4 6h10M4 12h6M4 18h10"/><circle cx="17" cy="6" r="2"/><circle cx="13" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
  sms:'<path d="M4 6h16v12H4z"/><path d="M4 6l8 7 8-7"/>',
+ photo:'<path d="M4 8h3l1.6-2.5h6.8L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.4"/>',
+ image:'<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m4 18 5-5 3 3 4-5 5 6"/>',
  power:'<path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/>',
  tsds:'<path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/>',
  ha:'<path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/>',
@@ -3258,7 +3262,7 @@ function sipSaved(){setMsg('sip-msg','ok','Saved. The server restarts to apply i
 
 R.sms=()=>{return smsMessages();};
 // ---------------------------------------------------------------- WAP pages (admins)
-const WPK={stations:['Stations','bts'],radios:['Radios','radios'],positions:['Positions','pin'],page:['Own page','file'],link:['Link','globe']};
+const WPK={stations:['Stations','bts'],radios:['Radios','radios'],positions:['Positions','pin'],networks:['Multi Network','power'],pictures:['Picture test','image'],page:['Own page','file'],picture:['Picture','photo'],link:['Link','globe'],weather:['Weather','cloud']};
 const wpCfg=()=>JSON.parse(JSON.stringify(D.wap.config));
 const wpWho=i=>i.for_all?'<span class="chip ok">All radios</span>':i.issis&&i.issis.length?`<span class="chip i" title="${i.issis.slice(0,40).map(n=>esc(nameOf(n)||n)).join(', ')}">${i.issis.length} radio${i.issis.length===1?'':'s'}</span>`:'<span class="chip w">Nobody yet</span>';
 R.wap=()=>{
@@ -3268,9 +3272,10 @@ R.wap=()=>{
   return `<div class="card"><div class="ch"><h2>WAP pages</h2>${helpBtn('wap')}<span class="sp"></span><button class="btn" onclick="wpSettings()">${ic('set')}Settings</button></div>
    ${helpNote('wap',`Pages for the browser of a radio. On the station, choose <i>Brew server</i> on its page WAP/Packet data; the address in the radio stays as it is. The station loads the pages from <code>${esc(d.base)}</code> on the Brew port with its own Brew login and tells which radio asks. A radio gets the entries that are open for it while it is registered on that station. Needs FlowStation with this choice. Saved as <code>[wap]</code>, in use at once.`)}
    <div class="svc"><label style="display:flex;gap:10px;align-items:center;font-weight:600"><button class="tog" role="switch" aria-checked="${c.enabled}" aria-label="WAP pages" onclick="wpToggle()"></button> <span>${c.enabled?'On':'Off'}<span class="mut" style="display:block;font-size:12px;font-weight:400;margin-top:2px">${c.enabled?'Stations with a Brew login of this server can load the pages.':'Radios on "Brew server" see an error page.'}</span></span></label></div>
+   <div class="svc" style="align-items:flex-end"><div style="flex:1;min-width:0;max-width:420px"><label class="l" for="wp-t">Title on the radio</label><input class="f" id="wp-t" maxlength="30" value="${esc(UI.wpT??c.title)}" placeholder="Brew-Server" autocomplete="off" style="width:100%" oninput="UI.wpT=this.value" onkeydown="if(event.key==='Enter')wpTitle()"></div><button class="btn pri" onclick="wpTitle()">Save</button></div>
    ${d.logins?'':'<div class="msg err" style="padding:0 18px 12px">Brew logins are switched off (Accounts page). The pages stay closed until they are on, because anybody could open them.</div>'}${msgDiv('wp-msg','padding:0 18px 12px')}</div>
   <div class="two wpg"><div class="card"><div class="ch"><h2>Menu</h2><span class="cnt">${n}</span><span class="sp"></span><button class="btn pri" onclick="wpEdit(-1)" ${n>=d.items_max?'disabled title="The menu is full"':''}>${ic('plus')}Add</button></div>
-   ${c.items.map((i,k)=>`<div class="wpi${i.hidden?' off':''}"><span class="wpic">${ic(WPK[i.kind][1])}</span><div class="wpt"><b>${esc(i.title)}</b><span class="sub mut">${i.kind==='page'?'Own page':i.kind==='link'?'Link':'Ready-made page: '+WPK[i.kind][0].toLowerCase()}${i.kind==='link'?' · '+esc(i.url):''}${i.hidden?' · hidden':''}</span></div>${wpWho(i)}
+   ${c.items.map((i,k)=>`<div class="wpi${i.hidden?' off':''}"><span class="wpic">${ic(WPK[i.kind][1])}</span><div class="wpt"><b>${esc(i.title)}</b><span class="sub mut">${i.kind==='page'?'Own page':i.kind==='link'?'Link':i.kind==='picture'?'Own picture':'Ready-made page: '+WPK[i.kind][0].toLowerCase()}${i.kind==='link'?' · '+esc(i.url):''}${i.hidden?' · hidden':''}</span></div>${wpWho(i)}
     <span class="wpb"><button class="btn" aria-label="Move ${esc(i.title)} up" title="Up" onclick="wpMove(${k},-1)" ${k?'':'disabled'}>↑</button><button class="btn" aria-label="Move ${esc(i.title)} down" title="Down" onclick="wpMove(${k},1)" ${k<n-1?'':'disabled'}>↓</button><button class="btn" onclick="wpEdit(${k})">Edit</button></span></div>`).join('')||'<div class="empty">The menu is empty.</div>'}</div>
   <div class="card"><div class="ch"><h2>On the radio</h2>${helpBtn('wappre')}</div>
    ${helpNote('wappre','What is left of a page on the radio: text and links. The size of the text and the line breaks differ from radio to radio, and the station cuts long pages into parts. Enter a radio to see the menu with its rights.')}
@@ -3279,24 +3284,38 @@ R.wap=()=>{
 };
 const wpScreen=()=>`<div class="wps" aria-live="polite">${UI.wpHtml||'<span>…</span>'}</div>`;
 // The page as text and links. Parsed, never run: nothing of it gets into the dashboard but its text.
-function wpText(html){
-  const doc=new DOMParser().parseFromString(html,'text/html');let out='';
+// With look, a page built for a radio also keeps its lines and letters and the plain rules of its style sheet, bound to the screen.
+function wpText(html,look){
+  const doc=new DOMParser().parseFromString(html,'text/html'),wml=!!doc.querySelector('wml');let out='';
+  const cls=c=>{const k=(c.getAttribute('class')||'').match(/^[a-z]$/);return k?` class="wl-${k[0]}"`:'';};
   const br=()=>{if(out&&!out.endsWith('<br>'))out+='<br>';};
   const walk=(n,a)=>{for(const c of n.childNodes){
-    if(c.nodeType===3)out+=esc(c.nodeValue.replace(/\s+/g,' '));
+    if(c.nodeType===3)out+=esc(wml?c.nodeValue.replace(/\s+/g,' ').replace(/\$\$/g,'\u0001').replace(/\$(\([^)]*\)|[A-Za-z_]\w*)/g,'').replace(/\u0001/g,'$'):c.nodeValue.replace(/\s+/g,' '));
     else if(c.nodeType===1){const t=c.tagName;if(/^(SCRIPT|STYLE|HEAD|TEMPLATE|NOSCRIPT)$/.test(t))continue;
       if(t==='BR'){out+='<br>';continue;}
-      if(t==='IMG'){const l=c.getAttribute('alt');if(l)out+=esc(l);continue;}
+      if(/^(INPUT|SELECT|TEXTAREA|BUTTON|ANCHOR|DO)$/.test(t)){if(a)continue;const k=(c.getAttribute('type')||'text').toLowerCase(),own=e=>[...e.childNodes].filter(n=>n.nodeType===3).map(n=>n.nodeValue).join(' ').trim();
+        if(t==='SELECT'){const o=c.querySelector('option[selected]')||c.querySelector('option');out+=`<span class="wpf">${esc(o?own(o):'')} &#9662;</span>`;}
+        else if(t==='TEXTAREA'||(t==='INPUT'&&!/^(hidden|submit|image|reset|button|file|checkbox|radio)$/.test(k)))out+=`<span class="wpf">${k==='password'?'':esc(c.getAttribute('value')||own(c))}&nbsp;</span>`;
+        else if(t==='INPUT'&&/^(checkbox|radio)$/.test(k))out+=c.hasAttribute('checked')?'[x] ':'[ ] ';
+        else if(t==='BUTTON'||t==='ANCHOR'||(t==='INPUT'&&/^(submit|image)$/.test(k)))out+=`<span class="wpb">${esc(t==='INPUT'?(c.getAttribute('value')||c.getAttribute('alt')||'OK'):(own(c)||'OK'))}</span>`;
+        else if(t==='DO')out+=`<span class="wpb">${esc(c.getAttribute('label')||c.getAttribute('type')||'OK')}</span>`;
+        continue;}
+      if(t==='IMG'){const l=c.getAttribute('alt');if(a){if(l)out+=esc(l);}else{const s=c.getAttribute('src')||'';if(/^data:image\/(png|gif|jpeg);base64,/.test(s))out+=`<img${look&&!(c.nextSibling&&c.nextSibling.nodeName==='BR')?' class="wl-in"':''} src="${esc(s)}" alt="${esc(l||'')}">`;else if(/^(\/|data:image\/)/.test(s))out+='<span class="mut">[picture]</span>';}continue;}
+      if(look&&!a&&/^(TABLE|TR|TD)$/.test(t)){const e=t.toLowerCase();out+=`<${e}${t==='TABLE'?cls(c)+' style="width:100%;border-collapse:collapse"':t==='TD'?` style="padding:0${c.getAttribute('align')==='right'?';text-align:right':''}"`:''}>`;walk(c,a);out+=`</${e}>`;continue;}
+      if(look&&!a&&/^(DIV|P|B|I|EM|U|STRONG|SPAN|BIG|SMALL)$/.test(t)){const e=t.toLowerCase();out+=`<${e}${cls(c)}>`;walk(c,a);out+=`</${e}>`;continue;}
       const blk=/^(P|DIV|H[1-6]|UL|OL|LI|TR|TABLE|SECTION|ARTICLE|HEADER|FOOTER|HR|PRE)$/.test(t);if(blk)br();
-      if(t==='A'&&!a&&c.getAttribute('href')){out+=`<button type="button" data-h="${esc(c.getAttribute('href'))}" onclick="wpFollow(this.dataset.h)">`;walk(c,true);out+='</button>';}
+      if(t==='A'&&!a&&c.getAttribute('href')){out+=`<button type="button"${look?cls(c):''} data-h="${esc(c.getAttribute('href'))}" onclick="wpFollow(this.dataset.h)">`;walk(c,true);out+='</button>';}
       else walk(c,a);
       if(blk)br();}
   }};
-  walk(doc.body,false);return out||'(empty page)';
+  walk(doc.body,false);
+  if(look){const css=[...doc.querySelectorAll('style')].map(s=>s.textContent).join('');
+    out=`<style>${[...css.matchAll(/(\.[a-z]|[a-z]+)\{([-a-z0-9#:;%. ]*)\}/g)].map(([,s,d])=>`.wps .wl ${s[0]==='.'?'.wl-'+s[1]:s}{${d}}`).join('')}</style><div class="wl">${out}</div>`;}
+  return out||'(empty page)';
 }
 async function wpShow(path,cfg,box){
   const p=UI.wpPath=path||'';let h;
-  try{const r=await postJ('/api/wap/preview',{config:cfg||D.wap.config,path:p,issi:Number(UI.wpAs)||0});h=r.status===302?'(opens the web site)':wpText(r.html);}
+  try{const r=await postJ('/api/wap/preview',{config:cfg||D.wap.config,path:p,issi:Number(UI.wpAs)||0});h=r.status===302?'(opens the web site)':wpText(r.html,r.ready);}
   catch(e){h=esc(e.message);}
   if(p!==UI.wpPath)return;
   if(box){const b=$(box);if(b)b.innerHTML=h;return;}
@@ -3307,65 +3326,102 @@ function wpFollow(h){
   if(at.host!=='station'){UI.wpHtml=`${esc(at.href)}<br>(another web site)<br><button type="button" onclick="wpShow('')">Menu</button>`;$('wp-scr').innerHTML=wpScreen();return;}
   wpShow(at.pathname);
 }
+const wpZone=()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch(e){return '';}};
 async function wpSave(cfg,msg){
+  if(!cfg.timezone&&!cfg.zoned)cfg.timezone=wpZone();delete cfg.zoned;
   try{D.wap=await postJ('/api/wap/settings',cfg);closeSheet();setMsg('wp-msg','ok',msg);render(true);wpShow('');return true;}
   catch(e){const m=$('sheet-msg');if(m&&$('scrim').classList.contains('on')){m.className='msg err';m.textContent=e.message;}else setMsg('wp-msg','err',e.message);return false;}
 }
+async function wpTitle(){const c=wpCfg();c.title=(UI.wpT??c.title).trim()||'Brew-Server';if(await wpSave(c,'Title saved.')){UI.wpT=undefined;render(true);}}
 function wpToggle(){const c=wpCfg();c.enabled=!c.enabled;wpSave(c,c.enabled?'Switched on.':'Switched off.');}
 function wpMove(k,by){const c=wpCfg(),i=c.items.splice(k,1)[0];c.items.splice(k+by,0,i);wpSave(c,'Saved.');}
 function wpSettings(){
   const c=D.wap.config;$('sheet').classList.remove('full');
   $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">WAP settings</h3></div><div class="sb">
-   <div><label class="l" for="wps-t">Title of the menu</label><input class="f" id="wps-t" maxlength="30" value="${esc(c.title)}" autocomplete="off" style="width:100%"></div>
-   <div><label class="l" for="wps-l">Language of the ready-made pages</label><select class="f" id="wps-l" style="width:100%">${[['en','English'],['de','Deutsch']].map(([k,l])=>`<option value="${k}" ${c.language===k?'selected':''}>${l}</option>`).join('')}</select><div class="mut" style="font-size:12px;margin-top:4px">The names in the menu stay as you wrote them.</div></div>
+   <div><label class="l" for="wps-l">Language on the radio</label><select class="f" id="wps-l" style="width:100%">${[['en','English'],['de','Deutsch']].map(([k,l])=>`<option value="${k}" ${c.language===k?'selected':''}>${l}</option>`).join('')}</select><div class="mut" style="font-size:12px;margin-top:4px">Each radio can choose the other one at the end of the menu. Standard names such as <i>Positions</i> are translated, your own stay as you wrote them.</div></div>
+   <div><label class="l" for="wps-s">Look of the pages</label><select class="f" id="wps-s" style="width:100%">${[['colours','Colours and number keys'],['text','Text only']].map(([k,l])=>`<option value="${k}" ${(c.look||'colours')===k?'selected':''}>${l}</option>`).join('')}</select><div class="mut" style="font-size:12px;margin-top:4px">Colours need a station that passes such pages on, every other station shows text. They take longer to load, and what a radio draws of them is up to its browser: <i>Style test</i> in the picture test shows it.</div></div>
+   <div><label class="l" for="wps-u">Page format for the radios</label><select class="f" id="wps-u" style="width:100%">${[['auto','Automatic'],['xhtml','XHTML (WAP 2)'],['wml','WML (WAP 1)']].map(([k,l])=>`<option value="${k}" ${(c.markup||'auto')===k?'selected':''}>${l}</option>`).join('')}</select><div class="mut" style="font-size:12px;margin-top:4px">Automatic: each radio gets what its browser takes, older ones WML. WML gives every radio text, links and forms, without colours and pictures. Needs a station that knows WML.</div></div>
+   <div><label class="l" for="wps-z">Time zone of the times</label><input class="f" id="wps-z" value="${esc(c.timezone||wpZone())}" placeholder="Europe/Vienna" autocomplete="off" spellcheck="false" style="width:100%"></div>
+   <label style="display:flex;gap:12px;align-items:flex-start"><button type="button" class="tog" role="switch" id="wps-m" aria-label="Map" aria-checked="${c.map!==false}" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button><span><b>Map</b><div class="mut" style="font-size:12.5px">Below the place of a radio or a station. This server loads it from OpenStreetMap, which sees the area that is asked for.</div></span></label>
+   <div><label class="l" for="wps-k">Look of the map</label><select class="f" id="wps-k" style="width:100%">${[['black-white','Black and white (fastest)'],['grey','Shades of grey'],['colours-4','4 colours'],['colours-8','8 colours']].map(([k,l])=>`<option value="${k}" ${(c.map_look||'grey')===k?'selected':''}>${l}</option>`).join('')}</select><div class="mut" style="font-size:12px;margin-top:4px">More colours take longer to load on a radio.</div></div>
+   <label style="display:flex;gap:12px;align-items:flex-start"><button type="button" class="tog" role="switch" id="wps-p" aria-label="Larger pictures" aria-checked="${c.large_pictures!==false}" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button><span><b>Larger pictures</b><div class="mut" style="font-size:12.5px">Maps and own pictures in as few parts as the station says its radio takes, down to one picture without lines. Switch it off if a radio shows no pictures.</div></span></label>
+   <div><label class="l" for="wps-w">Place for the weather, rounded to</label><select class="f" id="wps-w" style="width:100%">${[[100,'100 m'],[500,'500 m'],[1000,'1 km']].map(([k,l])=>`<option value="${k}" ${(c.weather_accuracy||500)===k?'selected':''}>${l}</option>`).join('')}</select><div class="mut" style="font-size:12px;margin-top:4px">For a menu entry of the kind <i>Weather</i>. The weather service gets the place of a radio no more exact than this.</div></div>
+   <label style="display:flex;gap:12px;align-items:flex-start"><button type="button" class="tog" role="switch" id="wps-n" aria-label="Name of the place" aria-checked="${c.weather_place!==false}" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button><span><b>Name of the place</b><div class="mut" style="font-size:12.5px">Above the weather, from OpenStreetMap, which sees the rounded place. Off: the locator stands there.</div></span></label>
    <div class="msg" id="sheet-msg" style="padding:0"></div></div>
-   <div class="acts"><button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="const c=wpCfg();c.title=v('wps-t');c.language=v('wps-l');wpSave(c,'Saved.')">Save</button></div>`;
+   <div class="acts"><button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="const c=wpCfg();c.weather_accuracy=+v('wps-w');c.weather_place=$('wps-n').getAttribute('aria-checked')==='true';c.map=$('wps-m').getAttribute('aria-checked')==='true';c.map_look=v('wps-k');c.large_pictures=$('wps-p').getAttribute('aria-checked')==='true';c.look=v('wps-s');c.markup=v('wps-u');c.language=v('wps-l');c.timezone=v('wps-z');c.zoned=true;wpSave(c,'Saved.')">Save</button></div>`;
   $('scrim').classList.add('on');
 }
 function wpEdit(k){
   const i=k<0?{id:'',title:'',kind:'page',for_all:true,issis:[],html:'',url:''}:wpCfg().items[k];if(!i)return;
-  UI.wpe={k,kind:i.kind,all:!!i.for_all};
+  UI.wpe={k,kind:i.kind,all:!!i.for_all,pic:i.picture||'',src:''};
   UI.cf=Object.assign(UI.cf||{},{wapr:{list:(i.issis||[]).map(String),kind:'issi',groups:true}});
   $('sheet').classList.remove('full');
   $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">${k<0?'Add menu entry':'Menu entry'}</h3></div><div class="sb">
    <div><span class="l" style="display:block">What it opens</span><div class="wpk" role="radiogroup" id="wpe-k">${Object.entries(WPK).map(([id,[l,ico]])=>`<button type="button" role="radio" data-v="${id}" onclick="UI.wpe.kind='${id}';wpEditSync()">${ic(ico)}<span>${l}</span></button>`).join('')}</div></div>
    <div><label class="l" for="wpe-t">Name in the menu</label><input class="f" id="wpe-t" maxlength="30" value="${esc(i.title)}" placeholder="e.g. Net on Monday" autocomplete="off" style="width:100%"></div>
-   <div id="wpe-page"><label class="l" for="wpe-h">Page</label><textarea class="f" id="wpe-h" rows="8" spellcheck="false" style="width:100%;height:150px;resize:vertical;font-family:var(--mono,monospace);font-size:12.5px" placeholder="Text, or HTML such as &lt;p&gt;, &lt;br&gt; and &lt;a href=&quot;…&quot;&gt;" oninput="clearTimeout(UI.wpT);UI.wpT=setTimeout(wpEditShow,400)">${esc(i.html||'')}</textarea>
-    <div style="display:flex;gap:10px;align-items:center;margin-top:6px;flex-wrap:wrap"><label class="btn" style="cursor:pointer">${ic('file')}Upload HTML file<input type="file" id="wpe-f" accept=".html,.htm,.wml,.txt,text/html,text/plain" onchange="wpFile(this)" style="position:absolute;opacity:0;width:1px;height:1px"></label><span class="mut" style="font-size:12px">Text and links arrive on the radio. At most ${Math.round(D.wap.html_max/1024)} KB, shorter is faster.</span></div>
+   <div id="wpe-page"><label class="l" for="wpe-h">Page</label><textarea class="f" id="wpe-h" rows="8" spellcheck="false" style="width:100%;height:150px;resize:vertical;font-family:var(--mono,monospace);font-size:12.5px" placeholder="Text, HTML, XHTML or WML, such as &lt;p&gt;, &lt;br&gt;, &lt;a href=&quot;…&quot;&gt; or a form" oninput="clearTimeout(UI.wpWait);UI.wpWait=setTimeout(wpEditShow,400)">${esc(i.html||'')}</textarea>
+    <div style="display:flex;gap:10px;align-items:center;margin-top:6px;flex-wrap:wrap"><label class="btn" style="cursor:pointer">${ic('file')}Upload file<input type="file" id="wpe-f" accept=".html,.htm,.xhtml,.wml,.txt,text/html,application/xhtml+xml,text/vnd.wap.wml,text/plain" onchange="wpFile(this)" style="position:absolute;opacity:0;width:1px;height:1px"></label><span class="mut" style="font-size:12px">HTML, XHTML or WML. Text, links and forms arrive on the radio. At most ${Math.round(D.wap.html_max/1024)} KB, shorter is faster.</span></div>
     <span class="l" style="display:block;margin-top:12px">On the radio</span><div class="wps" id="wpe-scr"></div></div>
+   <div id="wpe-pic"><span class="l" style="display:block">Picture</span><div style="display:flex;gap:10px;align-items:center;margin-top:5px;flex-wrap:wrap"><label class="btn" style="cursor:pointer">${ic('photo')}Choose a picture<input type="file" id="wpe-pf" accept="image/*" onchange="wpPicFile(this)" style="position:absolute;opacity:0;width:1px;height:1px"></label><span class="mut" style="font-size:12px">A photo, a logo or a drawing. It is made small enough for a radio: at most 208 pixels wide, a few colours.</span></div>
+    <span class="l" style="display:block;margin-top:12px">On the radio</span><div class="wps" id="wpe-pscr"></div><div class="mut" id="wpe-pi" style="font-size:12px;margin-top:4px"></div></div>
+   <div id="wpe-plb"><label class="l" for="wpe-pl">Look of the picture</label><select class="f" id="wpe-pl" onchange="wpPicMake()" style="width:100%">${[['colours','Colours'],['grey','Shades of grey'],['black-white','Black and white']].map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select><div class="mut" style="font-size:12px;margin-top:4px">Colours suit signs and drawings. A photo often shows more in shades of grey or in black and white, and stays wider.</div></div>
+   <div id="wpe-psb"><label class="l" for="wpe-ps">Size of the picture</label><select class="f" id="wpe-ps" onchange="wpPicMake()" style="width:100%">${[['large','Large (up to 8 parts)'],['small','Small (up to 4 parts)']].map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select><div class="mut" style="font-size:12px;margin-top:4px">A radio loads a picture in parts, each takes about 2 seconds. A picture that needs more parts gets narrower.</div></div>
    <div id="wpe-link"><label class="l" for="wpe-u">Address of the web site</label><input class="f" id="wpe-u" value="${esc(i.url||'')}" placeholder="https://…" autocomplete="off" spellcheck="false" style="width:100%"><div class="mut" style="font-size:12px;margin-top:4px">The station loads it over its own internet connection, without its login.</div></div>
+   <div id="wpe-wx" class="mut" style="font-size:12.5px">The weather where the radio is that asks, or where its station is: now, the high and the low of today, and four days ahead. This server asks Open-Meteo for it and OpenStreetMap for the name of the place. Both see the place, rounded as the settings of this page say.</div>
    <div><span class="l" style="display:block">Who sees it</span><div class="seg" role="radiogroup" id="wpe-a" style="margin-top:5px"><button type="button" role="radio" data-v="1" onclick="UI.wpe.all=true;wpEditSync()">All radios</button><button type="button" role="radio" data-v="0" onclick="UI.wpe.all=false;wpEditSync()">Only these</button></div>
-    <div id="wpe-r" style="margin-top:10px">${cfBox('wapr')}</div></div>
+    <div id="wpe-r" style="margin-top:10px">${cfBox('wapr')}<div id="wpe-n" style="font-size:12px;color:var(--text2);margin-top:6px">These radios can switch the links to other networks on and off.</div></div></div>
    <label style="display:flex;gap:10px;align-items:center"><button type="button" class="tog" role="switch" id="wpe-v" aria-checked="${!i.hidden}" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button> <span>Shown in the menu</span></label>
    <div class="msg" id="sheet-msg" style="padding:0"></div></div>
    <div class="acts">${k<0?'':`<button class="btn danger" onclick="wpDel(${k})">Delete</button><span class="sp"></span>`}<button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="wpEditSave()">Save</button></div>`;
   $('scrim').classList.add('on');wpEditSync();if(k<0)setTimeout(()=>$('wpe-t').focus(),30);
 }
 function wpEditSync(){
-  const e=UI.wpe;
+  const e=UI.wpe,net=e.kind==='networks';if(net)e.all=false;
   document.querySelectorAll('#wpe-k button').forEach(b=>b.setAttribute('aria-checked',b.dataset.v===e.kind));
   document.querySelectorAll('#wpe-a button').forEach(b=>b.setAttribute('aria-pressed',(b.dataset.v==='1')===e.all));
-  $('wpe-page').hidden=e.kind!=='page';$('wpe-link').hidden=e.kind!=='link';$('wpe-r').hidden=e.all;
-  const t=$('wpe-t');if(!t.value.trim()&&!['page','link'].includes(e.kind))t.value=WPK[e.kind][0];
+  $('wpe-page').hidden=e.kind!=='page';$('wpe-link').hidden=e.kind!=='link';$('wpe-wx').hidden=e.kind!=='weather';$('wpe-r').hidden=e.all;$('wpe-n').hidden=!net;
+  for(const b of ['wpe-pic','wpe-plb','wpe-psb'])$(b).hidden=e.kind!=='picture';
+  document.querySelector('#wpe-a [data-v="1"]').disabled=net;
+  const t=$('wpe-t');if(!t.value.trim()&&!['page','link','picture'].includes(e.kind))t.value=WPK[e.kind][0];
   if(e.kind==='page')wpEditShow();
+  if(e.kind==='picture')wpPicShow();
 }
 const wpEditShow=()=>{const s=$('wpe-scr');if(s)s.innerHTML=wpText(v('wpe-h'));};
 async function wpFile(el){const f=el.files[0];el.value='';if(!f)return;const m=$('sheet-msg');
   if(f.size>D.wap.html_max){m.className='msg err';m.textContent=`The file has ${Math.ceil(f.size/1024)} KB, at most ${Math.round(D.wap.html_max/1024)} KB fit.`;return;}
   m.className='msg';m.textContent='';$('wpe-h').value=await f.text();if(!v('wpe-t').trim())$('wpe-t').value=f.name.replace(/\.[^.]*$/,'').slice(0,30);wpEditShow();}
+// An own picture. The browser reads the file and scales it to twice the width of a display, the server
+// brings it down to what a radio can load and answers with the picture as the radio will get it.
+function wpPicShow(r){const s=$('wpe-pscr'),i=$('wpe-pi'),e=UI.wpe;if(!s)return;if(r)e.made=r;
+  s.innerHTML=e.pic?`<img src="data:image/png;base64,${esc(e.pic)}" alt="">`:'<span class="mut">No picture yet.</span>';
+  const m=e.made;i.textContent=!e.pic?'':m?`${m.width} x ${m.height} pixels in ${m.parts} part${m.parts===1?'':'s'}, about ${m.parts*2} seconds on a radio.`:'Choose the picture again to change its look or its size.';}
+async function wpPicFile(el){const f=el.files[0];el.value='';if(!f)return;const m=$('sheet-msg');m.className='msg';m.textContent='';
+  const url=URL.createObjectURL(f);
+  try{const img=new Image();await new Promise((ok,no)=>{img.onload=ok;img.onerror=()=>no(new Error('The browser cannot read this file as a picture.'));img.src=url;});
+    const k=Math.min(1,416/img.naturalWidth,832/img.naturalHeight),w=Math.max(1,Math.round(img.naturalWidth*k)),h=Math.max(1,Math.round(img.naturalHeight*k));
+    // In halves down to the size, so that a large photo does not get jagged.
+    let from=img,fw=img.naturalWidth,fh=img.naturalHeight;
+    for(;;){const last=fw<=2*w,tw=last?w:Math.ceil(fw/2),th=last?h:Math.ceil(fh/2),c=document.createElement('canvas');c.width=tw;c.height=th;
+      const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(from,0,0,tw,th);from=c;fw=tw;fh=th;if(last)break;}
+    UI.wpe.src=from.toDataURL('image/png');if(!v('wpe-t').trim())$('wpe-t').value=f.name.replace(/\.[^.]*$/,'').slice(0,30);await wpPicMake();
+  }catch(e){m.className='msg err';m.textContent=e.message;}finally{URL.revokeObjectURL(url);}}
+async function wpPicMake(){const e=UI.wpe,m=$('sheet-msg');if(!e.src)return;m.className='msg';m.textContent='';
+  try{const r=await postJ('/api/wap/picture',{png:e.src,look:v('wpe-pl'),size:v('wpe-ps')});e.pic=r.picture;wpPicShow(r);}
+  catch(x){m.className='msg err';m.textContent=x.message;}}
 // The address of an entry comes from its first name and stays, so links to it keep working.
 function wpId(title,items){const b=title.toLowerCase().replace(/ä/g,'ae').replace(/ö/g,'oe').replace(/ü/g,'ue').replace(/ß/g,'ss').normalize('NFD').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,20)||'page';let id=b,n=2;while(items.some(i=>i.id===id))id=b+'-'+n++;return id;}
 function wpEditSave(){
   const e=UI.wpe,m=$('sheet-msg'),err=t=>{m.className='msg err';m.textContent=t;};
   if(!e.all&&!gxFlush('wapr'))return err('Who sees it: numbers, or pick a name from the list.');
   const title=v('wpe-t').trim();if(!title)return err('Give the entry a name.');
+  if(e.kind==='picture'&&!e.pic)return err('Choose a picture.');
   const c=wpCfg(),old=e.k<0?{}:c.items[e.k];
-  const i={id:old.id||wpId(title,c.items),title,kind:e.kind,for_all:e.all,issis:UI.cf.wapr.list.map(Number),hidden:$('wpe-v').getAttribute('aria-checked')!=='true',html:v('wpe-h'),url:v('wpe-u').trim()};
+  const i={id:old.id||wpId(title,c.items),title,kind:e.kind,for_all:e.all,issis:UI.cf.wapr.list.map(Number),hidden:$('wpe-v').getAttribute('aria-checked')!=='true',html:v('wpe-h'),url:v('wpe-u').trim(),picture:e.kind==='picture'?e.pic:''};
   if(i.kind==='link'&&i.url&&!i.url.includes('://'))i.url='https://'+i.url;
   if(e.k<0)c.items.push(i);else c.items[e.k]=i;
   wpSave(c,'Saved.');
 }
-async function wpDel(k){const i=D.wap.config.items[k];if(!i||!await askSheet('Delete menu entry',`Delete "${i.title}"${i.kind==='page'?' with its page':''}?`,'Delete',true))return;const c=wpCfg();c.items.splice(k,1);wpSave(c,'Deleted.');}
+async function wpDel(k){const i=D.wap.config.items[k];if(!i||!await askSheet('Delete menu entry',`Delete "${i.title}"${i.kind==='page'?' with its page':i.kind==='picture'?' with its picture':''}?`,'Delete',true))return;const c=wpCfg();c.items.splice(k,1);wpSave(c,'Deleted.');}
 R.stm=()=>stmTab();
 function smsMessages(){
   const d=D.smsc;if(!d)return loading;
@@ -4654,11 +4710,24 @@ mod tests {
     fn wap_page_edits_the_menu_of_the_radios() {
         assert!(PAGE_HTML.contains("['wap','WAP','globe','Integrations',null,true]"), "menu entry, admins only");
         assert!(PAGE_HTML.contains("if(p==='wap'&&first&&D.who.admin){set('wap','/api/wap');"), "loaded once, so that input is not lost");
-        for name in ["R.wap=()=>{", "const WPK={", "function wpText(", "async function wpShow(", "async function wpSave(", "function wpMove(", "function wpEdit(", "function wpEditSave("] {
+        for name in ["R.wap=()=>{", "const WPK={", "function wpText(", "async function wpShow(", "async function wpSave(", "function wpMove(", "async function wpTitle(", "function wpEdit(", "function wpEditSave("] {
             assert_eq!(PAGE_HTML.matches(name).count(), 1, "{name} once");
         }
-        for kind in ["stations:[", "radios:[", "positions:[", "page:[", "link:["] { assert!(PAGE_HTML.contains(kind), "{kind}"); }
+        for kind in ["stations:[", "radios:[", "positions:[", "networks:[", "pictures:[", "page:[", "picture:[", "link:[", "weather:["] { assert!(PAGE_HTML.contains(kind), "{kind}"); }
+        for name in ["function wpPicShow(", "async function wpPicFile(", "async function wpPicMake("] { assert_eq!(PAGE_HTML.matches(name).count(), 1, "{name} once"); }
+        assert!(PAGE_HTML.contains("postJ('/api/wap/picture',{png:e.src,look:v('wpe-pl'),size:v('wpe-ps')})") && PAGE_HTML.contains("picture:e.kind==='picture'?e.pic:''"), "an own picture is made by the server and saved with its entry");
         assert!(PAGE_HTML.contains("postJ('/api/wap/settings',cfg)") && PAGE_HTML.contains("postJ('/api/wap/preview',{config:"), "preview before saving");
+        assert!(PAGE_HTML.contains("id=\"wps-s\"") && PAGE_HTML.contains("c.look=v('wps-s');") && PAGE_HTML.contains("wpText(r.html,r.ready)"), "the look of the pages is set and shown");
+        assert!(PAGE_HTML.contains("[['colours','Colours and number keys'],['text','Text only']]") && PAGE_HTML.contains("(c.look||'colours')===k"), "two looks, colours unless text is chosen");
+        assert!(!PAGE_HTML.contains("'icons'"), "no third look");
+        assert!(PAGE_HTML.contains("id=\"wps-u\"") && PAGE_HTML.contains("c.markup=v('wps-u');") && PAGE_HTML.contains("[['auto','Automatic'],['xhtml','XHTML (WAP 2)'],['wml','WML (WAP 1)']]") && PAGE_HTML.contains("(c.markup||'auto')===k"), "what the stations send to the radios is chosen");
+        assert!(PAGE_HTML.contains("id=\"wps-p\"") && PAGE_HTML.contains("c.large_pictures=$('wps-p').getAttribute('aria-checked')==='true';") && PAGE_HTML.contains("aria-checked=\"${c.large_pictures!==false}\""), "larger pictures can be switched off");
+        assert!(PAGE_HTML.contains("if(look&&!a&&/^(TABLE|TR|TD)$/.test(t)){") && PAGE_HTML.contains("c.getAttribute('align')==='right'?';text-align:right':''"), "the preview keeps what stands at the right edge there");
+        assert!(PAGE_HTML.contains("id=\"wps-w\"") && PAGE_HTML.contains("[[100,'100 m'],[500,'500 m'],[1000,'1 km']]") && PAGE_HTML.contains("(c.weather_accuracy||500)===k") && PAGE_HTML.contains("c.weather_accuracy=+v('wps-w');"), "the place for the weather is rounded to 100 m, 500 m or 1 km, 500 m unless chosen");
+        assert!(PAGE_HTML.contains("id=\"wps-n\"") && PAGE_HTML.contains("c.weather_place=$('wps-n').getAttribute('aria-checked')==='true';") && PAGE_HTML.contains("aria-checked=\"${c.weather_place!==false}\""), "the name of the place can be switched off");
+        assert!(PAGE_HTML.contains("id=\"wpe-wx\"") && PAGE_HTML.contains("$('wpe-wx').hidden=e.kind!=='weather';"), "the entry says what the weather asks other services for");
+        assert!(PAGE_HTML.contains("HTML, XHTML or WML. Text, links and forms arrive on the radio.") && PAGE_HTML.contains(".xhtml,.wml,"), "an own page may be HTML, XHTML or WML");
+        assert!(PAGE_HTML.contains("class=\"wpf\"") && PAGE_HTML.contains("class=\"wpb\"") && PAGE_HTML.contains("doc.querySelector('wml')"), "the preview shows the fields of a form and a deck of WML");
     }
 
     #[test]

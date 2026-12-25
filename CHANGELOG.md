@@ -2,6 +2,103 @@
 
 All notable changes to brew-server, newest first.
 
+Version 2.0.15 (WAP: map below a position) changes:
+
+- **Map on the radio:** *Map* below the position of a radio and the location of
+  a station, in three zooms: *Wide*, *Mid* and *Near* (single houses), on the
+  keys 1, 2 and 3 in the look with colours. It
+  arrives in at most 8 small pictures. *Look of the map* in the settings of the
+  WAP page: black and white (fastest), shades of grey, 4 or 8 colours. The map
+  comes from OpenStreetMap, which sees the area that is asked for; switch: *Map*
+  in the settings of the WAP page. Who may see a position may see its map. Needs
+  Bost FlowStation v0.8.23 or newer and a radio that draws PNG pictures.
+- **Weather on the radio:** a menu entry of the kind *Weather* shows the
+  weather where the radio is: now, the high and the low of today, and four
+  days ahead with a symbol, high, low and the chance of rain. A radio without
+  a position gets the weather of its station; without either the page asks to
+  switch on GPS. The forecast comes from
+  Open-Meteo, the name of the place from OpenStreetMap; both see the place,
+  rounded to 100 m, 500 m (default) or 1 km: *Place for the weather, rounded
+  to* in the settings of the WAP page. *Name of the place* switches the
+  request to OpenStreetMap off.
+- **Larger pictures:** a station that says how large a picture may be for its
+  radio gets maps and own pictures in fewer parts, down to one picture without
+  lines between the parts. Other stations get the small parts as before.
+  Switch: *Larger pictures* in the settings of the WAP page. Needs Bost
+  FlowStation v0.8.23 or newer.
+- **Old radios, forms and WML on own pages:** *Page format for the radios* in
+  the settings of the WAP page: *Automatic* (each radio gets what its browser
+  takes, an older one WML), *XHTML (WAP 2)* or *WML (WAP 1)* for all radios. An
+  own page may be HTML, XHTML or WML, and a form on it (text field, list, button)
+  arrives on the radio; the preview shows it. Needs Bost FlowStation v0.8.23 or
+  newer.
+- **English or German on the radio:** at the end of the menu each radio can
+  choose the other language; the server keeps it. Standard names in the menu are
+  translated too.
+- **Clearer pages on the radio:** the menu shows how many stations, radios and
+  positions there are, an arrow behind an entry that opens a menu of its own,
+  and which entry opens a web site. A list starts with its name and the number of its entries.
+  Positions come nearest first with their distance, the asking radio last. A
+  single page says where it is in the list (2 of 3) and shows the distance
+  first; the date has no year while it is this year's, latitude and longitude
+  carry N, S, E or W, and *Back* and *Menu* share the last line. Distances from
+  10 km on are in whole kilometres.
+- **Look of the pages:** the pages come in colours with number keys: a light
+  title band with a symbol, a line below each entry, keys 1 to 9 for the
+  entries and 0 for the way back on yellow, values below their name. What is
+  behind an entry (a count, a distance, on or off) stands at the right edge
+  where the page has the room. The look
+  keeps to what the browser of a Motorola MTP6650 draws: dark text on light
+  backgrounds, no coloured or bold text. It needs a Bost FlowStation that
+  passes such pages on (v0.8.23 or newer) and takes longer to load; every other
+  station shows text as before. *Look of the pages* in the settings of the WAP
+  page switches to text only. *Style test* in the picture test shows what the
+  browser of a radio draws. The preview on the dashboard shows the chosen
+  look.
+- **Own pictures on the radio:** a menu entry of the kind *Picture* on the WAP
+  page shows a photo, a logo or a drawing that you choose there. The server
+  makes it at most 208 pixels wide and cuts it into small pictures, like the
+  map; *Look of the picture* (colours, shades of grey, black and white) and
+  *Size* (up to 8 or up to 4 parts, about 2 seconds each on air) are chosen in
+  the entry, which shows the result before saving. Needs Bost FlowStation
+  v0.8.23 or newer and a radio that draws PNG pictures.
+- **Preview with pictures** on the WAP page.
+- Fixed: after typing an own page, the field *Title on the radio* showed a number.
+- **Stay signed in:** a dashboard login now lasts 48 hours after its last use
+  (12 hours before). Closing the browser, a phone that puts it to sleep and a
+  restart or update of the server no longer sign you out.
+- **Log out**, a new password and removing a user still end a login at once.
+
+Version 2.0.14 (WAP: browsing, time, picture test) changes:
+
+- **Back** also at the end of the lists, and `<` and `>` next to a radio,
+  station or network lead to the one before and after it.
+- **Positions with date and time** to the second. New setting *Time zone* on the
+  WAP page (*Settings*), filled in from the browser when you save there.
+- **Stations with their location**, also when a station reports it with a
+  telemetry login of its own or only Fleet Control knows it.
+- **Multi Network:** networks are switched one by one. *All networks* is gone
+  from the radio, the main switch is on the dashboard.
+- **Title on the radio:** a field of its own on the WAP page for the first line
+  of the menu. It is *Brew-Server* unless you change it. A title that is
+  already saved stays.
+- **Picture test for radios:** new WAP menu entry *Picture test* with small
+  pictures as PNG, GIF, JPEG and WBMP, in several widths, and a drawing in
+  strips. It shows what a radio can draw. Needs Bost FlowStation v0.8.23 or
+  newer.
+
+Version 2.0.13 (WAP: Multi Network from a radio) changes:
+
+- **Multi Network from a radio:** new WAP menu entry *Multi Network*: all
+  networks by name with their status, and on and off with a question before it.
+  *All networks* is the main switch. Only for listed ISSIs, and the server log
+  names the radio that switched.
+- **Back** on every page below a list, next to *Menu*.
+- **No bridges:** stations, radios and positions show only real stations,
+  radios and terminals. Left out are logins and numbers of the type *Bridge*
+  (Stations & Cells, Directory) and links of other brew-servers.
+- **Positions** on three lines: locator, latitude, longitude.
+
 Version 2.0.12 (WAP pages for the radios) changes:
 
 - **WAP pages:** radios with a WAP browser can open a menu of this server:

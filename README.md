@@ -56,7 +56,7 @@ radios without a Directory name from radioid.net `dmrid.dat`, fetched on
 demand or daily (`[callsign_db]`; Directory names always come first). The
 call and SDS history keeps 7 days and at most 2000 entries each by default
 (`[storage] keep_days`, `max_calls`, `max_sds`), admins can clear it, and the
-totals keep counting. Sign in with the Log in button top right; HTTP Basic auth keeps working
+totals keep counting. Sign in with the Log in button top right, a login lasts 48 hours after its last use, also over a restart; HTTP Basic auth keeps working
 too. To keep the classic dashboard at `/`:
 
 ```toml
@@ -65,9 +65,12 @@ legacy_ui = true
 ```
 
 **WAP pages** ([docs/WAP.md](docs/WAP.md)): the *WAP* page (Integrations) builds a menu
-for the browser of the radios, with stations, radios, positions, own HTML
-pages and links, each open for all or only for listed ISSIs. The stations load
-it over the Brew port with their Brew login.
+for the browser of the radios, with stations, radios, positions, the weather where
+the radio is, own pages (HTML, XHTML or WML, with forms), own pictures and links, each open for all or only for listed ISSIs. The stations load
+it over the Brew port with their Brew login. Listed radios can also switch the
+links to other networks (Multi Network) on and off there. The pages come in
+colours with number keys or as text only (*Look of the pages*), and as WML for
+radios with an old browser (*Page format for the radios*).
 
 ## Automatic station set-up
 
@@ -243,7 +246,7 @@ dashboard's `/healthz` (port 9003) answers on both, with the node's role.
 - [Brew extensions](docs/Brew-Extensions.md) -- the protocol behind it, for other server and Basestation implementations
 - [Fleet Control](docs/Fleet-Control.md) -- manage the Basestations from the server over the control channel (stations opt in; protocol, Fleet Manager, rights, change log)
 - [Late entry](docs/Late-Entry.md) -- join running group calls mid-over
-- [WAP pages](docs/WAP.md) -- stations, radios, positions and own pages in the browser of a radio, with rights per ISSI
+- [WAP pages](docs/WAP.md) -- stations, radios, positions with a map, the weather, own pages and own pictures in the browser of a radio, with rights per ISSI
 - [Parrot](docs/Parrot.md) -- a number radios call to hear themselves back (individual call and group)
 - [Routing](docs/Routing.md) -- DGNA to several radios, the list of groups given by DGNA, talkgroup pools
 - [Multi Network](docs/Multi-Network.md) -- connect to other Brew networks and bridge talkgroups across them (tested on air with TetraPack, including visitors and migration)
@@ -265,5 +268,5 @@ favicon) are in [assets/logo/](assets/logo/).
 ## Credits
 
 - Joaquin EA5GVK
-- Sebastian OE4SXM ([sebastianmadl](https://github.com/sebastianmadl)) -- the brew-server logo, late entry, carrier registry, handover and individual calls between Basestations, the Brew extensions, dashboard redesign, Routing page and talkgroup pools, login and accounts pages, ISSI and GSSI directory, group access and RX only (`group-access`), WAP pages for radios (`/brew/wap/`), Multi Network (bridges to other networks, visitors, `issi-check`, `mni`), Fleet Control (managing the Basestations from the server), automatic station set-up (`link-announce`), the report interval set by the server (`metrics-interval-v1`)
+- Sebastian OE4SXM ([sebastianmadl](https://github.com/sebastianmadl)) -- the brew-server logo, late entry, carrier registry, handover and individual calls between Basestations, the Brew extensions, dashboard redesign, Routing page and talkgroup pools, login and accounts pages, logins that last 48 hours, ISSI and GSSI directory, group access and RX only (`group-access`), WAP pages for radios (`/brew/wap/`, with maps, own pictures, larger pictures for radios that take them, two looks, WML for old radios and forms on own pages, the weather where the radio is, also to switch Multi Network), Multi Network (bridges to other networks, visitors, `issi-check`, `mni`), Fleet Control (managing the Basestations from the server), automatic station set-up (`link-announce`), the report interval set by the server (`metrics-interval-v1`)
 - David Harcus MM7FDM

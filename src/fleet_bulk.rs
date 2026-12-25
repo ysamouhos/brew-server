@@ -1069,7 +1069,7 @@ fn refuse() -> Response {
 }
 
 /// Positions of stations: Accounts (`[bts_locations]`), else the station's own telemetry position.
-fn positions(state: &AppState) -> HashMap<String, (f64, f64)> {
+pub fn positions(state: &AppState) -> HashMap<String, (f64, f64)> {
     let mut p: HashMap<String, (f64, f64)> = HashMap::new();
     for s in state.fleet.lock().unwrap_or_else(|e| e.into_inner()).stations() {
         let (Some(login), Some(c)) = (s.brew_login.as_ref(), s.cfg.copy.as_ref()) else { continue };

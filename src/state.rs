@@ -417,6 +417,14 @@ pub struct AppState {
     pub status_cfg: std::sync::RwLock<crate::config::StatusConfig>,
     /// `[wap]` as it is right now (see `wap`).
     pub wap: std::sync::RwLock<crate::wap::WapConfig>,
+    /// Questions of the WAP pages that wait for their answer.
+    pub wap_asks: crate::wap::Asks,
+    /// Map pictures of the WAP pages.
+    pub wap_maps: crate::wap_map::Maps,
+    /// Forecasts and names of places for the weather on the WAP pages.
+    pub wap_weather: crate::wap_weather::Weather,
+    /// Languages chosen on the radios.
+    pub wap_languages: crate::wap::Languages,
     pub status: std::sync::Mutex<crate::status_msg::Book>,
     /// `[link_announce]` as it is right now (see `link_announce`).
     pub link_announce: std::sync::RwLock<crate::link_announce::LinkAnnounceConfig>,
@@ -703,6 +711,7 @@ impl AppState {
         let (aprs_tx, aprs_rx) = mpsc::unbounded_channel();
         let sms_center = crate::sms_center::SmsCenter::open(config.sms_center.clone());
         let dash_users = crate::dash_users::DashUsers::open(&config.dashboard);
+        if !cfg!(test) { crate::dashboard_auth::open(&config.dashboard.users_file); }
         let ms_disable = crate::ms_disable::Stuns::open(config.ms_disable.path.clone());
         let blocked: HashSet<u32> = config.blacklist.issis.iter().copied().collect();
         let mut pools = config.talkgroup_pools.clone();
@@ -731,6 +740,7 @@ impl AppState {
         let wap = config.wap.clone();
         let status = crate::status_msg::Book::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()));
         let link_announce = config.link_announce.clone();
+        let wap_languages = crate::wap::Languages::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()));
         let tracks = crate::map_track::Tracks::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()), map_cfg.track_points as usize);
         let parrot = crate::parrot::Parrot::new(config.parrot);
         let coverage = crate::coverage::Coverage::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()));
@@ -773,6 +783,10 @@ impl AppState {
                 emergency_cfg: std::sync::RwLock::new(emergency_cfg),
                 status_cfg: std::sync::RwLock::new(status_cfg),
                 wap: std::sync::RwLock::new(wap),
+                wap_asks: Default::default(),
+                wap_maps: Default::default(),
+                wap_weather: Default::default(),
+                wap_languages,
                 status: std::sync::Mutex::new(status),
                 link_announce: std::sync::RwLock::new(link_announce),
                 tracks: std::sync::Mutex::new(tracks),

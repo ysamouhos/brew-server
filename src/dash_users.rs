@@ -222,6 +222,14 @@ impl DashUsers {
         self.read().users.contains_key(user)
     }
 
+    /// Digest of a user's password entry: another one after a new password. `None`: no such user.
+    pub fn stamp(&self, user: &str, salt: &str) -> Option<String> {
+        let data = self.read();
+        let (Secret::Plain(secret) | Secret::Hash(secret)) = &data.users.get(user)?.secret;
+        let digest = Blake2b512::new().chain_update(salt.as_bytes()).chain_update([0]).chain_update(secret.as_bytes()).finalize();
+        Some(base64::Engine::encode(&base64::engine::general_purpose::STANDARD_NO_PAD, &digest[..32]))
+    }
+
     /// Checks a user's password.
     pub fn check(&self, user: &str, password: &str) -> bool {
         let key = Blake2b512::new().chain_update(user.as_bytes()).chain_update([0]).chain_update(password.as_bytes()).finalize().to_vec();
@@ -387,7 +395,7 @@ fn from_config(cfg: &crate::config::DashboardConfig) -> Data {
 }
 
 /// Writes atomically (temporary file, then rename), readable by the owner only.
-fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }

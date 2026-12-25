@@ -166,6 +166,7 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/wap", get(crate::wap::api_get))
         .route("/api/wap/settings", axum::routing::post(crate::wap::api_set))
         .route("/api/wap/preview", axum::routing::post(crate::wap::api_preview))
+        .route("/api/wap/picture", axum::routing::post(crate::wap::api_picture))
         .route("/api/status-messages", get(status_messages))
         .route("/api/status-messages/settings", axum::routing::post(status_messages_set))
         .route("/api/status-messages/send", axum::routing::post(status_messages_send))
@@ -503,7 +504,7 @@ pub(crate) fn access(state: &AppState, headers: &HeaderMap) -> crate::dash_users
 /// The signed-in dashboard user: HTTP Basic credentials, or the session
 /// cookie of the new dashboard's login window.
 fn dashboard_user(users: &crate::dash_users::DashUsers, headers: &HeaderMap) -> Option<String> {
-    basic_username(users, headers).or_else(|| crate::dashboard_auth::session_user(|u| users.exists(u), headers))
+    basic_username(users, headers).or_else(|| crate::dashboard_auth::session_user(|u, salt| users.stamp(u, salt), headers))
 }
 
 /// Validates the request's HTTP Basic credentials against `users` and
@@ -3384,6 +3385,7 @@ mod tests {
         let a = http(addr, post(r#"{"username":"admin","password":"pw"}"#)).await;
         assert!(a.contains("\"admin\":true"), "{a}");
         let ac = cookie_of(&a);
+        assert!(a.contains("; Max-Age=34560000"), "a phone that closes the browser keeps the login: {a}");
         assert!(http(addr, get("/api/accounts", &format!("Cookie: {ac}\r\nx-brew-ui: 1\r\n"))).await.starts_with("HTTP/1.1 200"));
         let out = format!("POST /api/logout HTTP/1.1\r\nHost: x\r\nConnection: close\r\nCookie: {ac}\r\nContent-Length: 0\r\n\r\n");
         assert!(http(addr, out).await.starts_with("HTTP/1.1 204"));
