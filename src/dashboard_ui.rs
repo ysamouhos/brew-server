@@ -571,6 +571,7 @@ const I={
  bts:'<path d="M12 11v10M8 21h8M9.5 21l2.5-10 2.5 10"/><circle cx="12" cy="9" r="1.4"/><path d="M7.8 5.8a6 6 0 0 0 0 6.4M16.2 5.8a6 6 0 0 1 0 6.4"/>',
  routing:'<circle cx="5" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="12" r="2"/><path d="M7 6h3a4 4 0 0 1 4 4 2 2 0 0 0 2 2h1M7 18h3a4 4 0 0 0 4-4"/>',
  roam:'<path d="M7 4L3 8l4 4M3 8h13a5 5 0 0 1 0 10h-2M17 20l4-4-4-4M21 16H8"/>',
+ cloud:'<path d="M7.5 18.5h9.5a4 4 0 0 0 .6-7.96 6 6 0 0 0-11.5 1.1A3.5 3.5 0 0 0 7.5 18.5z"/>',
  globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
  tele:'<path d="M3 12h4l3-7 4 14 3-7h4"/>',
  fleet:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7M14 17.5h7"/>',
@@ -3261,7 +3262,7 @@ function sipSaved(){setMsg('sip-msg','ok','Saved. The server restarts to apply i
 
 R.sms=()=>{return smsMessages();};
 // ---------------------------------------------------------------- WAP pages (admins)
-const WPK={stations:['Stations','bts'],radios:['Radios','radios'],positions:['Positions','pin'],networks:['Multi Network','power'],pictures:['Picture test','image'],page:['Own page','file'],picture:['Picture','photo'],link:['Link','globe']};
+const WPK={stations:['Stations','bts'],radios:['Radios','radios'],positions:['Positions','pin'],networks:['Multi Network','power'],pictures:['Picture test','image'],page:['Own page','file'],picture:['Picture','photo'],link:['Link','globe'],weather:['Weather','cloud']};
 const wpCfg=()=>JSON.parse(JSON.stringify(D.wap.config));
 const wpWho=i=>i.for_all?'<span class="chip ok">All radios</span>':i.issis&&i.issis.length?`<span class="chip i" title="${i.issis.slice(0,40).map(n=>esc(nameOf(n)||n)).join(', ')}">${i.issis.length} radio${i.issis.length===1?'':'s'}</span>`:'<span class="chip w">Nobody yet</span>';
 R.wap=()=>{
@@ -3300,6 +3301,7 @@ function wpText(html,look){
         else if(t==='DO')out+=`<span class="wpb">${esc(c.getAttribute('label')||c.getAttribute('type')||'OK')}</span>`;
         continue;}
       if(t==='IMG'){const l=c.getAttribute('alt');if(a){if(l)out+=esc(l);}else{const s=c.getAttribute('src')||'';if(/^data:image\/(png|gif|jpeg);base64,/.test(s))out+=`<img${look&&!(c.nextSibling&&c.nextSibling.nodeName==='BR')?' class="wl-in"':''} src="${esc(s)}" alt="${esc(l||'')}">`;else if(/^(\/|data:image\/)/.test(s))out+='<span class="mut">[picture]</span>';}continue;}
+      if(look&&!a&&/^(TABLE|TR|TD)$/.test(t)){const e=t.toLowerCase();out+=`<${e}${t==='TABLE'?cls(c)+' style="width:100%;border-collapse:collapse"':t==='TD'?` style="padding:0${c.getAttribute('align')==='right'?';text-align:right':''}"`:''}>`;walk(c,a);out+=`</${e}>`;continue;}
       if(look&&!a&&/^(DIV|P|B|I|EM|U|STRONG|SPAN|BIG|SMALL)$/.test(t)){const e=t.toLowerCase();out+=`<${e}${cls(c)}>`;walk(c,a);out+=`</${e}>`;continue;}
       const blk=/^(P|DIV|H[1-6]|UL|OL|LI|TR|TABLE|SECTION|ARTICLE|HEADER|FOOTER|HR|PRE)$/.test(t);if(blk)br();
       if(t==='A'&&!a&&c.getAttribute('href')){out+=`<button type="button"${look?cls(c):''} data-h="${esc(c.getAttribute('href'))}" onclick="wpFollow(this.dataset.h)">`;walk(c,true);out+='</button>';}
@@ -3343,8 +3345,10 @@ function wpSettings(){
    <label style="display:flex;gap:12px;align-items:flex-start"><button type="button" class="tog" role="switch" id="wps-m" aria-label="Map" aria-checked="${c.map!==false}" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button><span><b>Map</b><div class="mut" style="font-size:12.5px">Below the place of a radio or a station. This server loads it from OpenStreetMap, which sees the area that is asked for.</div></span></label>
    <div><label class="l" for="wps-k">Look of the map</label><select class="f" id="wps-k" style="width:100%">${[['black-white','Black and white (fastest)'],['grey','Shades of grey'],['colours-4','4 colours'],['colours-8','8 colours']].map(([k,l])=>`<option value="${k}" ${(c.map_look||'grey')===k?'selected':''}>${l}</option>`).join('')}</select><div class="mut" style="font-size:12px;margin-top:4px">More colours take longer to load on a radio.</div></div>
    <label style="display:flex;gap:12px;align-items:flex-start"><button type="button" class="tog" role="switch" id="wps-p" aria-label="Larger pictures" aria-checked="${c.large_pictures!==false}" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button><span><b>Larger pictures</b><div class="mut" style="font-size:12.5px">Maps and own pictures in as few parts as the station says its radio takes, down to one picture without lines. Switch it off if a radio shows no pictures.</div></span></label>
+   <div><label class="l" for="wps-w">Place for the weather, rounded to</label><select class="f" id="wps-w" style="width:100%">${[[100,'100 m'],[500,'500 m'],[1000,'1 km']].map(([k,l])=>`<option value="${k}" ${(c.weather_accuracy||500)===k?'selected':''}>${l}</option>`).join('')}</select><div class="mut" style="font-size:12px;margin-top:4px">For a menu entry of the kind <i>Weather</i>. The weather service gets the place of a radio no more exact than this.</div></div>
+   <label style="display:flex;gap:12px;align-items:flex-start"><button type="button" class="tog" role="switch" id="wps-n" aria-label="Name of the place" aria-checked="${c.weather_place!==false}" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button><span><b>Name of the place</b><div class="mut" style="font-size:12.5px">Above the weather, from OpenStreetMap, which sees the rounded place. Off: the locator stands there.</div></span></label>
    <div class="msg" id="sheet-msg" style="padding:0"></div></div>
-   <div class="acts"><button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="const c=wpCfg();c.map=$('wps-m').getAttribute('aria-checked')==='true';c.map_look=v('wps-k');c.large_pictures=$('wps-p').getAttribute('aria-checked')==='true';c.look=v('wps-s');c.markup=v('wps-u');c.language=v('wps-l');c.timezone=v('wps-z');c.zoned=true;wpSave(c,'Saved.')">Save</button></div>`;
+   <div class="acts"><button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="const c=wpCfg();c.weather_accuracy=+v('wps-w');c.weather_place=$('wps-n').getAttribute('aria-checked')==='true';c.map=$('wps-m').getAttribute('aria-checked')==='true';c.map_look=v('wps-k');c.large_pictures=$('wps-p').getAttribute('aria-checked')==='true';c.look=v('wps-s');c.markup=v('wps-u');c.language=v('wps-l');c.timezone=v('wps-z');c.zoned=true;wpSave(c,'Saved.')">Save</button></div>`;
   $('scrim').classList.add('on');
 }
 function wpEdit(k){
@@ -3363,6 +3367,7 @@ function wpEdit(k){
    <div id="wpe-plb"><label class="l" for="wpe-pl">Look of the picture</label><select class="f" id="wpe-pl" onchange="wpPicMake()" style="width:100%">${[['colours','Colours'],['grey','Shades of grey'],['black-white','Black and white']].map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select><div class="mut" style="font-size:12px;margin-top:4px">Colours suit signs and drawings. A photo often shows more in shades of grey or in black and white, and stays wider.</div></div>
    <div id="wpe-psb"><label class="l" for="wpe-ps">Size of the picture</label><select class="f" id="wpe-ps" onchange="wpPicMake()" style="width:100%">${[['large','Large (up to 8 parts)'],['small','Small (up to 4 parts)']].map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select><div class="mut" style="font-size:12px;margin-top:4px">A radio loads a picture in parts, each takes about 2 seconds. A picture that needs more parts gets narrower.</div></div>
    <div id="wpe-link"><label class="l" for="wpe-u">Address of the web site</label><input class="f" id="wpe-u" value="${esc(i.url||'')}" placeholder="https://…" autocomplete="off" spellcheck="false" style="width:100%"><div class="mut" style="font-size:12px;margin-top:4px">The station loads it over its own internet connection, without its login.</div></div>
+   <div id="wpe-wx" class="mut" style="font-size:12.5px">The weather where the radio is that asks, or where its station is: now, the high and the low of today, and four days ahead. This server asks Open-Meteo for it and OpenStreetMap for the name of the place. Both see the place, rounded as the settings of this page say.</div>
    <div><span class="l" style="display:block">Who sees it</span><div class="seg" role="radiogroup" id="wpe-a" style="margin-top:5px"><button type="button" role="radio" data-v="1" onclick="UI.wpe.all=true;wpEditSync()">All radios</button><button type="button" role="radio" data-v="0" onclick="UI.wpe.all=false;wpEditSync()">Only these</button></div>
     <div id="wpe-r" style="margin-top:10px">${cfBox('wapr')}<div id="wpe-n" style="font-size:12px;color:var(--text2);margin-top:6px">These radios can switch the links to other networks on and off.</div></div></div>
    <label style="display:flex;gap:10px;align-items:center"><button type="button" class="tog" role="switch" id="wpe-v" aria-checked="${!i.hidden}" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button> <span>Shown in the menu</span></label>
@@ -3374,7 +3379,7 @@ function wpEditSync(){
   const e=UI.wpe,net=e.kind==='networks';if(net)e.all=false;
   document.querySelectorAll('#wpe-k button').forEach(b=>b.setAttribute('aria-checked',b.dataset.v===e.kind));
   document.querySelectorAll('#wpe-a button').forEach(b=>b.setAttribute('aria-pressed',(b.dataset.v==='1')===e.all));
-  $('wpe-page').hidden=e.kind!=='page';$('wpe-link').hidden=e.kind!=='link';$('wpe-r').hidden=e.all;$('wpe-n').hidden=!net;
+  $('wpe-page').hidden=e.kind!=='page';$('wpe-link').hidden=e.kind!=='link';$('wpe-wx').hidden=e.kind!=='weather';$('wpe-r').hidden=e.all;$('wpe-n').hidden=!net;
   for(const b of ['wpe-pic','wpe-plb','wpe-psb'])$(b).hidden=e.kind!=='picture';
   document.querySelector('#wpe-a [data-v="1"]').disabled=net;
   const t=$('wpe-t');if(!t.value.trim()&&!['page','link','picture'].includes(e.kind))t.value=WPK[e.kind][0];
@@ -4708,7 +4713,7 @@ mod tests {
         for name in ["R.wap=()=>{", "const WPK={", "function wpText(", "async function wpShow(", "async function wpSave(", "function wpMove(", "async function wpTitle(", "function wpEdit(", "function wpEditSave("] {
             assert_eq!(PAGE_HTML.matches(name).count(), 1, "{name} once");
         }
-        for kind in ["stations:[", "radios:[", "positions:[", "networks:[", "pictures:[", "page:[", "picture:[", "link:["] { assert!(PAGE_HTML.contains(kind), "{kind}"); }
+        for kind in ["stations:[", "radios:[", "positions:[", "networks:[", "pictures:[", "page:[", "picture:[", "link:[", "weather:["] { assert!(PAGE_HTML.contains(kind), "{kind}"); }
         for name in ["function wpPicShow(", "async function wpPicFile(", "async function wpPicMake("] { assert_eq!(PAGE_HTML.matches(name).count(), 1, "{name} once"); }
         assert!(PAGE_HTML.contains("postJ('/api/wap/picture',{png:e.src,look:v('wpe-pl'),size:v('wpe-ps')})") && PAGE_HTML.contains("picture:e.kind==='picture'?e.pic:''"), "an own picture is made by the server and saved with its entry");
         assert!(PAGE_HTML.contains("postJ('/api/wap/settings',cfg)") && PAGE_HTML.contains("postJ('/api/wap/preview',{config:"), "preview before saving");
@@ -4717,6 +4722,10 @@ mod tests {
         assert!(!PAGE_HTML.contains("'icons'"), "no third look");
         assert!(PAGE_HTML.contains("id=\"wps-u\"") && PAGE_HTML.contains("c.markup=v('wps-u');") && PAGE_HTML.contains("[['auto','Automatic'],['xhtml','XHTML (WAP 2)'],['wml','WML (WAP 1)']]") && PAGE_HTML.contains("(c.markup||'auto')===k"), "what the stations send to the radios is chosen");
         assert!(PAGE_HTML.contains("id=\"wps-p\"") && PAGE_HTML.contains("c.large_pictures=$('wps-p').getAttribute('aria-checked')==='true';") && PAGE_HTML.contains("aria-checked=\"${c.large_pictures!==false}\""), "larger pictures can be switched off");
+        assert!(PAGE_HTML.contains("if(look&&!a&&/^(TABLE|TR|TD)$/.test(t)){") && PAGE_HTML.contains("c.getAttribute('align')==='right'?';text-align:right':''"), "the preview keeps what stands at the right edge there");
+        assert!(PAGE_HTML.contains("id=\"wps-w\"") && PAGE_HTML.contains("[[100,'100 m'],[500,'500 m'],[1000,'1 km']]") && PAGE_HTML.contains("(c.weather_accuracy||500)===k") && PAGE_HTML.contains("c.weather_accuracy=+v('wps-w');"), "the place for the weather is rounded to 100 m, 500 m or 1 km, 500 m unless chosen");
+        assert!(PAGE_HTML.contains("id=\"wps-n\"") && PAGE_HTML.contains("c.weather_place=$('wps-n').getAttribute('aria-checked')==='true';") && PAGE_HTML.contains("aria-checked=\"${c.weather_place!==false}\""), "the name of the place can be switched off");
+        assert!(PAGE_HTML.contains("id=\"wpe-wx\"") && PAGE_HTML.contains("$('wpe-wx').hidden=e.kind!=='weather';"), "the entry says what the weather asks other services for");
         assert!(PAGE_HTML.contains("HTML, XHTML or WML. Text, links and forms arrive on the radio.") && PAGE_HTML.contains(".xhtml,.wml,"), "an own page may be HTML, XHTML or WML");
         assert!(PAGE_HTML.contains("class=\"wpf\"") && PAGE_HTML.contains("class=\"wpb\"") && PAGE_HTML.contains("doc.querySelector('wml')"), "the preview shows the fields of a form and a deck of WML");
     }

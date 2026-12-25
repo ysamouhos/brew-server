@@ -421,6 +421,8 @@ pub struct AppState {
     pub wap_asks: crate::wap::Asks,
     /// Map pictures of the WAP pages.
     pub wap_maps: crate::wap_map::Maps,
+    /// Forecasts and names of places for the weather on the WAP pages.
+    pub wap_weather: crate::wap_weather::Weather,
     /// Languages chosen on the radios.
     pub wap_languages: crate::wap::Languages,
     pub status: std::sync::Mutex<crate::status_msg::Book>,
@@ -782,6 +784,7 @@ impl AppState {
                 wap: std::sync::RwLock::new(wap),
                 wap_asks: Default::default(),
                 wap_maps: Default::default(),
+                wap_weather: Default::default(),
                 wap_languages,
                 status: std::sync::Mutex::new(status),
                 link_announce: std::sync::RwLock::new(link_announce),

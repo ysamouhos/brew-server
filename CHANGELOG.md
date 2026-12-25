@@ -12,6 +12,14 @@ Version 2.0.15 (WAP: map below a position) changes:
   comes from OpenStreetMap, which sees the area that is asked for; switch: *Map*
   in the settings of the WAP page. Who may see a position may see its map. Needs
   Bost FlowStation v0.8.23 or newer and a radio that draws PNG pictures.
+- **Weather on the radio:** a menu entry of the kind *Weather* shows the
+  weather where the radio is: now, the high and the low of today, and four
+  days ahead with a symbol, high, low and the chance of rain. A radio without
+  a position gets the weather of its station. The forecast comes from
+  Open-Meteo, the name of the place from OpenStreetMap; both see the place,
+  rounded to 100 m, 500 m (default) or 1 km: *Place for the weather, rounded
+  to* in the settings of the WAP page. *Name of the place* switches the
+  request to OpenStreetMap off.
 - **Larger pictures:** a station that says how large a picture may be for its
   radio gets maps and own pictures in fewer parts, down to one picture without
   lines between the parts. Other stations get the small parts as before.

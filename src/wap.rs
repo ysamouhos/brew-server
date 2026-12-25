@@ -61,6 +61,8 @@ const ASK_FOR: Duration = Duration::from_secs(300);
 /// `look`: of the pages, `colours` or `text`; colours only through a station that passes them on.
 /// `markup`: what the stations send to the radios, `auto` (what the browser of each radio takes), `xhtml` or `wml`.
 /// `large_pictures`: maps and own pictures in as few parts as the station says its radio takes; off = always small parts.
+/// `weather_accuracy`: metres the place of a radio is rounded to before the weather service sees it, 100, 500 or 1000.
+/// `weather_place`: the name of that place above the weather, from OpenStreetMap; off = its locator.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WapConfig {
@@ -74,6 +76,8 @@ pub struct WapConfig {
     pub look: Look,
     pub markup: Markup,
     pub large_pictures: bool,
+    pub weather_accuracy: u32,
+    pub weather_place: bool,
     pub items: Vec<WapItem>,
 }
 
@@ -114,6 +118,8 @@ impl Language {
     /// First part of an address in this language. No entry can have it: `_` is not allowed there.
     fn part(self) -> &'static str { match self { Self::En => "_en", Self::De => "_de" } }
     fn name(self) -> &'static str { match self { Self::En => "English", Self::De => "Deutsch" } }
+    /// As other services name it.
+    fn code(self) -> &'static str { match self { Self::En => "en", Self::De => "de" } }
     fn other(self) -> Self { match self { Self::En => Self::De, Self::De => Self::En } }
     /// Splits it off a path.
     fn split(path: &str) -> (Option<Self>, &str) {
@@ -167,6 +173,8 @@ pub enum Kind {
     Picture,
     /// `url`
     Link,
+    /// The weather at the place of the radio that asks, see [`crate::wap_weather`].
+    Weather,
 }
 
 /// An entry of the menu. `for_all = false` opens it only for `issis`.
@@ -207,6 +215,8 @@ impl Default for WapConfig {
             look: Look::default(),
             markup: Markup::default(),
             large_pictures: true,
+            weather_accuracy: crate::wap_weather::ACCURACY_DEFAULT,
+            weather_place: true,
             // Where somebody is right now is nobody's business until it is opened.
             items: vec![item("stations", "Stations", Kind::Stations, true), item("radios", "Radios", Kind::Radios, true), item("positions", "Positions", Kind::Positions, false)],
         }
@@ -236,6 +246,7 @@ impl WapConfig {
         let text = |s: &str| !s.is_empty() && s.chars().count() <= TITLE_MAX && !s.chars().any(char::is_control);
         if !text(&self.title) { return Err(format!("the title needs 1 to {TITLE_MAX} characters")); }
         crate::pool_schedule::zone(&self.timezone)?;
+        if !crate::wap_weather::ACCURACIES.contains(&self.weather_accuracy) { return Err("the place for the weather is rounded to 100, 500 or 1000 metres".into()); }
         if self.items.len() > ITEMS_MAX { return Err(format!("at most {ITEMS_MAX} menu entries")); }
         let mut seen = HashSet::new();
         for i in &self.items {
@@ -271,6 +282,8 @@ pub struct Asker {
     pub room: usize,
     /// Octets of the largest picture for this radio, see [`wap_look::PICTURE_HEADER`]; 0: one small packet.
     pub picture: usize,
+    /// Brew login of the station the radio is registered at.
+    pub station: Option<String>,
 }
 
 impl WapItem {
@@ -281,6 +294,7 @@ impl WapItem {
             Kind::Radios => ("Radios", "Funkgeräte"),
             Kind::Positions => ("Positions", "Positionen"),
             Kind::Pictures => ("Picture test", "Bildtest"),
+            Kind::Weather => ("Weather", "Wetter"),
             Kind::Networks | Kind::Page | Kind::Link | Kind::Picture => return &self.title,
         };
         if ![en, de].contains(&self.title.as_str()) { return &self.title; }
@@ -305,6 +319,11 @@ struct Texts {
     of: &'static str, you: &'static str, web: &'static str,
     distance: &'static str, time: &'static str, latlon: &'static str, style: &'static str, text_only: &'static str, key_works: &'static str,
     styles: [&'static str; 18],
+    at_present: &'static str, high_low: &'static str, rain: &'static str, forecast: &'static str, no_weather: &'static str, no_place: &'static str,
+    /// Monday first.
+    days: [&'static str; 7],
+    /// In the order of [`crate::wap_weather::Sky`].
+    skies: [&'static str; 14],
 }
 
 const EN: Texts = Texts {
@@ -320,6 +339,9 @@ const EN: Texts = Texts {
     distance: "Distance", time: "Time", latlon: "Lat / Lon", style: "Style test", text_only: "This station passes on text only", key_works: "The number key works",
     styles: ["1 class: white on blue", "2 inline: white on red", "3 element: white on green", "4 table cell: yellow", "5 frame around", "right", "6 float", "7 right aligned",
         "8 left", "right", "9 bold", "small", "big", "10 link: white on blue", "11 press key 5", "12 symbol", "13 line above", "14 space around"],
+    at_present: "Now", high_low: "High / Low", rain: "Rain", forecast: "Forecast", no_weather: "The weather cannot be loaded right now", no_place: "No position of this radio",
+    days: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+    skies: ["Clear", "Mostly clear", "Partly cloudy", "Overcast", "Fog", "Drizzle", "Freezing drizzle", "Rain", "Freezing rain", "Snow", "Showers", "Snow showers", "Thunderstorm", ""],
 };
 const DE: Texts = Texts {
     none: "Nichts vorhanden", offline: "offline", radios: "Funkgeräte", station: "Station", groups: "Gruppen", position: "Position",
@@ -334,6 +356,9 @@ const DE: Texts = Texts {
     distance: "Entfernung", time: "Zeit", latlon: "Breite / Länge", style: "Stiltest", text_only: "Diese Station gibt nur Text weiter", key_works: "Die Zifferntaste geht",
     styles: ["1 Klasse: weiß auf blau", "2 inline: weiß auf rot", "3 Element: weiß auf grün", "4 Tabellenzelle: gelb", "5 Rahmen rundum", "rechts", "6 float", "7 rechtsbündig",
         "8 links", "rechts", "9 fett", "klein", "groß", "10 Link: weiß auf blau", "11 Taste 5 drücken", "12 Symbol", "13 Linie darüber", "14 Abstand rundum"],
+    at_present: "Jetzt", high_low: "Höchst / Tiefst", rain: "Regen", forecast: "Vorhersage", no_weather: "Wetter gerade nicht erreichbar", no_place: "Keine Position von diesem Funkgerät",
+    days: ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
+    skies: ["Klar", "Heiter", "Wolkig", "Bedeckt", "Nebel", "Nieseln", "Gefr. Nieseln", "Regen", "Gefr. Regen", "Schnee", "Schauer", "Schneeschauer", "Gewitter", ""],
 };
 
 impl Texts {
@@ -539,7 +564,7 @@ fn ready(title: &str, style: &str, body: &str) -> Response {
 fn icon(kind: Kind) -> &'static str {
     match kind {
         Kind::Stations => "stations", Kind::Radios => "radios", Kind::Positions => "positions", Kind::Networks => "networks",
-        Kind::Pictures | Kind::Picture => "pictures", Kind::Page => "page", Kind::Link => "link",
+        Kind::Pictures | Kind::Picture => "pictures", Kind::Page => "page", Kind::Link => "link", Kind::Weather => "weather",
     }
 }
 
@@ -616,6 +641,17 @@ impl Lines<'_> {
     fn link(&mut self, path: &str, name: &str, more: &str) {
         let _ = write!(self.out, "<a href=\"{}/{path}\">{}</a>{}{}<br>", self.base, esc(name), if more.is_empty() { "" } else { " " }, esc(more));
         self.rows.push(Row::Entry { to: format!("{}/{path}", self.base), name: name.into(), more: more.into(), on: None });
+    }
+    /// A name for the lines below it, on a band where a look has one.
+    fn band(&mut self, name: &str) {
+        self.plain(name);
+        self.rows.push(Row::Field { label: name.into(), value: Vec::new() });
+    }
+    /// A line with a symbol in front of it where a look shows one, and with `word` for it where not.
+    fn mark(&mut self, src: String, name: &str, more: &str, word: &str) {
+        let line: Vec<&str> = [name, more, word].into_iter().filter(|s| !s.is_empty()).collect();
+        self.plain(&line.join(" "));
+        self.rows.push(Row::Mark { src, name: name.into(), more: more.into() });
     }
     /// The name of a page without a list, where a look has a place for it.
     fn title(&mut self, name: &str) { self.rows.push(Row::Title { name: name.into(), more: String::new(), icon: self.icon, before: None, after: None }); }
@@ -753,7 +789,7 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
                 Kind::Positions => format!("{} >", positions(state).await.len()),
                 Kind::Networks => ">".to_owned(),
                 Kind::Link => format!("({})", t.web),
-                Kind::Page | Kind::Pictures | Kind::Picture => String::new(),
+                Kind::Page | Kind::Pictures | Kind::Picture | Kind::Weather => String::new(),
             };
             let _ = write!(out, "<a href=\"{}\">{}</a>{}{}<br>", esc(&to), esc(i.name(language)), if more.is_empty() { "" } else { " " }, esc(&more));
             rows.push(Row::Entry { to, name: i.name(language).into(), more, on: None });
@@ -769,8 +805,10 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
     let back = |status, text: &str| page(status, &cfg.title, &format!("{}<br><a href=\"{base}\">{}</a>", esc(text), t.menu));
     // The symbols of the titles are open to every station.
     if id == wap_look::ICONS {
-        let file = rest.and_then(|f| f.strip_prefix(wap_look::BAND_ICONS)).and_then(|f| f.strip_prefix('/')).and_then(|f| f.strip_suffix(".png"));
-        return match wap_look::BAND_FILES.iter().find(|(name, _)| file == Some(*name)) {
+        let of = |set: &str| rest.and_then(|f| f.strip_prefix(set)).and_then(|f| f.strip_prefix('/')).and_then(|f| f.strip_suffix(".png"));
+        let (band, sky) = (of(wap_look::BAND_ICONS), of(crate::wap_weather::SKY_ICONS));
+        let file = wap_look::BAND_FILES.iter().find(|(name, _)| band == Some(*name)).or_else(|| crate::wap_weather::SKY_FILES.iter().find(|(name, _)| sky == Some(*name)));
+        return match file {
             Some((_, png)) => (StatusCode::OK, [(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "no-store")], *png).into_response(),
             None => back(StatusCode::NOT_FOUND, t.missing),
         };
@@ -887,6 +925,7 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
             if cfg.map { l.link(&format!("{place}/map"), t.map, ""); }
             l.done(title)
         }
+        (Kind::Weather, None) => Box::pin(weather(l, state, cfg, asker, language, all, title)).await,
         (Kind::Pictures, None) => {
             l.title(title);
             for (name, file) in [("PNG", "sample.png"), ("GIF", "sample.gif"), ("JPEG", "sample.jpg"), ("WBMP", "sample.wbmp")] { l.picture(name, file); }
@@ -1109,6 +1148,57 @@ async fn positions_for(state: &Arc<AppState>, asker: &Asker) -> (Vec<crate::tele
     (all, own)
 }
 
+/// The page of [`Kind::Weather`]: the weather where the radio is that asks. A future of its own: with the two
+/// requests it waits for it is too large for the one of [`render`].
+async fn weather(mut l: Lines<'_>, state: &Arc<AppState>, cfg: &WapConfig, asker: &Asker, language: Language, all: &str, title: &str) -> Response {
+    let t = l.t;
+    l.title(title);
+    // Where the radio is itself, else where its station is. The preview has no station: the first with a place.
+    let own = own_place(state, asker).await;
+    let station = match (own, &asker.station) {
+        (Some(_), _) => None,
+        (None, Some(login)) => stations(state).await.into_iter().find(|s| s.key == *login).and_then(|s| Some((s.at?, s.name))),
+        (None, None) if asker.preview => stations(state).await.into_iter().find_map(|s| Some((s.at?, s.name))),
+        (None, None) => None,
+    };
+    let place = own.or(station.as_ref().map(|s| s.0));
+    // What leaves the server is the place on the grid of the settings
+    let Some(spot) = place.and_then(|(lat, lon)| crate::wap_weather::Spot::at(lat, lon, cfg.weather_accuracy)) else {
+        l.text(t.no_place);
+        return l.done(title);
+    };
+    let (report, name) = tokio::join!(state.wap_weather.report(spot), async {
+        if cfg.weather_place { state.wap_weather.name(spot, language.code()).await } else { None }
+    });
+    let Some(report) = report else {
+        l.text(t.no_weather);
+        return l.done(title);
+    };
+    let credit = if name.is_some() { "Open-Meteo.com, © OpenStreetMap" } else { "Open-Meteo.com" };
+    l.text(&name.unwrap_or_else(|| locator(spot.lat(), spot.lon())));
+    if let Some((_, station)) = &station { l.text(&format!("{}: {station}", t.site)); }
+    // Whole degrees; nothing is "-0"
+    let whole = |v: f64| format!("{:.0}", if v.round() == 0.0 { 0.0 } else { v.round() });
+    if let Some((now, sky)) = report.now {
+        let tenths = format!("{:.1}", if now.abs() < 0.05 { 0.0 } else { now });
+        let degrees = format!("{} °C", if t.comma { tenths.replace('.', ",") } else { tenths });
+        let word = t.skies[sky.word()];
+        l.field(t.at_present, &if word.is_empty() { degrees } else { format!("{degrees}, {word}") });
+    }
+    if let Some(today) = report.days.first() {
+        l.field(t.high_low, &format!("{} °C / {} °C", whole(today.high), whole(today.low)));
+        if let Some(rain) = today.rain { l.field(t.rain, &format!("{rain} %")); }
+    }
+    if report.days.len() > 1 { l.band(t.forecast); }
+    for day in report.days.iter().skip(1) {
+        let rain = day.rain.map(|r| format!(" {r}%")).unwrap_or_default();
+        let symbol = format!("{all}/{}/{}/{}.png", wap_look::ICONS, crate::wap_weather::SKY_ICONS, day.sky.icon());
+        l.mark(symbol, t.days[day.date.weekday().to_monday_zero_offset() as usize], &format!("{}/{}°{rain}", whole(day.high), whole(day.low)), t.skies[day.sky.word()]);
+    }
+    l.text(credit);
+    l.done(title)
+}
+
 /// Where the asking radio is itself, when it has sent a position.
 async fn own_place(state: &Arc<AppState>, asker: &Asker) -> Option<(f64, f64)> {
     if asker.issis.is_empty() { return None; }
@@ -1125,7 +1215,7 @@ async fn asker(state: &AppState, login: &str, issi: Option<u32>) -> Asker {
     if !here { return Asker::default(); }
     let mut issis = vec![issi];
     issis.extend(crate::map_track::visitor_homes(state).await.get(&issi).copied().filter(|h| *h != issi));
-    Asker { issis, ..Default::default() }
+    Asker { issis, station: Some(login.to_owned()), ..Default::default() }
 }
 
 /// `GET /brew/wap` and everything below it.
@@ -1191,7 +1281,7 @@ pub async fn api_preview(State(state): State<Arc<AppState>>, Json(mut req): Json
     let base = base(&state);
     let path = req.path.strip_prefix(base.as_str()).unwrap_or(&req.path).trim_matches('/').to_owned();
     let path = path.split('?').next().unwrap_or_default().trim_matches('/');
-    let who = Asker { issis: (req.issi != 0).then_some(req.issi).into_iter().collect(), preview: true, room: req.config.markup.room(wap_look::ROOM_PREVIEW), picture: 0 };
+    let who = Asker { issis: (req.issi != 0).then_some(req.issi).into_iter().collect(), preview: true, room: req.config.markup.room(wap_look::ROOM_PREVIEW), picture: 0, station: None };
     let res = render(&state, &req.config, &base, path, &who).await;
     let (status, is_ready) = (res.status().as_u16(), res.headers().contains_key(wap_look::PAGE_HEADER));
     let mut html = axum::body::to_bytes(res.into_body(), 4 * 1024 * 1024).await.map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();

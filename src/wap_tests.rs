@@ -1108,3 +1108,130 @@ async fn the_dashboard_gets_an_upload_back_as_radios_will_see_it() {
         assert!(status == StatusCode::BAD_REQUEST && !text.is_empty(), "{bad}");
     }
 }
+
+/// The menu of [`cfg`] with the weather, open for all.
+fn with_weather() -> WapConfig {
+    let mut c = cfg();
+    c.items.push(WapItem { id: "wetter".into(), title: "Weather".into(), kind: Kind::Weather, for_all: true, issis: Vec::new(), hidden: false, html: String::new(), url: String::new(), picture: String::new() });
+    c
+}
+
+/// The forecast of the lab is known for the node of the grid next to a place.
+fn forecast_at(state: &AppState, lat: f64, lon: f64, accuracy: u32) -> crate::wap_weather::Spot {
+    let spot = crate::wap_weather::Spot::at(lat, lon, accuracy).unwrap();
+    state.wap_weather.set(spot, crate::wap_weather::Report::parse(crate::wap_weather::ANSWER.as_bytes()));
+    spot
+}
+
+#[tokio::test]
+async fn the_weather_is_the_one_where_the_radio_is() {
+    let state = network().await;
+    let mut c = with_weather();
+    assert!(get(&state, &c, "", &me()).await.1.contains("<a href=\"/brew/wap/wetter\">Wetter</a><br>"), "its name in the language of the page, nothing behind it");
+    // Asked by an unknown radio: a known one would keep the language for its next pages
+    assert!(get(&state, &c, "_en", &Asker::default()).await.1.contains("<a href=\"/brew/wap/_en/wetter\">Weather</a><br>"));
+    let spot = forecast_at(&state, 48.2082, 16.3738, 500);
+    state.wap_weather.set_name(spot, "de", Some("Wien, Innere Stadt"));
+    state.wap_weather.set_name(spot, "en", Some("Vienna, Innere Stadt"));
+    // Now, the high and the low of today, how likely rain is, and four days: the 25th of December 2026 is a Friday
+    let (s, page) = get(&state, &c, "wetter", &me()).await;
+    assert_eq!(s, 200);
+    let days = "Sa 8/4° 20% Bedeckt<br>So 0/-10° 100% Schnee<br>Mo 7/4° Wolkig<br>Di 9/4° 8% Klar<br>";
+    let all = format!("<body>Wien, Innere Stadt<br>Jetzt: 7,5 °C, Regen<br>Höchst / Tiefst: 9 °C / 5 °C<br>Regen: 58 %<br>Vorhersage<br>{days}Open-Meteo.com, © OpenStreetMap<br><a href=\"/brew/wap\">Zurück</a></body>");
+    assert!(page.contains(&all), "{page}");
+    let (_, page) = get(&state, &c, "_en/wetter", &me()).await;
+    let days = "Sat 8/4° 20% Overcast<br>Sun 0/-10° 100% Snow<br>Mon 7/4° Partly cloudy<br>Tue 9/4° 8% Clear<br>";
+    let all = format!("<body>Vienna, Innere Stadt<br>Now: 7.5 °C, Rain<br>High / Low: 9 °C / 5 °C<br>Rain: 58 %<br>Forecast<br>{days}Open-Meteo.com, © OpenStreetMap<br><a href=\"/brew/wap/_en\">Back</a></body>");
+    assert!(page.contains(&all), "{page}");
+
+    // Without the name of the place its locator stands there, and OpenStreetMap is not named
+    c.weather_place = false;
+    let (_, page) = get(&state, &c, "wetter", &me()).await;
+    assert!(page.contains(&format!("<body>{}<br>Jetzt: ", locator(spot.lat(), spot.lon()))) && page.contains("<br>Open-Meteo.com<br>") && !page.contains("Wien"), "{page}");
+    c.weather_place = true;
+
+    // The settings say how exact the place is that is asked for: another grid, another node
+    let coarse = crate::wap_weather::Spot::at(48.2082, 16.3738, 1000).unwrap();
+    assert_ne!(coarse, spot);
+    state.wap_weather.set(coarse, None);
+    state.wap_weather.set_name(coarse, "de", None);
+    c.weather_accuracy = 1000;
+    let (s, page) = get(&state, &c, "wetter", &me()).await;
+    assert!(s == 200 && page.contains("<body>Wetter gerade nicht erreichbar<br><a href=\"/brew/wap\">Zurück</a></body>"), "{page}");
+    c.weather_accuracy = 500;
+
+    // Closed for a radio that is not on its list
+    c.items.last_mut().unwrap().for_all = false;
+    assert_eq!(get(&state, &c, "wetter", &me()).await.0, 403);
+    assert!(!get(&state, &c, "", &me()).await.1.contains("wetter"));
+}
+
+#[tokio::test]
+async fn a_radio_without_a_position_gets_the_weather_of_its_station() {
+    let state = network().await;
+    let c = with_weather();
+    let quiet = |station: Option<&str>| Asker { issis: vec![2320999], station: station.map(str::to_owned), ..Default::default() };
+    let spot = forecast_at(&state, 48.2767, 16.3336, 500);
+    state.wap_weather.set_name(spot, "de", Some("Wien, Döbling"));
+    let (_, page) = get(&state, &c, "wetter", &quiet(Some("100001"))).await;
+    assert!(page.contains("<body>Wien, Döbling<br>Standort: Kahlenberg &lt;A&gt;<br>Jetzt: 7,5 °C, Regen<br>"), "{page}");
+    // Its own position counts before the one of the station
+    let own = forecast_at(&state, 48.2082, 16.3738, 500);
+    state.wap_weather.set_name(own, "de", None);
+    let (_, page) = get(&state, &c, "wetter", &Asker { station: Some("100001".into()), ..me() }).await;
+    assert!(page.contains(&format!("<body>{}<br>Jetzt: ", locator(own.lat(), own.lon()))) && !page.contains("Standort"), "{page}");
+    // A station without a place, or none: nothing is asked for
+    for who in [quiet(Some("100009")), quiet(None), Asker::default()] {
+        let (s, page) = get(&state, &c, "wetter", &who).await;
+        assert!(s == 200 && page.contains("<body>Keine Position von diesem Funkgerät<br><a href=\"/brew/wap\">Zurück</a></body>"), "{page}");
+    }
+    // The preview of the dashboard has no station: it shows the weather of the first one with a place
+    let (_, page) = get(&state, &c, "wetter", &Asker { preview: true, ..Default::default() }).await;
+    assert!(page.contains("<body>Wien, Döbling<br>Standort: Kahlenberg &lt;A&gt;<br>"), "{page}");
+}
+
+#[tokio::test]
+async fn the_weather_comes_in_colours_with_a_symbol_for_each_day() {
+    let state = network().await;
+    let c = WapConfig { look: Look::Colours, ..with_weather() };
+    let spot = forecast_at(&state, 48.2082, 16.3738, 500);
+    state.wap_weather.set_name(spot, "de", Some("Wien, Innere Stadt"));
+    let (s, is_ready, style, body) = dressed(&state, &c, "wetter", &passing(wap_look::ROOM_PREVIEW)).await;
+    assert!(s == 200 && is_ready, "{body}");
+    let day = |symbol: &str, name: &str, more: &str| format!("<table width=\"100%\"><tr><td><img alt=\"\" src=\"/brew/wap/_i/w/{symbol}.png\"/> {name}</td><td align=\"right\">{more}</td></tr></table>");
+    let all = format!(
+        "<div class=\"t\"><img alt=\"\" src=\"/brew/wap/_i/t/weather.png\"/> Wetter</div><p>Wien, Innere Stadt</p>\
+         <div class=\"o\">Jetzt</div><p>7,5 &#176;C, Regen</p><div class=\"o\">H&#246;chst / Tiefst</div><p>9 &#176;C / 5 &#176;C</p><div class=\"o\">Regen</div><p>58 %</p>\
+         <div class=\"o\">Vorhersage</div>{}{}{}{}<p class=\"o\">Open-Meteo.com, &#169; OpenStreetMap</p><p><b>0</b> <a accesskey=\"0\" href=\"/brew/wap\">Zur&#252;ck</a></p>",
+        day("cloud", "Sa", "8/4&#176;&#160;20%"), day("snow", "So", "0/-10&#176;&#160;100%"), day("fair", "Mo", "7/4&#176;"), day("sun", "Di", "9/4&#176;&#160;8%"),
+    );
+    assert_eq!(body, all);
+    // The whole page is one answer
+    assert!(wap_look::wire(&style) + wap_look::wire(&body) <= wap_look::ROOM_PREVIEW, "{}", wap_look::wire(&style) + wap_look::wire(&body));
+
+    // Every symbol a page can name is there, for every station; nothing else is
+    let file = |path: String| { let (state, c) = (state.clone(), c.clone()); async move { render(&state, &c, "/brew/wap", &path, &Asker::default()).await } };
+    for (name, _) in crate::wap_weather::SKY_FILES {
+        let r = file(format!("_i/w/{name}.png")).await;
+        assert_eq!((r.status().as_u16(), r.headers().get(header::CONTENT_TYPE).unwrap().to_str().unwrap()), (200, "image/png"), "{name}");
+        let png = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+        assert!(png.starts_with(b"\x89PNG") && png.len() <= 300, "{name}: {} octets", png.len());
+    }
+    assert_eq!(file("_i/t/weather.png".into()).await.status().as_u16(), 200);
+    for path in ["_i/w/weather.png", "_i/t/rain.png", "_i/w/rain", "_i/w/../t/weather.png"] { assert_eq!(file(path.into()).await.status().as_u16(), 404, "{path}"); }
+}
+
+#[test]
+fn the_place_for_the_weather_is_rounded_as_the_settings_say() {
+    let c = WapConfig::default();
+    assert_eq!((c.weather_accuracy, c.weather_place), (500, true), "500 m and the name of the place unless set");
+    assert!(!c.items.iter().any(|i| i.kind == Kind::Weather), "nobody's place leaves the server until the entry is made");
+    let c: WapConfig = toml::from_str("weather_accuracy = 100\nweather_place = false\n[[items]]\nid = \"w\"\ntitle = \"Weather\"\nkind = \"weather\"\nfor_all = true\n").unwrap();
+    assert_eq!((c.weather_accuracy, c.weather_place, c.items[0].kind), (100, false, Kind::Weather));
+    assert_eq!(c.validate(), Ok(()));
+    assert_eq!(toml::from_str::<WapConfig>(&toml::to_string(&c).unwrap()).unwrap(), c);
+    for metres in [0, 50, 250, 5000] {
+        assert!(WapConfig { weather_accuracy: metres, ..WapConfig::default() }.validate().is_err(), "{metres}");
+    }
+    for metres in crate::wap_weather::ACCURACIES { assert_eq!(WapConfig { weather_accuracy: metres, ..WapConfig::default() }.validate(), Ok(())); }
+}

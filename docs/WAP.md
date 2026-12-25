@@ -44,6 +44,7 @@ are written to the config file.
 | Own page | HTML, XHTML or WML that you type or upload, at most 32 KB; text, links and forms arrive on the radio (see *Own pages*) |
 | Picture | a photo, a logo or a drawing that you upload, made small enough for a radio (see *Own pictures*); needs Bost FlowStation v0.8.23 or newer |
 | Link | another web site; the station loads it without the Brew login |
+| Weather | the weather where the radio is: now, the high and the low of today, and four days ahead (see *Weather*) |
 
 Behind an entry the menu shows how many there are (stations, radios,
 positions) and an arrow where the entry opens a menu of its own, and it marks a
@@ -115,6 +116,38 @@ again.
 The server keeps only the finished small picture, in the config file with its
 entry (`picture`). The station needs Bost FlowStation v0.8.23 or newer and the
 radio must draw PNG pictures; the picture test shows that.
+
+## Weather
+
+A menu entry of the kind *Weather* shows the weather where the radio is that
+asks: the temperature and the sky now, the high and the low of today and how
+likely rain is, then the next four days, each with a small symbol, its high
+and low and the chance of rain in percent. The radio's last GPS position
+counts; a radio without one gets the weather at the location of its station,
+which the page then names.
+
+The forecast comes from [Open-Meteo](https://open-meteo.com) (no key, free for
+non-commercial use, data under CC BY 4.0), the name of the place from
+OpenStreetMap (Nominatim). The page names both.
+
+- **Both services see the place that is asked for.** The server rounds it
+  first: *Place for the weather, rounded to* in the settings of the page, 100 m,
+  500 m (default) or 1 km (`weather_accuracy`). Nothing else about the radio
+  leaves the server. Until you make the entry, no place is sent anywhere.
+- *Name of the place* in the settings (`weather_place`) is on unless you switch
+  it off. Off: nothing is asked of OpenStreetMap, and the locator of the place
+  stands above the weather.
+- Nominatim has a [usage policy](https://operations.osmfoundation.org/policies/nominatim/):
+  at most one request a second, results are kept and not asked for again, no
+  systematic queries. The server keeps to it: it asks once per place and
+  language, one request after the other, and names itself in the request. A
+  server with many radios that move a lot should switch *Name of the place*
+  off or use its own Nominatim.
+- A forecast is kept for 15 minutes, so radios at the same place share one
+  request. Open-Meteo allows up to 10 000 requests a day.
+- In the look with colours the page has about 1300 octets and up to five small
+  symbols, each a request of its own the first time a radio shows it.
+- Like every entry it is open for all radios or only for listed ISSIs.
 
 ## Larger pictures
 
@@ -256,6 +289,8 @@ map_look = "grey"             # black-white, grey, colours-4 or colours-8
 look = "colours"              # of the pages: colours or text
 markup = "auto"               # what the radios get: auto, xhtml or wml
 large_pictures = true         # maps and own pictures in as few parts as a radio takes
+weather_accuracy = 500        # metres the place is rounded to for the weather: 100, 500 or 1000
+weather_place = true          # name of the place above the weather, from OpenStreetMap
 
 [[wap.items]]
 id = "positions"              # address: /brew/wap/positions

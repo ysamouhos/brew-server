@@ -49,7 +49,7 @@ pub const MENU_ICON: &str = "stations";
 
 /// The symbols of the titles, name and PNG of 16 x 16 pixels, on the colour of the title band: a radio draws a
 /// symbol with its own background.
-pub const BAND_FILES: [(&str, &[u8]); 8] = [
+pub const BAND_FILES: [(&str, &[u8]); 9] = [
     ("stations", include_bytes!("../assets/wap/icons/band/stations.png")),
     ("radios", include_bytes!("../assets/wap/icons/band/radios.png")),
     ("positions", include_bytes!("../assets/wap/icons/band/positions.png")),
@@ -58,6 +58,7 @@ pub const BAND_FILES: [(&str, &[u8]); 8] = [
     ("page", include_bytes!("../assets/wap/icons/band/page.png")),
     ("link", include_bytes!("../assets/wap/icons/band/link.png")),
     ("map", include_bytes!("../assets/wap/icons/band/map.png")),
+    ("weather", include_bytes!("../assets/wap/icons/band/weather.png")),
 ];
 
 /// `look` in `[wap]`: `colours` (title band, lines, number keys on yellow) or `text`.
@@ -79,8 +80,10 @@ pub enum Row {
     Title { name: String, more: String, icon: &'static str, before: Option<String>, after: Option<String> },
     /// A way on, and what is behind it. `on`: a switch that is on or off, in the words of `more`.
     Entry { to: String, name: String, more: String, on: Option<bool> },
-    /// A value with its name.
+    /// A value with its name. Without a value: a name for the lines below it.
     Field { label: String, value: Vec<String> },
+    /// A line of a list without a way on: a symbol (its address), a name and what is behind it.
+    Mark { src: String, name: String, more: String },
     Picture { label: String, src: String },
     /// Ways on one line. The one without an address is where the radio is.
     Ways(Vec<(Option<String>, String)>),
@@ -247,9 +250,20 @@ impl Dress {
             Row::Field { label, value } => {
                 let value = value.iter().map(|v| asc(v)).collect::<Vec<_>>().join("<br/>");
                 if label.is_empty() { return self.line(value, pen); }
+                if value.is_empty() {
+                    (pen.rules.shade, pen.lines) = (true, 0);
+                    return format!("<div class=\"o\">{}</div>", asc(label));
+                }
                 // The name on a shaded band, the value below it: the line after it is not shaded.
                 (pen.rules.lines, pen.rules.shade, pen.lines) = (true, true, 0);
                 format!("<div class=\"o\">{}</div><p>{value}</p>", asc(label))
+            }
+            // A symbol has its own background, white: its line is never shaded.
+            Row::Mark { src, name, more } => {
+                pen.lines = 0;
+                let mark = format!("<img alt=\"\" src=\"{}\"/> {}", esc(src), asc(name));
+                // The symbol is as wide as two characters, and a space follows it
+                self.entry(mark, name.chars().count() + 3, more, false, pen)
             }
             Row::Picture { label, src } => {
                 format!("{}<img alt=\"\" src=\"{}\"/><br/>", if label.is_empty() { String::new() } else { format!("{}<br/>", asc(label)) }, esc(src))
@@ -443,6 +457,25 @@ mod tests {
         let rows: Vec<Row> = (1..=10).map(|n| Row::Entry { to: format!("/brew/wap/list/{n}"), name: format!("Station {n}"), more: "3 >".into(), on: None }).collect();
         let (_, body) = dress(Look::Colours, ROOM_PREVIEW).page(&rows).unwrap();
         assert!(body.contains("<td align=\"right\">") && body.contains("1/2"), "{body}");
+    }
+
+    /// A line with a symbol is never shaded: the symbol has its own background, white. What is behind its name
+    /// stands at the right edge, or follows it where the page has no room for that.
+    #[test]
+    fn a_line_with_a_symbol_is_not_shaded() {
+        let mark = |name: &str, more: &str| Row::Mark { src: format!("/brew/wap/_i/w/{name}.png"), name: name.into(), more: more.into() };
+        let rows = [Row::Field { label: "Days".into(), value: Vec::new() }, mark("rain", "8/4\u{b0} 20%"), mark("sun", "9/4\u{b0}"), Row::text("after")];
+        let (style, body) = dress(Look::Colours, ROOM_PREVIEW).page(&rows).unwrap();
+        assert_eq!(body, "<div class=\"o\">Days</div>\
+            <table width=\"100%\"><tr><td><img alt=\"\" src=\"/brew/wap/_i/w/rain.png\"/> rain</td><td align=\"right\">8/4&#176;&#160;20%</td></tr></table>\
+            <table width=\"100%\"><tr><td><img alt=\"\" src=\"/brew/wap/_i/w/sun.png\"/> sun</td><td align=\"right\">9/4&#176;</td></tr></table><p class=\"o\">after</p>");
+        assert!(style.contains(".o{") && style.contains("table{"), "{style}");
+        // A name without a value below it is a band alone: no empty line follows it
+        assert!(!body.contains("<p></p>"), "{body}");
+        // Too many of them for the room at the right edge: each in its line, still not shaded
+        let many: Vec<Row> = (0..9).map(|_| mark("rain", "8/4\u{b0} 20%")).collect();
+        let (_, body) = dress(Look::Colours, ROOM_MIN).page(&many).unwrap();
+        assert!(body.starts_with("<p><img alt=\"\" src=\"/brew/wap/_i/w/rain.png\"/> rain 8/4&#176; 20%</p><p><img ") && !body.contains("class=\"o\"") && !body.contains("<table"), "{body}");
     }
 
     /// The browser of an MTP6650 draws the background of a block and of `<b>` and borders. It leaves the colour, the

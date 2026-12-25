@@ -54,6 +54,7 @@ mod wap;
 mod wap_look;
 mod wap_picture;
 mod wap_map;
+mod wap_weather;
 mod store;
 mod telemetry;
 mod transcode;

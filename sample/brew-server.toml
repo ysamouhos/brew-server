@@ -600,10 +600,13 @@ lon = 23.7640
 # look = "colours"               # of the pages: colours or text; colours need a station that passes them on
 # markup = "auto"                # what the radios get: auto (what each browser takes), xhtml or wml
 # large_pictures = true          # maps and own pictures in as few parts as a radio takes; false = always small parts
+# weather_accuracy = 500         # for an entry of the kind weather: metres its place is rounded to before
+#                                # Open-Meteo and OpenStreetMap see it: 100, 500 or 1000
+# weather_place = true           # name of that place above the weather, from OpenStreetMap; false = its locator
 # [[wap.items]]                  # the menu, in this order
 # id = "stations"                # address: /brew/wap/stations
 # title = "Stations"
-# kind = "stations"              # stations, radios, positions, networks, pictures, page, picture or link
+# kind = "stations"              # stations, radios, positions, networks, pictures, page, picture, link or weather
 # for_all = true
 # [[wap.items]]
 # id = "positions"
