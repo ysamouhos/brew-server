@@ -711,6 +711,7 @@ impl AppState {
         let (aprs_tx, aprs_rx) = mpsc::unbounded_channel();
         let sms_center = crate::sms_center::SmsCenter::open(config.sms_center.clone());
         let dash_users = crate::dash_users::DashUsers::open(&config.dashboard);
+        if !cfg!(test) { crate::dashboard_auth::open(&config.dashboard.users_file); }
         let ms_disable = crate::ms_disable::Stuns::open(config.ms_disable.path.clone());
         let blocked: HashSet<u32> = config.blacklist.issis.iter().copied().collect();
         let mut pools = config.talkgroup_pools.clone();

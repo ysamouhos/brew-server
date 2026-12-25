@@ -55,6 +55,11 @@ answers.
 server's working directory; in Docker `/var/lib/brew-server`). Readable by the
 server's user only (mode 600).
 
+A login lasts until 48 hours after its last use, also when the browser is
+closed or the server restarts. For that the server keeps the logins (digests,
+no passwords) in `dashboard-users.json.sessions` next to it. **Log out** ends
+one at once; deleting the file and restarting signs everyone out.
+
 The `[dashboard.users]` and `admins` entries of the config are the users of
 a new installation. They are used until the first change on the dashboard;
 from then on the users file is used and those config entries are ignored.

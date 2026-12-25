@@ -56,7 +56,7 @@ radios without a Directory name from radioid.net `dmrid.dat`, fetched on
 demand or daily (`[callsign_db]`; Directory names always come first). The
 call and SDS history keeps 7 days and at most 2000 entries each by default
 (`[storage] keep_days`, `max_calls`, `max_sds`), admins can clear it, and the
-totals keep counting. Sign in with the Log in button top right; HTTP Basic auth keeps working
+totals keep counting. Sign in with the Log in button top right, a login lasts 48 hours after its last use, also over a restart; HTTP Basic auth keeps working
 too. To keep the classic dashboard at `/`:
 
 ```toml
@@ -268,5 +268,5 @@ favicon) are in [assets/logo/](assets/logo/).
 ## Credits
 
 - Joaquin EA5GVK
-- Sebastian OE4SXM ([sebastianmadl](https://github.com/sebastianmadl)) -- the brew-server logo, late entry, carrier registry, handover and individual calls between Basestations, the Brew extensions, dashboard redesign, Routing page and talkgroup pools, login and accounts pages, ISSI and GSSI directory, group access and RX only (`group-access`), WAP pages for radios (`/brew/wap/`, with maps, own pictures, larger pictures for radios that take them, two looks, WML for old radios and forms on own pages, the weather where the radio is, also to switch Multi Network), Multi Network (bridges to other networks, visitors, `issi-check`, `mni`), Fleet Control (managing the Basestations from the server), automatic station set-up (`link-announce`), the report interval set by the server (`metrics-interval-v1`)
+- Sebastian OE4SXM ([sebastianmadl](https://github.com/sebastianmadl)) -- the brew-server logo, late entry, carrier registry, handover and individual calls between Basestations, the Brew extensions, dashboard redesign, Routing page and talkgroup pools, login and accounts pages, logins that last 48 hours, ISSI and GSSI directory, group access and RX only (`group-access`), WAP pages for radios (`/brew/wap/`, with maps, own pictures, larger pictures for radios that take them, two looks, WML for old radios and forms on own pages, the weather where the radio is, also to switch Multi Network), Multi Network (bridges to other networks, visitors, `issi-check`, `mni`), Fleet Control (managing the Basestations from the server), automatic station set-up (`link-announce`), the report interval set by the server (`metrics-interval-v1`)
 - David Harcus MM7FDM

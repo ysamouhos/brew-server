@@ -64,6 +64,10 @@ Version 2.0.15 (WAP: map below a position) changes:
   v0.8.23 or newer and a radio that draws PNG pictures.
 - **Preview with pictures** on the WAP page.
 - Fixed: after typing an own page, the field *Title on the radio* showed a number.
+- **Stay signed in:** a dashboard login now lasts 48 hours after its last use
+  (12 hours before). Closing the browser, a phone that puts it to sleep and a
+  restart or update of the server no longer sign you out.
+- **Log out**, a new password and removing a user still end a login at once.
 
 Version 2.0.14 (WAP: browsing, time, picture test) changes:
 
