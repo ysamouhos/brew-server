@@ -1183,7 +1183,7 @@ async fn a_radio_without_a_position_gets_the_weather_of_its_station() {
     // A station without a place, or none: nothing is asked for
     for who in [quiet(Some("100009")), quiet(None), Asker::default()] {
         let (s, page) = get(&state, &c, "wetter", &who).await;
-        assert!(s == 200 && page.contains("<body>Keine Position von diesem Funkgerät<br><a href=\"/brew/wap\">Zurück</a></body>"), "{page}");
+        assert!(s == 200 && page.contains("<body>Keine Position. Bitte GPS einschalten.<br><a href=\"/brew/wap\">Zurück</a></body>"), "{page}");
     }
     // The preview of the dashboard has no station: it shows the weather of the first one with a place
     let (_, page) = get(&state, &c, "wetter", &Asker { preview: true, ..Default::default() }).await;

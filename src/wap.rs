@@ -339,7 +339,7 @@ const EN: Texts = Texts {
     distance: "Distance", time: "Time", latlon: "Lat / Lon", style: "Style test", text_only: "This station passes on text only", key_works: "The number key works",
     styles: ["1 class: white on blue", "2 inline: white on red", "3 element: white on green", "4 table cell: yellow", "5 frame around", "right", "6 float", "7 right aligned",
         "8 left", "right", "9 bold", "small", "big", "10 link: white on blue", "11 press key 5", "12 symbol", "13 line above", "14 space around"],
-    at_present: "Now", high_low: "High / Low", rain: "Rain", forecast: "Forecast", no_weather: "The weather cannot be loaded right now", no_place: "No position of this radio",
+    at_present: "Now", high_low: "High / Low", rain: "Rain", forecast: "Forecast", no_weather: "The weather cannot be loaded right now", no_place: "No position. Please switch on GPS.",
     days: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
     skies: ["Clear", "Mostly clear", "Partly cloudy", "Overcast", "Fog", "Drizzle", "Freezing drizzle", "Rain", "Freezing rain", "Snow", "Showers", "Snow showers", "Thunderstorm", ""],
 };
@@ -356,7 +356,7 @@ const DE: Texts = Texts {
     distance: "Entfernung", time: "Zeit", latlon: "Breite / Länge", style: "Stiltest", text_only: "Diese Station gibt nur Text weiter", key_works: "Die Zifferntaste geht",
     styles: ["1 Klasse: weiß auf blau", "2 inline: weiß auf rot", "3 Element: weiß auf grün", "4 Tabellenzelle: gelb", "5 Rahmen rundum", "rechts", "6 float", "7 rechtsbündig",
         "8 links", "rechts", "9 fett", "klein", "groß", "10 Link: weiß auf blau", "11 Taste 5 drücken", "12 Symbol", "13 Linie darüber", "14 Abstand rundum"],
-    at_present: "Jetzt", high_low: "Höchst / Tiefst", rain: "Regen", forecast: "Vorhersage", no_weather: "Wetter gerade nicht erreichbar", no_place: "Keine Position von diesem Funkgerät",
+    at_present: "Jetzt", high_low: "Höchst / Tiefst", rain: "Regen", forecast: "Vorhersage", no_weather: "Wetter gerade nicht erreichbar", no_place: "Keine Position. Bitte GPS einschalten.",
     days: ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
     skies: ["Klar", "Heiter", "Wolkig", "Bedeckt", "Nebel", "Nieseln", "Gefr. Nieseln", "Regen", "Gefr. Regen", "Schnee", "Schauer", "Schneeschauer", "Gewitter", ""],
 };

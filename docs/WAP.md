@@ -124,7 +124,7 @@ asks: the temperature and the sky now, the high and the low of today and how
 likely rain is, then the next four days, each with a small symbol, its high
 and low and the chance of rain in percent. The radio's last GPS position
 counts; a radio without one gets the weather at the location of its station,
-which the page then names.
+which the page then names. Without either the page asks to switch on GPS.
 
 The forecast comes from [Open-Meteo](https://open-meteo.com) (no key, free for
 non-commercial use, data under CC BY 4.0), the name of the place from
