@@ -3353,14 +3353,17 @@ function wpSettings(){
 }
 function wpEdit(k){
   const i=k<0?{id:'',title:'',kind:'page',for_all:true,issis:[],html:'',url:''}:wpCfg().items[k];if(!i)return;
-  UI.wpe={k,kind:i.kind,all:!!i.for_all,pic:i.picture||'',src:''};
+  UI.wpe={k,kind:i.kind,all:!!i.for_all,pic:i.picture||'',src:'',pics:(i.pictures||[]).slice(),srcs:[],looks:[]};
   UI.cf=Object.assign(UI.cf||{},{wapr:{list:(i.issis||[]).map(String),kind:'issi',groups:true}});
   $('sheet').classList.remove('full');
   $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">${k<0?'Add menu entry':'Menu entry'}</h3></div><div class="sb">
    <div><span class="l" style="display:block">What it opens</span><div class="wpk" role="radiogroup" id="wpe-k">${Object.entries(WPK).map(([id,[l,ico]])=>`<button type="button" role="radio" data-v="${id}" onclick="UI.wpe.kind='${id}';wpEditSync()">${ic(ico)}<span>${l}</span></button>`).join('')}</div></div>
    <div><label class="l" for="wpe-t">Name in the menu</label><input class="f" id="wpe-t" maxlength="30" value="${esc(i.title)}" placeholder="e.g. Net on Monday" autocomplete="off" style="width:100%"></div>
-   <div id="wpe-page"><label class="l" for="wpe-h">Page</label><textarea class="f" id="wpe-h" rows="8" spellcheck="false" style="width:100%;height:150px;resize:vertical;font-family:var(--mono,monospace);font-size:12.5px" placeholder="Text, HTML, XHTML or WML, such as &lt;p&gt;, &lt;br&gt;, &lt;a href=&quot;…&quot;&gt; or a form" oninput="clearTimeout(UI.wpWait);UI.wpWait=setTimeout(wpEditShow,400)">${esc(i.html||'')}</textarea>
-    <div style="display:flex;gap:10px;align-items:center;margin-top:6px;flex-wrap:wrap"><label class="btn" style="cursor:pointer">${ic('file')}Upload file<input type="file" id="wpe-f" accept=".html,.htm,.xhtml,.wml,.txt,text/html,application/xhtml+xml,text/vnd.wap.wml,text/plain" onchange="wpFile(this)" style="position:absolute;opacity:0;width:1px;height:1px"></label><span class="mut" style="font-size:12px">HTML, XHTML or WML. Text, links and forms arrive on the radio. At most ${Math.round(D.wap.html_max/1024)} KB, shorter is faster.</span></div>
+   <div id="wpe-page"><label class="l" for="wpe-h">Page</label><div style="display:flex;gap:8px;margin:5px 0 8px;flex-wrap:wrap"><label class="btn" style="cursor:pointer">${ic('photo')}Insert picture<input type="file" id="wpe-hf" accept="image/*" onchange="wpPagePic(this)" style="position:absolute;opacity:0;width:1px;height:1px"></label><button type="button" class="btn" onclick="const b=$('wpe-lk');b.hidden=!b.hidden;if(!b.hidden)$('wpe-ln').focus()">${ic('globe')}Insert link</button></div>
+    <div id="wpe-lk" hidden style="margin-bottom:8px"><div style="display:flex;gap:8px;flex-wrap:wrap"><input class="f" id="wpe-ln" placeholder="Text of the link" aria-label="Text of the link" autocomplete="off" style="flex:1 1 130px;min-width:0"><input class="f" id="wpe-la" placeholder="https://…" aria-label="Address of the link" autocomplete="off" spellcheck="false" style="flex:1 1 160px;min-width:0"><button type="button" class="btn" onclick="wpPageLink()">Insert</button></div></div>
+    <textarea class="f" id="wpe-h" rows="8" spellcheck="false" style="width:100%;height:150px;resize:vertical;font-family:var(--mono,monospace);font-size:12.5px" placeholder="Just type, line by line. Pictures and links go where the cursor is. HTML, XHTML and WML work too." oninput="clearTimeout(UI.wpWait);UI.wpWait=setTimeout(wpEditShow,400)">${esc(i.html||'')}</textarea>
+    <div id="wpe-pl2"></div>
+    <div style="display:flex;gap:10px;align-items:center;margin-top:6px;flex-wrap:wrap"><label class="btn" style="cursor:pointer">${ic('file')}Upload file<input type="file" id="wpe-f" accept=".html,.htm,.xhtml,.wml,.txt,text/html,application/xhtml+xml,text/vnd.wap.wml,text/plain" onchange="wpFile(this)" style="position:absolute;opacity:0;width:1px;height:1px"></label><span class="mut" style="font-size:12px">HTML, XHTML or WML. Text, links, forms and inserted pictures arrive on the radio. At most ${Math.round(D.wap.html_max/1024)} KB, shorter is faster.</span></div>
     <span class="l" style="display:block;margin-top:12px">On the radio</span><div class="wps" id="wpe-scr"></div></div>
    <div id="wpe-pic"><span class="l" style="display:block">Picture</span><div style="display:flex;gap:10px;align-items:center;margin-top:5px;flex-wrap:wrap"><label class="btn" style="cursor:pointer">${ic('photo')}Choose a picture<input type="file" id="wpe-pf" accept="image/*" onchange="wpPicFile(this)" style="position:absolute;opacity:0;width:1px;height:1px"></label><span class="mut" style="font-size:12px">A photo, a logo or a drawing. It is made small enough for a radio: at most 208 pixels wide, a few colours.</span></div>
     <span class="l" style="display:block;margin-top:12px">On the radio</span><div class="wps" id="wpe-pscr"></div><div class="mut" id="wpe-pi" style="font-size:12px;margin-top:4px"></div></div>
@@ -3386,7 +3389,31 @@ function wpEditSync(){
   if(e.kind==='page')wpEditShow();
   if(e.kind==='picture')wpPicShow();
 }
-const wpEditShow=()=>{const s=$('wpe-scr');if(s)s.innerHTML=wpText(v('wpe-h'));};
+const wpEditShow=()=>{const s=$('wpe-scr');if(!s)return;s.innerHTML=wpText(wpOwn(v('wpe-h'),UI.wpe.pics));wpPagePics();};
+// Typed text keeps its lines, as on the server: only links, pictures and letters in it.
+const wpTyped=h=>h.split('<').slice(1).every(t=>/^\/?(a|img|b|i|u|em|strong|big|small)(?![a-z0-9])/i.test(t));
+// An own page as the server makes it: `<img src="picture1">` is its first picture.
+function wpOwn(h,pics){return(wpTyped(h)?h.trim().replace(/\r?\n/g,'<br>'):h).replace(/<img\b[^>]*?src=["']?picture(\d+)(?!\d)[^>]*>/gi,(m,n)=>pics[n-1]?`<img src="data:image/png;base64,${pics[n-1]}" alt="">`:m);}
+const wpPageHas=n=>new RegExp(`<img\\b[^>]*?src=["']?picture${n}(?!\\d)`,'i').test(v('wpe-h'));
+// Puts something on a line of its own where the cursor is.
+function wpPageIns(t){const h=$('wpe-h'),a=h.value.slice(0,h.selectionStart),z=h.value.slice(h.selectionEnd),nl=wpTyped(h.value)?'\n':'<br>\n';
+  const at=(a&&!/\n$/.test(a)?a+nl:a)+t+nl;h.value=at+z.replace(/^\r?\n/,'');h.focus();h.setSelectionRange(at.length,at.length);wpEditShow();}
+function wpPageLink(){const n=$('wpe-ln'),a=$('wpe-la'),m=$('sheet-msg');let u=a.value.trim();m.className='msg';m.textContent='';
+  if(u&&!/^(https?:\/\/|\/)/i.test(u))u='https://'+u;
+  if(!u||/\s/.test(u)){m.className='msg err';m.textContent='The link needs an address, such as https://example.org.';return;}
+  wpPageIns(`<a href="${esc(u)}">${esc(n.value.trim()||u.replace(/^https?:\/\//,''))}</a>`);n.value=a.value='';$('wpe-lk').hidden=true;}
+async function wpPagePic(el){const f=el.files[0];el.value='';if(!f)return;const e=UI.wpe,m=$('sheet-msg');m.className='msg';m.textContent='';
+  try{if(/<wml/i.test(v('wpe-h')))throw new Error('A page of WML has no pictures: old radios cannot show them.');
+    let n=0;while(e.pics[n]&&wpPageHas(n+1))n++;
+    if(n>=D.wap.pictures_max)throw new Error(`At most ${D.wap.pictures_max} pictures fit on a page.`);
+    const src=await wpScaled(f),r=await postJ('/api/wap/picture',{png:src,look:'colours',size:'large'});
+    while(e.pics.length<n)e.pics.push('');e.pics[n]=r.picture;e.srcs[n]=src;e.looks[n]='colours';wpPageIns(`<img src="picture${n+1}">`);
+  }catch(x){m.className='msg err';m.textContent=x.message;}}
+async function wpPageLook(n,look){const e=UI.wpe,m=$('sheet-msg');m.className='msg';m.textContent='';
+  try{e.pics[n]=(await postJ('/api/wap/picture',{png:e.srcs[n],look,size:'large'})).picture;e.looks[n]=look;}catch(x){m.className='msg err';m.textContent=x.message;}wpEditShow();}
+function wpPageDrop(n){const h=$('wpe-h');h.value=h.value.replace(new RegExp(`<img\\b[^>]*?src=["']?picture${n+1}(?!\\d)[^>]*>(<br>)?\\r?\\n?`,'gi'),'');UI.wpe.pics[n]='';wpEditShow();}
+// The pictures of the page, below its text.
+function wpPagePics(){const e=UI.wpe,b=$('wpe-pl2');if(!b)return;b.innerHTML=e.pics.map((p,n)=>!p||!wpPageHas(n+1)?'':`<div style="display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin-top:8px"><img src="data:image/png;base64,${esc(p)}" alt="" style="width:64px;height:44px;object-fit:contain;background:#fff;border-radius:4px"><span style="white-space:nowrap">Picture ${n+1}</span>${e.srcs[n]?`<select class="f" aria-label="Look of picture ${n+1}" onchange="wpPageLook(${n},this.value)" style="flex:1 1 130px;width:auto;min-width:0">${[['colours','Colours'],['grey','Shades of grey'],['black-white','Black and white']].map(([k,l])=>`<option value="${k}" ${e.looks[n]===k?'selected':''}>${l}</option>`).join('')}</select>`:''}<button type="button" class="btn" style="margin-left:auto" onclick="wpPageDrop(${n})">Remove</button></div>`).join('');}
 async function wpFile(el){const f=el.files[0];el.value='';if(!f)return;const m=$('sheet-msg');
   if(f.size>D.wap.html_max){m.className='msg err';m.textContent=`The file has ${Math.ceil(f.size/1024)} KB, at most ${Math.round(D.wap.html_max/1024)} KB fit.`;return;}
   m.className='msg';m.textContent='';$('wpe-h').value=await f.text();if(!v('wpe-t').trim())$('wpe-t').value=f.name.replace(/\.[^.]*$/,'').slice(0,30);wpEditShow();}
@@ -3396,15 +3423,17 @@ function wpPicShow(r){const s=$('wpe-pscr'),i=$('wpe-pi'),e=UI.wpe;if(!s)return;
   s.innerHTML=e.pic?`<img src="data:image/png;base64,${esc(e.pic)}" alt="">`:'<span class="mut">No picture yet.</span>';
   const m=e.made;i.textContent=!e.pic?'':m?`${m.width} x ${m.height} pixels in ${m.parts} part${m.parts===1?'':'s'}, about ${m.parts*2} seconds on a radio.`:'Choose the picture again to change its look or its size.';}
 async function wpPicFile(el){const f=el.files[0];el.value='';if(!f)return;const m=$('sheet-msg');m.className='msg';m.textContent='';
-  const url=URL.createObjectURL(f);
+  try{UI.wpe.src=await wpScaled(f);if(!v('wpe-t').trim())$('wpe-t').value=f.name.replace(/\.[^.]*$/,'').slice(0,30);await wpPicMake();
+  }catch(e){m.className='msg err';m.textContent=e.message;}}
+async function wpScaled(f){const url=URL.createObjectURL(f);
   try{const img=new Image();await new Promise((ok,no)=>{img.onload=ok;img.onerror=()=>no(new Error('The browser cannot read this file as a picture.'));img.src=url;});
     const k=Math.min(1,416/img.naturalWidth,832/img.naturalHeight),w=Math.max(1,Math.round(img.naturalWidth*k)),h=Math.max(1,Math.round(img.naturalHeight*k));
     // In halves down to the size, so that a large photo does not get jagged.
     let from=img,fw=img.naturalWidth,fh=img.naturalHeight;
     for(;;){const last=fw<=2*w,tw=last?w:Math.ceil(fw/2),th=last?h:Math.ceil(fh/2),c=document.createElement('canvas');c.width=tw;c.height=th;
       const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(from,0,0,tw,th);from=c;fw=tw;fh=th;if(last)break;}
-    UI.wpe.src=from.toDataURL('image/png');if(!v('wpe-t').trim())$('wpe-t').value=f.name.replace(/\.[^.]*$/,'').slice(0,30);await wpPicMake();
-  }catch(e){m.className='msg err';m.textContent=e.message;}finally{URL.revokeObjectURL(url);}}
+    return from.toDataURL('image/png');
+  }finally{URL.revokeObjectURL(url);}}
 async function wpPicMake(){const e=UI.wpe,m=$('sheet-msg');if(!e.src)return;m.className='msg';m.textContent='';
   try{const r=await postJ('/api/wap/picture',{png:e.src,look:v('wpe-pl'),size:v('wpe-ps')});e.pic=r.picture;wpPicShow(r);}
   catch(x){m.className='msg err';m.textContent=x.message;}}
@@ -3416,7 +3445,7 @@ function wpEditSave(){
   const title=v('wpe-t').trim();if(!title)return err('Give the entry a name.');
   if(e.kind==='picture'&&!e.pic)return err('Choose a picture.');
   const c=wpCfg(),old=e.k<0?{}:c.items[e.k];
-  const i={id:old.id||wpId(title,c.items),title,kind:e.kind,for_all:e.all,issis:UI.cf.wapr.list.map(Number),hidden:$('wpe-v').getAttribute('aria-checked')!=='true',html:v('wpe-h'),url:v('wpe-u').trim(),picture:e.kind==='picture'?e.pic:''};
+  const i={id:old.id||wpId(title,c.items),title,kind:e.kind,for_all:e.all,issis:UI.cf.wapr.list.map(Number),hidden:$('wpe-v').getAttribute('aria-checked')!=='true',html:v('wpe-h'),url:v('wpe-u').trim(),picture:e.kind==='picture'?e.pic:'',pictures:e.kind==='page'?e.pics.map((p,n)=>wpPageHas(n+1)?p:''):[]};
   if(i.kind==='link'&&i.url&&!i.url.includes('://'))i.url='https://'+i.url;
   if(e.k<0)c.items.push(i);else c.items[e.k]=i;
   wpSave(c,'Saved.');
@@ -4715,6 +4744,8 @@ mod tests {
         }
         for kind in ["stations:[", "radios:[", "positions:[", "networks:[", "pictures:[", "page:[", "picture:[", "link:[", "weather:["] { assert!(PAGE_HTML.contains(kind), "{kind}"); }
         for name in ["function wpPicShow(", "async function wpPicFile(", "async function wpPicMake("] { assert_eq!(PAGE_HTML.matches(name).count(), 1, "{name} once"); }
+        for name in ["function wpOwn(", "async function wpPagePic(", "function wpPageLink(", "async function wpScaled("] { assert_eq!(PAGE_HTML.matches(name).count(), 1, "{name} once"); }
+        assert!(PAGE_HTML.contains("pictures:e.kind==='page'?") && PAGE_HTML.contains("D.wap.pictures_max"), "an own page is saved with its pictures");
         assert!(PAGE_HTML.contains("postJ('/api/wap/picture',{png:e.src,look:v('wpe-pl'),size:v('wpe-ps')})") && PAGE_HTML.contains("picture:e.kind==='picture'?e.pic:''"), "an own picture is made by the server and saved with its entry");
         assert!(PAGE_HTML.contains("postJ('/api/wap/settings',cfg)") && PAGE_HTML.contains("postJ('/api/wap/preview',{config:"), "preview before saving");
         assert!(PAGE_HTML.contains("id=\"wps-s\"") && PAGE_HTML.contains("c.look=v('wps-s');") && PAGE_HTML.contains("wpText(r.html,r.ready)"), "the look of the pages is set and shown");
@@ -4726,7 +4757,7 @@ mod tests {
         assert!(PAGE_HTML.contains("id=\"wps-w\"") && PAGE_HTML.contains("[[100,'100 m'],[500,'500 m'],[1000,'1 km']]") && PAGE_HTML.contains("(c.weather_accuracy||500)===k") && PAGE_HTML.contains("c.weather_accuracy=+v('wps-w');"), "the place for the weather is rounded to 100 m, 500 m or 1 km, 500 m unless chosen");
         assert!(PAGE_HTML.contains("id=\"wps-n\"") && PAGE_HTML.contains("c.weather_place=$('wps-n').getAttribute('aria-checked')==='true';") && PAGE_HTML.contains("aria-checked=\"${c.weather_place!==false}\""), "the name of the place can be switched off");
         assert!(PAGE_HTML.contains("id=\"wpe-wx\"") && PAGE_HTML.contains("$('wpe-wx').hidden=e.kind!=='weather';"), "the entry says what the weather asks other services for");
-        assert!(PAGE_HTML.contains("HTML, XHTML or WML. Text, links and forms arrive on the radio.") && PAGE_HTML.contains(".xhtml,.wml,"), "an own page may be HTML, XHTML or WML");
+        assert!(PAGE_HTML.contains("HTML, XHTML or WML. Text, links, forms and inserted pictures arrive on the radio.") && PAGE_HTML.contains(".xhtml,.wml,"), "an own page may be HTML, XHTML or WML");
         assert!(PAGE_HTML.contains("class=\"wpf\"") && PAGE_HTML.contains("class=\"wpb\"") && PAGE_HTML.contains("doc.querySelector('wml')"), "the preview shows the fields of a form and a deck of WML");
     }
 

@@ -50,6 +50,8 @@ pub const X_BREW_ISSI: &str = "X-Brew-Issi";
 
 pub const ITEMS_MAX: usize = 30;
 pub const HTML_MAX: usize = 32 * 1024;
+/// Pictures of an own page.
+pub const PICTURES_MAX: usize = 6;
 const TITLE_MAX: usize = 30;
 const URL_MAX: usize = 300;
 const ISSIS_MAX: usize = 5_000;
@@ -198,12 +200,16 @@ pub struct WapItem {
     /// A picture as [`crate::wap_picture`] has made it for radios.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub picture: String,
+    /// The pictures of an own page, made like `picture`. `<img src="picture1">` in `html` is where the first stands;
+    /// one that the page does not show is empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<String>,
 }
 
 impl Default for WapConfig {
     fn default() -> Self {
         let item = |id: &str, title: &str, kind, for_all| WapItem {
-            id: id.into(), title: title.into(), kind, for_all, issis: Vec::new(), hidden: false, html: String::new(), url: String::new(), picture: String::new(),
+            id: id.into(), title: title.into(), kind, for_all, issis: Vec::new(), hidden: false, html: String::new(), url: String::new(), picture: String::new(), pictures: Vec::new(),
         };
         Self {
             enabled: true,
@@ -239,6 +245,12 @@ impl WapConfig {
             if i.kind != Kind::Page { i.html.clear(); }
             if i.kind != Kind::Link { i.url.clear(); }
             if i.kind != Kind::Picture { i.picture.clear(); }
+            if i.kind != Kind::Page { i.pictures.clear(); }
+            // The numbers of the others stay: a picture that the page no longer shows leaves its place empty.
+            let mut shown = HashSet::new();
+            if !i.pictures.is_empty() { with_pictures(&i.html, |n| { shown.insert(n); None }); }
+            for (n, p) in i.pictures.iter_mut().enumerate() { if !shown.contains(&n) { p.clear(); } }
+            while i.pictures.last().is_some_and(String::is_empty) { i.pictures.pop(); }
         }
     }
 
@@ -259,6 +271,10 @@ impl WapConfig {
             if i.kind == Kind::Networks && i.for_all { return Err(format!("{}: switching networks is only for listed ISSIs", i.title)); }
             if i.html.len() > HTML_MAX { return Err(format!("{}: the page is larger than {} KB", i.title, HTML_MAX / 1024)); }
             if i.kind == Kind::Picture { crate::wap_picture::Picture::kept(&i.picture).map_err(|e| format!("{}: {e}", i.title))?; }
+            if i.pictures.len() > PICTURES_MAX { return Err(format!("{}: at most {PICTURES_MAX} pictures on a page", i.title)); }
+            for (n, p) in i.pictures.iter().enumerate().filter(|(_, p)| !p.is_empty()) {
+                crate::wap_picture::Picture::kept(p).map_err(|e| format!("{}, picture {}: {e}", i.title, n + 1))?;
+            }
             if i.kind == Kind::Link {
                 let host = i.url.strip_prefix("https://").or_else(|| i.url.strip_prefix("http://")).unwrap_or_default();
                 if host.is_empty() || host.starts_with('/') || i.url.len() > URL_MAX || i.url.chars().any(|c| c.is_control() || c.is_whitespace()) {
@@ -560,6 +576,30 @@ fn ready(title: &str, style: &str, body: &str) -> Response {
     (StatusCode::OK, headers, html).into_response()
 }
 
+/// `html` of an own page with `with(n)` in the place of each `<img src="picture<n + 1>">`. Where that is `None`, and
+/// for every other picture, the tag stays: a station leaves it out.
+fn with_pictures(html: &str, mut with: impl FnMut(usize) -> Option<String>) -> String {
+    let (lower, mut out, mut done) = (html.to_ascii_lowercase(), String::with_capacity(html.len()), 0);
+    while let Some(at) = lower[done..].find("<img").map(|i| done + i) {
+        let Some(end) = lower[at..].find('>').map(|i| at + i + 1) else { break };
+        let source = lower[at + 4..end].split_once("src=").map(|(_, v)| v.trim_start_matches(['"', '\'']));
+        let number = source.and_then(|v| v.strip_prefix("picture")).and_then(|v| v.split(['"', '\'', ' ', '/', '>']).next()).and_then(|n| n.parse::<usize>().ok());
+        out.push_str(&html[done..at]);
+        match number.and_then(|n| n.checked_sub(1)).and_then(&mut with) { Some(new) => out.push_str(&new), None => out.push_str(&html[at..end]) }
+        done = end;
+    }
+    out + &html[done..]
+}
+
+/// Text that somebody has typed, with nothing but links, pictures and letters in it: its lines stay lines.
+fn with_lines(html: &str) -> String {
+    let is_text = html.split('<').skip(1).all(|tag| {
+        let name: String = tag.trim_start_matches('/').chars().take_while(char::is_ascii_alphanumeric).collect();
+        ["a", "img", "b", "i", "u", "em", "strong", "big", "small"].contains(&name.to_ascii_lowercase().as_str())
+    });
+    if is_text { html.trim().replace("\r\n", "\n").replace('\n', "<br>") } else { html.to_owned() }
+}
+
 /// The symbol in the title of the page of an entry of the menu.
 fn icon(kind: Kind) -> &'static str {
     match kind {
@@ -797,6 +837,7 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
         let other = language.other();
         let _ = write!(out, "<a href=\"{all}/{}\">{}</a><br>", other.part(), other.name());
         rows.push(Row::Entry { to: format!("{all}/{}", other.part()), name: other.name().into(), more: String::new(), on: None });
+        rows.push(Row::Start(base.to_owned(), t.back.into()));
         return match dress.page(&rows) {
             Some((style, body)) => ready(&cfg.title, &style, &body),
             None => page(StatusCode::OK, &cfg.title, &out),
@@ -831,6 +872,12 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
             if let Some(deck) = deck(own, base, t.back) {
                 return (StatusCode::OK, [(header::CONTENT_TYPE, "text/vnd.wap.wml; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], deck).into_response();
             }
+            // Its pictures go out in strips below each other, like a picture of its own.
+            let own = with_pictures(&with_lines(own), |n| {
+                let text = item.pictures.get(n).filter(|p| !p.is_empty())?;
+                let strips = crate::wap_picture::Picture::kept(text).ok()?.strips_of(l.strip)?.len();
+                Some((0..strips).map(|s| format!("<img src=\"{base}/{id}/{}\" alt=\"-\">", crate::wap_picture::file_of(text, s, l.strip))).collect::<Vec<_>>().join("<br>"))
+            });
             let whole = own.to_ascii_lowercase().contains("<html");
             let back = format!("<br><a href=\"{base}\">{}</a>", t.back);
             if !whole { return page(StatusCode::OK, title, &format!("{own}{back}")); }
@@ -970,9 +1017,11 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
             }
             l.done(title)
         }
-        (Kind::Picture, Some(file)) => {
-            let strip = crate::wap_picture::strip_of(&item.picture, file)
-                .and_then(|(n, octets)| crate::wap_picture::Picture::kept(&item.picture).ok()?.strips_of(octets)?.into_iter().nth(n));
+        (Kind::Picture | Kind::Page, Some(file)) => {
+            let strip = item.pictures.iter().chain([&item.picture]).filter(|p| !p.is_empty()).find_map(|p| {
+                let (n, octets) = crate::wap_picture::strip_of(p, file)?;
+                crate::wap_picture::Picture::kept(p).ok()?.strips_of(octets)?.into_iter().nth(n)
+            });
             match strip {
                 Some(png) => (StatusCode::OK, [(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "no-store")], png).into_response(),
                 None => back(StatusCode::NOT_FOUND, t.missing),
@@ -1245,7 +1294,7 @@ pub async fn serve(State(state): State<Arc<AppState>>, OriginalUri(uri): Origina
 pub async fn api_get(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
     let cfg = state.wap.read().map(|c| c.clone()).unwrap_or_default();
     Json(serde_json::json!({
-        "config": cfg, "base": base(&state), "logins": state.brew_auth_enabled(), "items_max": ITEMS_MAX, "html_max": HTML_MAX,
+        "config": cfg, "base": base(&state), "logins": state.brew_auth_enabled(), "items_max": ITEMS_MAX, "html_max": HTML_MAX, "pictures_max": PICTURES_MAX,
     }))
 }
 
@@ -1272,7 +1321,7 @@ pub struct PreviewRequest {
     pub issi: u32,
 }
 
-const MAX_PREVIEW_PICTURES: usize = 24;
+const MAX_PREVIEW_PICTURES: usize = 64;
 
 /// `POST /api/wap/preview` (admins): a page as the station would get it.
 pub async fn api_preview(State(state): State<Arc<AppState>>, Json(mut req): Json<PreviewRequest>) -> Response {

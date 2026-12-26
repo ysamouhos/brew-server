@@ -41,7 +41,7 @@ are written to the config file.
 | Positions | last GPS position with date and time, and distance and direction from the asking radio; the nearest first |
 | Multi Network | the links to other networks, to switch them on and off (see below) |
 | Picture test | small pictures in several formats and widths, to see what a radio can draw; needs Bost FlowStation v0.8.23 or newer |
-| Own page | HTML, XHTML or WML that you type or upload, at most 32 KB; text, links and forms arrive on the radio (see *Own pages*) |
+| Own page | HTML, XHTML or WML that you type or upload, at most 32 KB; text, links, forms and up to 6 inserted pictures arrive on the radio (see *Own pages*) |
 | Picture | a photo, a logo or a drawing that you upload, made small enough for a radio (see *Own pictures*); needs Bost FlowStation v0.8.23 or newer |
 | Link | another web site; the station loads it without the Brew login |
 | Weather | the weather where the radio is: now, the high and the low of today, and four days ahead (see *Weather*) |
@@ -177,7 +177,17 @@ An own page is text, HTML, XHTML or WML, typed in or uploaded as a file.
 - The station passes on its text, its links and its forms: text and password
   fields, selection lists, check boxes and the button. What a radio fills in goes
   through the station to the address the form names, so a search field for a web
-  site works. Pictures, style sheets and scripts of an own page are left out.
+  site works. Style sheets and scripts of an own page are left out, and
+  so are pictures that its HTML loads from elsewhere.
+- *Insert picture* puts a picture where the cursor is, made small enough for a
+  radio like an own picture (see *Own pictures*), up to 6 on a page. In the page
+  it stands as `<img src="picture1">`, which you can move like text; its look is
+  chosen below the page. The config file keeps the pictures of a page in
+  `pictures`. *Insert link* asks for text and address and writes the link.
+- Text without HTML of its own (nothing but links, pictures and bold or italic
+  letters) keeps its lines as you typed them.
+- A radio that takes only WML gets the page without its pictures, and a page
+  written in WML has none.
 - A deck of WML (a page with `<wml>`) is given to the station as it is, with the
   way back to the menu in its last card. The station shows it to a radio that
   takes XHTML too.
@@ -230,6 +240,10 @@ gets *Text*, so nothing changes there.
   background behind a link. So all text is dark on a light background.
 - A page that is longer than one answer comes in parts, with `<` and `>` between
   them. A part has at most nine entries, one for each number key.
+  On the further parts of the menu key 0 leads back to its first part.
+- How much fits into a part is up to the station. One that sends an answer in
+  several packets to a browser that takes it names the room of two packets, and
+  a part of the menu has nine entries. With one packet it has about seven.
 - What is behind an entry stands at the right edge: in the line of the entry
   where both fit it, else in a line of its own below it. That takes about 60
   octets an entry. Where it would cost the page a further part, as in a menu
