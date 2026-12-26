@@ -2,6 +2,12 @@
 
 All notable changes to brew-server, newest first.
 
+Version 2.1.0 (Milestone release: WAP pages for radios) changes:
+
+- Rolls up 2.0.1 to 2.0.16, described below: WAP pages on the radios with
+  positions, maps, weather, pictures and own pages, among other changes. No
+  code changes since 2.0.16.
+
 Version 2.0.16 (WAP: nine entries on the first page of the menu, key 0 leads back, own pages with pictures) changes:
 
 - **More entries on the first page of the menu:** a radio whose browser takes an
