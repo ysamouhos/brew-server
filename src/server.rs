@@ -12,7 +12,7 @@ use axum::{
     Router,
 };
 use futures_util::{SinkExt, StreamExt};
-use std::{collections::HashMap, net::SocketAddr, sync::Arc, time::Instant};
+use std::{collections::HashMap, net::{IpAddr, SocketAddr}, sync::Arc, time::Instant};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
@@ -183,13 +183,32 @@ fn is_dispatch_console(user_agent: &str) -> bool {
     user_agent.trim_start().to_ascii_lowercase().starts_with("tetradispatch/")
 }
 
+/// Address a proxied client is known by. nginx sets `X-Real-IP` to `$remote_addr`
+/// (overwriting anything a client sent) and forwards to us on loopback; a direct
+/// client on another address may not name its own IP. Only `X-Real-IP` counts,
+/// never `X-Forwarded-For` (a client can put a value at the front of that list),
+/// and only one bare IP address without port or list. The socket port stays.
+pub(crate) fn effective_remote_addr(peer: SocketAddr, headers: &HeaderMap) -> SocketAddr {
+    if !peer.ip().is_loopback() {
+        return peer;
+    }
+    let ip = headers.get("x-real-ip")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<IpAddr>().ok());
+    match ip {
+        Some(ip) => SocketAddr::new(ip, peer.port()),
+        None => peer,
+    }
+}
+
 pub(crate) async fn brew_discovery(
     State(state): State<Arc<AppState>>,
-    ConnectInfo(remote_addr): ConnectInfo<SocketAddr>,
+    ConnectInfo(peer_addr): ConnectInfo<SocketAddr>,
     request: Request<axum::body::Body>,
 ) -> Response {
     state.purge_ephemeral().await;
     let (mut parts, _body) = request.into_parts();
+    let remote_addr = effective_remote_addr(peer_addr, &parts.headers);
     let request_uri = parts.uri.path().to_string();
 
     let is_upgrade = parts.headers.get(header::UPGRADE).and_then(|v| v.to_str().ok())
@@ -404,11 +423,12 @@ fn version_header_value() -> &'static str {
 async fn brew_session_endpoint(
     State(state): State<Arc<AppState>>,
     Path(token): Path<String>,
-    ConnectInfo(remote_addr): ConnectInfo<SocketAddr>,
+    ConnectInfo(peer_addr): ConnectInfo<SocketAddr>,
     request: Request<axum::body::Body>,
 ) -> Response {
     state.purge_ephemeral().await;
     let (mut parts, _body) = request.into_parts();
+    let remote_addr = effective_remote_addr(peer_addr, &parts.headers);
     let is_upgrade = parts.headers.get(header::UPGRADE).and_then(|v| v.to_str().ok())
         .map(|v| v.eq_ignore_ascii_case("websocket")).unwrap_or(false);
     // A blocked app: the honeypot's session path (from `honeypot_discovery`)
@@ -727,6 +747,88 @@ mod tests {
         let mut h = HeaderMap::new();
         for (k, v) in pairs { h.insert(*k, v.parse().unwrap()); }
         h
+    }
+
+    #[test]
+    fn x_real_ip_only_from_a_loopback_proxy_and_one_bare_ip() {
+        use super::{effective_remote_addr, SocketAddr};
+        let peer = "127.0.0.1:50000".parse::<SocketAddr>().unwrap();
+        // What nginx sends on loopback is used, keeping the socket port.
+        assert_eq!(
+            effective_remote_addr(peer, &headers(&[("X-Real-IP", "203.0.113.7")])),
+            "203.0.113.7:50000".parse::<SocketAddr>().unwrap(),
+        );
+        assert_eq!(
+            effective_remote_addr(peer, &headers(&[("X-Real-IP", "2001:db8::42")])),
+            "[2001:db8::42]:50000".parse::<SocketAddr>().unwrap(),
+        );
+        let v6_peer = "[::1]:50000".parse::<SocketAddr>().unwrap();
+        assert_eq!(
+            effective_remote_addr(v6_peer, &headers(&[("X-Real-IP", "198.51.100.3")])),
+            "198.51.100.3:50000".parse::<SocketAddr>().unwrap(),
+        );
+
+        // Missing or unusable header: keep the socket address.
+        assert_eq!(effective_remote_addr(peer, &headers(&[])), peer);
+        for bad in ["1.2.3.4, 5.6.7.8", "1.2.3.4:9999", " 1.2.3.4", "not-an-ip", "", "999.1.1.1"] {
+            assert_eq!(effective_remote_addr(peer, &headers(&[("X-Real-IP", bad)])), peer, "accepted {bad:?}");
+        }
+        // X-Forwarded-For on its own is never trusted (client-controlled first entry).
+        assert_eq!(effective_remote_addr(peer, &headers(&[("X-Forwarded-For", "203.0.113.99")])), peer);
+        // X-Forwarded-For alongside a bad X-Real-IP does not rescue it either.
+        assert_eq!(
+            effective_remote_addr(peer, &headers(&[("X-Real-IP", "bad"), ("X-Forwarded-For", "203.0.113.99")])),
+            peer,
+        );
+
+        // A direct non-loopback peer can never override its own address.
+        let ext = "198.51.100.9:443".parse::<SocketAddr>().unwrap();
+        assert_eq!(effective_remote_addr(ext, &headers(&[("X-Real-IP", "203.0.113.7")])), ext);
+    }
+
+    #[tokio::test]
+    async fn real_upgrades_record_x_real_ip_in_client_remote_addr() {
+        use super::{brew_discovery, brew_session_endpoint, get, AppState, ClientMode, Instant, SocketAddr};
+        use std::time::Duration;
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+        let state = AppState::for_test();
+        state.brew_auth.store(true, std::sync::atomic::Ordering::SeqCst);
+        let app = axum::Router::new()
+            .route("/brew", get(brew_discovery))
+            .route("/brew/session/{token}", get(brew_session_endpoint))
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await
+        });
+
+        // A session token from discovery, used on the session upgrade.
+        {
+            let mut inner = state.inner.write().await;
+            inner.auth_sessions.insert("tok-real".into(), (Instant::now(), ClientMode::Basestation, None, Some("9900002".into())));
+            inner.auth_sessions.insert("tok-bad".into(), (Instant::now(), ClientMode::Basestation, None, Some("9900004".into())));
+        }
+        let open = |path: &str, pairs: &[(&'static str, &'static str)]| {
+            let mut request = format!("ws://{addr}{path}").into_client_request().unwrap();
+            for (k, v) in pairs { request.headers_mut().insert(*k, v.parse().unwrap()); }
+            tokio_tungstenite::connect_async(request)
+        };
+
+        // Two session upgrades with auth on: one valid X-Real-IP, one with a list (rejected).
+        let (_a, _) = open("/brew/session/tok-real", &[("X-Real-IP", "203.0.113.50")]).await.unwrap();
+        let (_b, _) = open("/brew/session/tok-bad", &[("X-Real-IP", "203.0.113.50, 10.0.0.1")]).await.unwrap();
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while state.inner.read().await.clients.len() < 2 && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let inner = state.inner.read().await;
+        let addrs: Vec<std::net::SocketAddr> = inner.clients.values().map(|c| c.remote_addr.unwrap()).collect();
+        assert_eq!(addrs.len(), 2);
+        assert!(addrs.iter().any(|a| a.ip().to_string() == "203.0.113.50"), "{addrs:?}");
+        assert!(addrs.iter().any(|a| a.ip().is_loopback()), "{addrs:?}");
     }
 
     #[test]
@@ -1254,4 +1356,40 @@ mod tests {
         assert_eq!((a[1].outcome, a[1].login.clone()), ("refused", Some(crate::app_block::Login { name: "2320972".into(), state: "ok" })));
         assert_eq!(state.app_block.refused("TetraTerminal").count, 3);
     }
+
+    #[tokio::test]
+    async fn direct_discovery_upgrade_uses_x_real_ip_from_loopback() {
+        use super::{brew_discovery, get, AppState, SocketAddr};
+        use std::time::Duration;
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+        let state = AppState::for_test();
+        assert!(!state.brew_auth_enabled());
+        let app = axum::Router::new().route("/brew", get(brew_discovery)).with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await
+        });
+
+        let open = |xri: &'static str| {
+            let mut request = format!("ws://{addr}/brew").into_client_request().unwrap();
+            request.headers_mut().insert("X-Brew-Mode", "Terminal".parse().unwrap());
+            request.headers_mut().insert("X-Real-IP", xri.parse().unwrap());
+            tokio_tungstenite::connect_async(request)
+        };
+        let (_ws1, _) = open("198.51.100.44").await.unwrap();
+        let (_ws2, _) = open("1.2.3.4:5678").await.unwrap();
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while state.inner.read().await.clients.len() < 2 && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let inner = state.inner.read().await;
+        let addrs: Vec<std::net::SocketAddr> = inner.clients.values().map(|c| c.remote_addr.unwrap()).collect();
+        assert_eq!(addrs.len(), 2);
+        assert!(addrs.iter().any(|a| a.ip().to_string() == "198.51.100.44"), "{addrs:?}");
+        assert!(addrs.iter().any(|a| a.ip().is_loopback()), "{addrs:?}");
+    }
+
 }

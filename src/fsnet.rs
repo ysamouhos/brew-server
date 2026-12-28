@@ -86,8 +86,8 @@ where
     H: Fn(WebSocket, Identity, Option<SocketAddr>) -> Fut + Clone + Send + Sync + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-    let peer = Some(peer);
     let (mut parts, _body) = request.into_parts();
+    let peer = Some(crate::server::effective_remote_addr(peer, &parts.headers));
 
     let verified = match state.cfg.users.read() {
         Ok(users) => verify_basic(&users, &parts.headers),
@@ -147,4 +147,76 @@ fn basic_challenge(realm: &str) -> Response {
         HeaderValue::from_str(&format!("Basic realm=\"{realm}\"")).unwrap(),
     );
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{serve, ListenerConfig};
+    use crate::config::TlsConfig;
+    use std::net::SocketAddr;
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    async fn captured_peer(xri: Option<&'static str>) -> SocketAddr {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+
+        let users = Arc::new(std::sync::RwLock::new(std::collections::HashMap::new()));
+        let cfg = ListenerConfig {
+            name: "test",
+            listen: addr,
+            subprotocol: "test-subproto",
+            users,
+            tls: TlsConfig::default(),
+            extensions: None,
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let handle = tokio::spawn(async move {
+            serve(cfg, move |socket, _identity, peer| {
+                let tx = tx.clone();
+                async move {
+                    let _ = tx.send(peer.unwrap());
+                    drop(socket);
+                }
+            }).await
+        });
+
+        let make_request = || {
+            let mut request = format!("ws://{addr}/").into_client_request().unwrap();
+            request.headers_mut().insert("Sec-WebSocket-Protocol", "test-subproto".parse().unwrap());
+            if let Some(v) = xri { request.headers_mut().insert("X-Real-IP", v.parse().unwrap()); }
+            request
+        };
+
+        let mut got = None;
+        for _ in 0..50 {
+            match tokio_tungstenite::connect_async(make_request()).await {
+                Ok((ws, _)) => {
+                    if let Ok(Some(p)) = tokio::time::timeout(Duration::from_secs(1), rx.recv()).await {
+                        got = Some(p);
+                    }
+                    drop(ws);
+                    break;
+                }
+                Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        }
+        handle.abort();
+        got.expect("telemetry/control upgrade handler never delivered its peer address")
+    }
+
+    #[tokio::test]
+    async fn fsnet_upgrade_passes_x_real_ip_to_telemetry_and_control() {
+        let p = captured_peer(Some("203.0.113.77")).await;
+        assert_eq!(p.ip().to_string(), "203.0.113.77");
+        assert!(p.port() > 0);
+
+        let fallback = captured_peer(Some("203.0.113.77, 10.0.0.1")).await;
+        assert!(fallback.ip().is_loopback());
+
+        let direct = captured_peer(None).await;
+        assert!(direct.ip().is_loopback());
+    }
 }
