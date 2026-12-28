@@ -170,16 +170,16 @@ pub struct IssiGroupRequest {
     /// ISSIs as text (commas, spaces or new lines); at least one.
     #[serde(default)]
     pub issis: String,
-    /// The name the group had: renames it, also where a talkgroup names it.
+    /// The name the group had: renames it, also where a talkgroup or a WAP entry names it.
     #[serde(default)]
     pub rename_from: Option<String>,
-    /// Deletes the group; refused while a talkgroup names it.
+    /// Deletes the group; refused while a talkgroup or a WAP entry names it.
     #[serde(default)]
     pub delete: bool,
 }
 
 /// `POST /api/issi-groups/set` (admins): creates, changes, renames or
-/// deletes one ISSI group. Talkgroups that name it follow at once.
+/// deletes one ISSI group. Talkgroups and WAP entries that name it follow at once.
 pub async fn set_issi_group(State(state): State<Arc<AppState>>, Json(req): Json<IssiGroupRequest>) -> Response {
     let bad = |m: String| (StatusCode::BAD_REQUEST, m).into_response();
     let name = req.name.trim().to_owned();
@@ -187,13 +187,19 @@ pub async fn set_issi_group(State(state): State<Arc<AppState>>, Json(req): Json<
         snapshot(&state).iter().filter(|(_, a)| a.issi_groups.iter().chain(&a.rx_only_groups).chain(&a.talk_groups).any(|g| g == n)).map(|(k, _)| k.clone()).collect()
     };
     if req.delete {
-        let used = users(&name);
+        // Held until the group is gone, so that no WAP entry starts to name it in between.
+        let Ok(mut wap) = state.wap.write() else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
+        let mut used = Vec::new();
+        let groups = users(&name);
+        if !groups.is_empty() { used.push(format!("talkgroup {}", groups.join(", "))); }
+        if let Some(entries) = wap.groups_used().get(&name) { used.push(format!("WAP entry {}", entries.join(", "))); }
         if !used.is_empty() {
-            return bad(format!("'{name}' is used by talkgroup {}: take it out there first", used.join(", ")));
+            return bad(format!("'{name}' is used by {}: take it out there first", used.join(" and ")));
         }
         if state.issi_groups.write().ok().and_then(|mut g| g.remove(&name)).is_none() {
             return bad(format!("no ISSI group '{name}'"));
         }
+        wap.drop_group(&name);
         tracing::warn!(name, "ISSI group deleted from the dashboard");
     } else {
         if !crate::config::issi_group_name_ok(&name) {
@@ -205,6 +211,7 @@ pub async fn set_issi_group(State(state): State<Arc<AppState>>, Json(req): Json<
         }
         let from = req.rename_from.as_deref().map(str::trim).filter(|f| !f.is_empty() && *f != name);
         {
+            let Ok(mut wap) = state.wap.write() else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
             let Ok(mut g) = state.issi_groups.write() else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
             if let Some(f) = from {
                 if g.contains_key(&name) { return bad(format!("an ISSI group '{name}' already exists")); }
@@ -214,6 +221,7 @@ pub async fn set_issi_group(State(state): State<Arc<AppState>>, Json(req): Json<
             }
             if g.len() >= 500 && !g.contains_key(&name) { return bad("at most 500 ISSI groups".into()); }
             g.insert(name.clone(), issis.clone());
+            if let Some(f) = from { wap.rename_group(f, &name); }
         }
         if let (Some(f), Ok(mut a)) = (from, state.group_access.write()) {
             for rule in a.values_mut() {
@@ -229,7 +237,7 @@ pub async fn set_issi_group(State(state): State<Arc<AppState>>, Json(req): Json<
     let cfg = state.config_snapshot();
     crate::CONFIG_WRITE_APPLIED_LIVE.store(true, std::sync::atomic::Ordering::SeqCst);
     match crate::dashboard::save_config(&state, &cfg).await {
-        Ok(_) => Json(serde_json::json!({ "groups": issi_groups_snapshot(&state), "access": snapshot(&state) })).into_response(),
+        Ok(_) => Json(serde_json::json!({ "groups": issi_groups_snapshot(&state), "access": snapshot(&state), "wap": state.wap.read().map(|w| w.groups_used()).unwrap_or_default() })).into_response(),
         Err(e) => {
             crate::CONFIG_WRITE_APPLIED_LIVE.store(false, std::sync::atomic::Ordering::SeqCst);
             (StatusCode::INTERNAL_SERVER_ERROR, format!("applied, but writing the config file failed: {e}")).into_response()

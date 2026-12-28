@@ -252,7 +252,8 @@ Two more pages of the new dashboard, both for admins:
   Changing an ISSI group changes every talkgroup that names it at once
   (radios that are no longer admitted lose the affiliation). A group needs
   at least one radio, and it cannot be deleted while a talkgroup names it;
-  renaming it renames it there too. Names: 1 to 32 letters, digits, `_` and
+  renaming it renames it there too. The entries of the WAP pages take ISSI
+  groups the same way (see [WAP.md](WAP.md), *Who sees what*). Names: 1 to 32 letters, digits, `_` and
   `-`, with at least one letter. Basestations get the ISSIs written out
   (`SERVICE_GROUP_ACCESS` is unchanged), so every FlowStation with
   `group-access` works with them.
