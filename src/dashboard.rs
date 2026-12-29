@@ -164,6 +164,7 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/emergencies/dismiss", axum::routing::post(emergency_dismiss))
         .route("/api/emergencies/settings", get(emergency_settings).post(emergency_settings_set))
         .route("/api/wap", get(crate::wap::api_get))
+        .route("/api/wap/groups", get(crate::wap::api_groups))
         .route("/api/wap/settings", axum::routing::post(crate::wap::api_set))
         .route("/api/wap/preview", axum::routing::post(crate::wap::api_preview))
         .route("/api/wap/picture", axum::routing::post(crate::wap::api_picture))

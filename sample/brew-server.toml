@@ -423,8 +423,8 @@ lon = 23.7640
 # rx_only_groups = []
 # talk_groups = []
 
-# ISSI groups: named lists of radios, used by name in [group_access] and in
-# the ISSI fields of the dashboard. Edited on the Directory page (ISSI groups).
+# ISSI groups: named lists of radios, used by name in [group_access], in
+# [[wap.items]] and in the ISSI fields of the dashboard. Edited on the Directory page (ISSI groups).
 # [issi_groups]
 # "TMOAut_Team" = [2320972, 2321100]
 
@@ -614,6 +614,7 @@ lon = 23.7640
 # kind = "positions"
 # for_all = false                # only the listed ISSIs
 # issis = [1234567]
+# issi_groups = ["TMOAut_Team"]  # and the radios of these ISSI groups ([issi_groups]), as they are at the moment
 # [[wap.items]]
 # id = "multi-network"
 # title = "Multi Network"

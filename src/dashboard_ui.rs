@@ -786,6 +786,7 @@ async function refreshSlow(){
       if(v.admin)return getJ('/api/networks').then(n=>D.nets=n).catch(()=>{});})];
   if(mayServer())tasks.push(getJ('/api/update').then(v=>{D.upd=v;updDraw();}).catch(()=>{}));
   if(UI.page==='radios')tasks.push(opt('/api/registrations',v=>D.regs=v),opt('/api/status-messages',v=>D.stm=v),opt('/api/config/ms-disable',v=>D.stun=v),opt('/api/config/blacklist',v=>D.blk=v),opt('/api/config/allowlist',v=>D.allow=v));
+  if(UI.page==='issis'&&D.who&&D.who.admin)tasks.push(getJ('/api/wap/groups').then(v=>D.wapg=v).catch(()=>{}));
   if(UI.page==='issis')tasks.push(opt('/api/config/ms-disable',v=>D.stun=v),opt('/api/config/blacklist',v=>D.blk=v));
   if(UI.page==='accounts')tasks.push(opt('/api/accounts',v=>D.acc=v));
   if(UI.page==='radioctl')tasks.push(opt('/api/dgna/assignments',v=>D.dgnaA=v));
@@ -2852,14 +2853,17 @@ R.issis=()=>{
 // ISSI groups (Directory, third tab): named lists of radios that a talkgroup's Access and Talk lists can name.
 const DIRK=[['issi','Radios (ISSI)'],['gssi','Groups (GSSI)'],['igrp','ISSI groups']];
 function igUsers(n){return Object.entries(D.access||{}).filter(([,a])=>[].concat(a.issi_groups||[],a.rx_only_groups||[],a.talk_groups||[]).includes(n)).map(([k])=>k);}
+// WAP entries (by name) that an ISSI group opens, from /api/wap/groups; igOfWap: the same from settings just saved.
+const igWap=n=>(D.wapg||{})[n]||[];
+function igOfWap(c){const o={};for(const i of c.items)if(!i.for_all)for(const g of i.issi_groups||[])(o[g]=o[g]||[]).push(i.title);return o;}
 function igRender(){const adm=D.who.admin,G=D.igroups||{},q=UI.filter.issi||'';
   const rows=Object.keys(G).sort((a,b)=>a.localeCompare(b)).filter(n=>match(q,n,...G[n],...G[n].map(i=>nameOf(i))));
   return `<div class="bar">${seg('dirk',DIRK)}${searchBox('issi','Group, ISSI or name…')}<span class="sp"></span>${adm?`<button class="btn pri" onclick="igEdit('')">${ic('plus')}Add ISSI group</button>`:''}</div>
   <div class="card"><div class="ch"><h2>ISSI groups</h2><span class="cnt">${Object.keys(G).length}</span>${helpBtn('dirigrp')}</div>
-   ${helpNote('dirigrp','An ISSI group is a named list of radios, for example <i>TMOAut_Team</i>. In the Access and Talk lists of a talkgroup (Groups (GSSI), <i>Edit</i>) type its name instead of every single ISSI. Change the group here and every talkgroup that names it follows at once. A group that a talkgroup names cannot be deleted. Names: letters, digits, <code>_</code> and <code>-</code>. Written to the config file (<code>[issi_groups]</code>), no restart; Basestations get the ISSIs written out, so nothing changes for them.')}
-   <div class="tw"><table><thead><tr><th>Name</th><th>Radios</th><th class="hide-s">Used by talkgroup</th>${adm?'<th></th>':''}</tr></thead><tbody>
-   ${rows.map(n=>{const u=igUsers(n);return `<tr><td><b>${esc(n)}</b><div class="mut" style="font-size:12px">${G[n].length} radio${G[n].length===1?'':'s'}</div></td><td><div style="display:flex;flex-wrap:wrap;gap:5px;--c:var(--accent)">${G[n].slice(0,8).map(i=>`<span class="gx-chip" style="padding-right:9px">${i}${nameOf(i)?`<i>${esc(nameOf(i))}</i>`:''}</span>`).join('')}${G[n].length>8?`<span class="mut" style="align-self:center;font-size:12px">+${G[n].length-8} more</span>`:''}</div></td><td class="hide-s">${u.length?u.map(k=>`<span class="chip i" title="${esc((D.gssi||{})[k]||'')}">${k}</span>`).join(' '):'<span class="mut">—</span>'}</td>
-     ${adm?`<td style="text-align:right;white-space:nowrap"><button class="btn" onclick="igEdit('${n}')">Edit</button> <button class="btn danger" onclick="igDel('${n}')" aria-label="Delete ISSI group ${n}" ${u.length?'disabled title="Used by a talkgroup"':''}>${ic('trash')}<span class="hide-s">Delete</span></button></td>`:''}</tr>`;}).join('')||`<tr><td colspan="4" class="mut">${Object.keys(G).length?'Nothing matches':'No ISSI groups yet'}</td></tr>`}
+   ${helpNote('dirigrp','An ISSI group is a named list of radios, for example <i>TMOAut_Team</i>. In the Access and Talk lists of a talkgroup (Groups (GSSI), <i>Edit</i>) type its name instead of every single ISSI. The same works for an entry of the WAP pages that is open for <i>Only these</i>. Change the group here and every talkgroup and WAP entry that names it follows at once: a radio you add gets the same rights, a radio you remove loses them. A group that is still named somewhere cannot be deleted. Names: letters, digits, <code>_</code> and <code>-</code>. Written to the config file (<code>[issi_groups]</code>), no restart; Basestations get the ISSIs written out, so nothing changes for them.')}
+   <div class="tw"><table><thead><tr><th>Name</th><th>Radios</th><th class="hide-s">Used by</th>${adm?'<th></th>':''}</tr></thead><tbody>
+   ${rows.map(n=>{const u=igUsers(n),w=igWap(n);return `<tr><td><b>${esc(n)}</b><div class="mut" style="font-size:12px">${G[n].length} radio${G[n].length===1?'':'s'}</div></td><td><div style="display:flex;flex-wrap:wrap;gap:5px;--c:var(--accent)">${G[n].slice(0,8).map(i=>`<span class="gx-chip" style="padding-right:9px">${i}${nameOf(i)?`<i>${esc(nameOf(i))}</i>`:''}</span>`).join('')}${G[n].length>8?`<span class="mut" style="align-self:center;font-size:12px">+${G[n].length-8} more</span>`:''}</div></td><td class="hide-s">${u.length||w.length?u.map(k=>`<span class="chip i" title="Talkgroup ${k}${(D.gssi||{})[k]?' '+esc(D.gssi[k]):''}">${k}</span>`).concat(w.map(t=>`<span class="chip a" title="Entry of the WAP pages">WAP: ${esc(t)}</span>`)).join(' '):'<span class="mut">—</span>'}</td>
+     ${adm?`<td style="text-align:right;white-space:nowrap"><button class="btn" onclick="igEdit('${n}')">Edit</button> <button class="btn danger" onclick="igDel('${n}')" aria-label="Delete ISSI group ${n}" ${u.length||w.length?`disabled title="Still used by ${u.length?'a talkgroup':'a WAP entry'}"`:''}>${ic('trash')}<span class="hide-s">Delete</span></button></td>`:''}</tr>`;}).join('')||`<tr><td colspan="4" class="mut">${Object.keys(G).length?'Nothing matches':'No ISSI groups yet'}</td></tr>`}
    </tbody></table></div>${msgDiv('issi-msg','padding:10px 18px')}</div>`;}
 function igEdit(n){const G=D.igroups||{};UI.igFrom=n;UI.gx={only:true,lists:{grp:(G[n]||[]).map(String)},sug:null};
   $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">${n?'ISSI group '+esc(n):'Add ISSI group'}</h3></div><div class="sb">
@@ -2873,10 +2877,10 @@ async function igSave(){const m=$('sheet-msg'),g=UI.gx,name=$('ig-name').value.t
   if(!/^[A-Za-z0-9_-]{1,32}$/.test(name)||!/[A-Za-z]/.test(name)){m.className='msg err';m.textContent='Name: letters, digits, _ and -, with at least one letter (no spaces).';return;}
   if(!g.lists.grp.length){m.className='msg err';m.textContent='Add at least one radio.';return;}
   m.className='msg mut';m.textContent='Saving…';
-  try{const r=await postJ('/api/issi-groups/set',Object.assign({name,issis:g.lists.grp.join(' ')},UI.igFrom?{rename_from:UI.igFrom}:{}));D.igroups=r.groups;D.access=r.access;
+  try{const r=await postJ('/api/issi-groups/set',Object.assign({name,issis:g.lists.grp.join(' ')},UI.igFrom?{rename_from:UI.igFrom}:{}));D.igroups=r.groups;D.access=r.access;D.wapg=r.wap;
     closeSheet();setMsg('issi-msg','ok',`${name} saved.`);render(true);}catch(e){m.className='msg err';m.textContent=e.message;}}
 async function igDel(n){if(!confirm(`Delete the ISSI group ${n}?`))return;
-  try{const r=await postJ('/api/issi-groups/set',{name:n,delete:true});D.igroups=r.groups;D.access=r.access;setMsg('issi-msg','ok',`${n} deleted.`);render(true);}catch(e){setMsg('issi-msg','err',e.message);}}
+  try{const r=await postJ('/api/issi-groups/set',{name:n,delete:true});D.igroups=r.groups;D.access=r.access;D.wapg=r.wap;setMsg('issi-msg','ok',`${n} deleted.`);render(true);}catch(e){setMsg('issi-msg','err',e.message);}}
 // The Directory dialog; from the Routing page it opens with kind 'gssi' (name, access, RX only).
 function editName(k,kind){
   const K=kind||dirK(),d=DIR[K];UI.edK=K;UI.edFrom=kind?'tg-msg':'issi-msg';const n=(D[K]||{})[k]||'';const a=K==='gssi'?(D.access||{})[k]:null;
@@ -2906,7 +2910,7 @@ const GX_TALK=[['all','Everyone','Every radio on the group may talk.'],['only','
 const gxGrp=t=>(D.igroups||{})[t];
 const gxCount=l=>{const s=new Set();for(const t of l){const m=gxGrp(t);if(m)m.forEach(i=>s.add(String(i)));else s.add(String(t));}return s.size;};
 // The same chip field outside the group dialog: UI.cf[w]={list,kind:'issi'|'gssi',color,ph,groups,add,del,sync,after}.
-// groups: an ISSI group can be picked and adds its radios. add(tokens)/del(token): the page saves at once and
+// groups: an ISSI group can be picked and adds its radios; with linked its name stays in the list. add(tokens)/del(token): the page saves at once and
 // draws again; without them the list is kept here (sync: id of a hidden input that gets the list as text).
 const GXS={sug:null,t:null};
 const gxO=w=>(UI.cf||{})[w]||null;
@@ -2916,7 +2920,7 @@ const gxShown=w=>w==='acc'?UI.gx.acc!=='open':['only','not'].includes(UI.gx.talk
 const gxName=(w,i)=>gxO(w)&&gxO(w).kind==='gssi'?(D.gssi||{})[i]||'':nameOf(i);
 function gxBox(w){const o=gxO(w),L=gxL(w);const c=gxColor(w);const gs=o&&o.kind==='gssi';
   const ph=o?o.ph||(gs?'GSSI or group name…':o.groups?'ISSI, call sign or ISSI group…':'ISSI or call sign…'):UI.gx.only?'ISSI or call sign…':'ISSI, call sign or ISSI group…';
-  return `<div class="gx-box" style="--c:var(${c})${o?';margin:0':''}"><div class="gx-list" onclick="$('gx-in-${w}').focus()">${L.map(i=>!o&&gxGrp(i)?`<span class="gx-chip g" title="${gxGrp(i).join(', ')}">${gxSvg('all')}${esc(i)}<i>${gxGrp(i).length} radio${gxGrp(i).length===1?'':'s'}</i><button type="button" aria-label="Remove ${esc(i)}" onclick="event.stopPropagation();gxDel('${w}','${esc(i)}')">×</button></span>`:`<span class="gx-chip">${esc(i)}${gxName(w,i)?`<i>${esc(gxName(w,i))}</i>`:''}<button type="button" aria-label="Remove ${esc(i)}" onclick="event.stopPropagation();gxDel('${w}','${esc(i)}')">×</button></span>`).join('')}<input class="gx-add" id="gx-in-${w}" autocomplete="off" placeholder="${L.length?'Add '+ph:ph}" aria-label="${gs?'Add GSSI or group name':'Add ISSI or call sign'}" oninput="gxInput('${w}')" onkeydown="gxKey(event,'${w}')" onblur="setTimeout(()=>gxSugOff('${w}'),150)"></div><div id="gx-sug-${w}"></div></div>`;}
+  return `<div class="gx-box" style="--c:var(${c})${o?';margin:0':''}"><div class="gx-list" onclick="$('gx-in-${w}').focus()">${L.map(i=>(!o||o.linked)&&gxGrp(i)?`<span class="gx-chip g" title="${gxGrp(i).join(', ')}">${gxSvg('all')}${esc(i)}<i>${gxGrp(i).length} radio${gxGrp(i).length===1?'':'s'}</i><button type="button" aria-label="Remove ${esc(i)}" onclick="event.stopPropagation();gxDel('${w}','${esc(i)}')">×</button></span>`:`<span class="gx-chip">${esc(i)}${gxName(w,i)?`<i>${esc(gxName(w,i))}</i>`:''}<button type="button" aria-label="Remove ${esc(i)}" onclick="event.stopPropagation();gxDel('${w}','${esc(i)}')">×</button></span>`).join('')}<input class="gx-add" id="gx-in-${w}" autocomplete="off" placeholder="${L.length?'Add '+ph:ph}" aria-label="${gs?'Add GSSI or group name':'Add ISSI or call sign'}" oninput="gxInput('${w}')" onkeydown="gxKey(event,'${w}')" onblur="setTimeout(()=>gxSugOff('${w}'),150)"></div><div id="gx-sug-${w}"></div></div>`;}
 // A chip field of a page or dialog (not the group dialog): the box in its slot, with the hidden input in step.
 const cfBox=w=>`<div id="gx-slot-${w}">${gxBox(w)}</div>`;
 function gxRe(w,focus){const o=gxO(w);if(!o){gxDraw(focus===false?null:w);return;}
@@ -2942,8 +2946,8 @@ const gxGrpOk=w=>gxO(w)?!!gxO(w).groups:!UI.gx.only;
 const gxTok=(t,w)=>gxOk(t)||(gxGrpOk(w)&&!!gxGrp(t));const gxNorm=t=>gxOk(t)?String(+t):t;
 function gxAdd(w,list){const o=gxO(w),L=gxL(w);const fresh=[];
   for(let t of [].concat(list).map(String)){if(!gxTok(t,w))continue;
-    // Outside the group dialog an ISSI group adds its radios (the list itself holds only numbers).
-    for(const x of (o&&gxGrp(t)?gxGrp(t).map(String):[gxNorm(t)]))if(!L.includes(x)&&!fresh.includes(x))fresh.push(x);}
+    // Outside the group dialog an ISSI group adds its radios (the list itself holds only numbers), unless the field links groups.
+    for(const x of (o&&!o.linked&&gxGrp(t)?gxGrp(t).map(String):[gxNorm(t)]))if(!L.includes(x)&&!fresh.includes(x))fresh.push(x);}
   GXS.sug=null;
   if(o&&o.add){if(fresh.length)o.add(fresh);return fresh.length;}
   L.push(...fresh);gxRe(w);return fresh.length;}
@@ -3264,7 +3268,7 @@ R.sms=()=>{return smsMessages();};
 // ---------------------------------------------------------------- WAP pages (admins)
 const WPK={stations:['Stations','bts'],radios:['Radios','radios'],positions:['Positions','pin'],networks:['Multi Network','power'],pictures:['Picture test','image'],page:['Own page','file'],picture:['Picture','photo'],link:['Link','globe'],weather:['Weather','cloud']};
 const wpCfg=()=>JSON.parse(JSON.stringify(D.wap.config));
-const wpWho=i=>i.for_all?'<span class="chip ok">All radios</span>':i.issis&&i.issis.length?`<span class="chip i" title="${i.issis.slice(0,40).map(n=>esc(nameOf(n)||n)).join(', ')}">${i.issis.length} radio${i.issis.length===1?'':'s'}</span>`:'<span class="chip w">Nobody yet</span>';
+const wpWho=i=>i.for_all?'<span class="chip ok">All radios</span>':(i.issi_groups||[]).map(g=>`<span class="chip a" title="ISSI group: ${(gxGrp(g)||[]).slice(0,40).map(n=>esc(nameOf(n)||n)).join(', ')}">${esc(g)} · ${(gxGrp(g)||[]).length}</span> `).join('')+(i.issis&&i.issis.length?`<span class="chip i" title="${i.issis.slice(0,40).map(n=>esc(nameOf(n)||n)).join(', ')}">${i.issis.length} radio${i.issis.length===1?'':'s'}</span>`:(i.issi_groups||[]).length?'':'<span class="chip w">Nobody yet</span>');
 R.wap=()=>{
   if(!D.who.admin)return adminOnly('The WAP page');
   const d=D.wap;if(!d)return D.wapErr?`<div class="card"><div class="empty">${esc(D.wapErr)}</div></div>`:loading;
@@ -3329,7 +3333,7 @@ function wpFollow(h){
 const wpZone=()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch(e){return '';}};
 async function wpSave(cfg,msg){
   if(!cfg.timezone&&!cfg.zoned)cfg.timezone=wpZone();delete cfg.zoned;
-  try{D.wap=await postJ('/api/wap/settings',cfg);closeSheet();setMsg('wp-msg','ok',msg);render(true);wpShow('');return true;}
+  try{D.wap=await postJ('/api/wap/settings',cfg);D.wapg=igOfWap(D.wap.config);closeSheet();setMsg('wp-msg','ok',msg);render(true);wpShow('');return true;}
   catch(e){const m=$('sheet-msg');if(m&&$('scrim').classList.contains('on')){m.className='msg err';m.textContent=e.message;}else setMsg('wp-msg','err',e.message);return false;}
 }
 async function wpTitle(){const c=wpCfg();c.title=(UI.wpT??c.title).trim()||'Brew-Server';if(await wpSave(c,'Title saved.')){UI.wpT=undefined;render(true);}}
@@ -3354,7 +3358,7 @@ function wpSettings(){
 function wpEdit(k){
   const i=k<0?{id:'',title:'',kind:'page',for_all:true,issis:[],html:'',url:''}:wpCfg().items[k];if(!i)return;
   UI.wpe={k,kind:i.kind,all:!!i.for_all,pic:i.picture||'',src:'',pics:(i.pictures||[]).slice(),srcs:[],looks:[]};
-  UI.cf=Object.assign(UI.cf||{},{wapr:{list:(i.issis||[]).map(String),kind:'issi',groups:true}});
+  UI.cf=Object.assign(UI.cf||{},{wapr:{list:(i.issi_groups||[]).concat((i.issis||[]).map(String)),kind:'issi',groups:true,linked:true}});
   $('sheet').classList.remove('full');
   $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">${k<0?'Add menu entry':'Menu entry'}</h3></div><div class="sb">
    <div><span class="l" style="display:block">What it opens</span><div class="wpk" role="radiogroup" id="wpe-k">${Object.entries(WPK).map(([id,[l,ico]])=>`<button type="button" role="radio" data-v="${id}" onclick="UI.wpe.kind='${id}';wpEditSync()">${ic(ico)}<span>${l}</span></button>`).join('')}</div></div>
@@ -3372,7 +3376,7 @@ function wpEdit(k){
    <div id="wpe-link"><label class="l" for="wpe-u">Address of the web site</label><input class="f" id="wpe-u" value="${esc(i.url||'')}" placeholder="https://…" autocomplete="off" spellcheck="false" style="width:100%"><div class="mut" style="font-size:12px;margin-top:4px">The station loads it over its own internet connection, without its login.</div></div>
    <div id="wpe-wx" class="mut" style="font-size:12.5px">The weather where the radio is that asks, or where its station is: now, the high and the low of today, and four days ahead. This server asks Open-Meteo for it and OpenStreetMap for the name of the place. Both see the place, rounded as the settings of this page say.</div>
    <div><span class="l" style="display:block">Who sees it</span><div class="seg" role="radiogroup" id="wpe-a" style="margin-top:5px"><button type="button" role="radio" data-v="1" onclick="UI.wpe.all=true;wpEditSync()">All radios</button><button type="button" role="radio" data-v="0" onclick="UI.wpe.all=false;wpEditSync()">Only these</button></div>
-    <div id="wpe-r" style="margin-top:10px">${cfBox('wapr')}<div id="wpe-n" style="font-size:12px;color:var(--text2);margin-top:6px">These radios can switch the links to other networks on and off.</div></div></div>
+    <div id="wpe-r" style="margin-top:10px">${cfBox('wapr')}<div style="font-size:12px;color:var(--text2);margin-top:6px">An ISSI group stays linked: a radio that is added to it later (Directory, ISSI groups) gets this entry too.</div><div id="wpe-n" style="font-size:12px;color:var(--text2);margin-top:6px">These radios can switch the links to other networks on and off.</div></div></div>
    <label style="display:flex;gap:10px;align-items:center"><button type="button" class="tog" role="switch" id="wpe-v" aria-checked="${!i.hidden}" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button> <span>Shown in the menu</span></label>
    <div class="msg" id="sheet-msg" style="padding:0"></div></div>
    <div class="acts">${k<0?'':`<button class="btn danger" onclick="wpDel(${k})">Delete</button><span class="sp"></span>`}<button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="wpEditSave()">Save</button></div>`;
@@ -3445,7 +3449,7 @@ function wpEditSave(){
   const title=v('wpe-t').trim();if(!title)return err('Give the entry a name.');
   if(e.kind==='picture'&&!e.pic)return err('Choose a picture.');
   const c=wpCfg(),old=e.k<0?{}:c.items[e.k];
-  const i={id:old.id||wpId(title,c.items),title,kind:e.kind,for_all:e.all,issis:UI.cf.wapr.list.map(Number),hidden:$('wpe-v').getAttribute('aria-checked')!=='true',html:v('wpe-h'),url:v('wpe-u').trim(),picture:e.kind==='picture'?e.pic:'',pictures:e.kind==='page'?e.pics.map((p,n)=>wpPageHas(n+1)?p:''):[]};
+  const i={id:old.id||wpId(title,c.items),title,kind:e.kind,for_all:e.all,issis:UI.cf.wapr.list.filter(gxOk).map(Number),issi_groups:UI.cf.wapr.list.filter(x=>!gxOk(x)),hidden:$('wpe-v').getAttribute('aria-checked')!=='true',html:v('wpe-h'),url:v('wpe-u').trim(),picture:e.kind==='picture'?e.pic:'',pictures:e.kind==='page'?e.pics.map((p,n)=>wpPageHas(n+1)?p:''):[]};
   if(i.kind==='link'&&i.url&&!i.url.includes('://'))i.url='https://'+i.url;
   if(e.k<0)c.items.push(i);else c.items[e.k]=i;
   wpSave(c,'Saved.');
@@ -4522,7 +4526,7 @@ mod tests {
         }
         assert!(PAGE_HTML.contains("<input type=\"hidden\" id=\"pe-groups\"") && PAGE_HTML.contains("if(!gxFlush('pool'))"), "the pool form still reads its groups from pe-groups");
         assert!(PAGE_HTML.contains("list=\"issi-dl\" oninput=\"issiDl(this)\""), "Radio Control fields find a radio by name");
-        assert!(PAGE_HTML.contains("for(const x of (o&&gxGrp(t)?gxGrp(t).map(String):[gxNorm(t)]))"), "outside the group dialog an ISSI group adds its radios");
+        assert!(PAGE_HTML.contains("for(const x of (o&&!o.linked&&gxGrp(t)?gxGrp(t).map(String):[gxNorm(t)]))"), "outside the group dialog an ISSI group adds its radios");
     }
 
     /// ISSI groups: a tab on the Directory page, and their names as chips in
@@ -4533,6 +4537,9 @@ mod tests {
         assert!(PAGE_HTML.contains("getJ('/api/issi-groups')") && PAGE_HTML.contains("postJ('/api/issi-groups/set'"));
         assert!(PAGE_HTML.contains("const gxTok=(t,w)=>gxOk(t)||(gxGrpOk(w)&&!!gxGrp(t));"), "a list entry is an ISSI or a group; a group holds only ISSIs");
         assert!(PAGE_HTML.contains("<span class=\"chip a\">ISSI group</span>"), "groups are offered while typing");
+        // An entry of the WAP pages keeps the name of the group, and the Directory shows it as a user of the group.
+        assert!(PAGE_HTML.contains("groups:true,linked:true}") && PAGE_HTML.contains("issi_groups:UI.cf.wapr.list.filter(x=>!gxOk(x))"));
+        assert!(PAGE_HTML.contains("getJ('/api/wap/groups')") && PAGE_HTML.contains("${u.length||w.length?`disabled"));
     }
 
     /// The former classic sub-pages are native pages now: no frame, a renderer each, the SIP

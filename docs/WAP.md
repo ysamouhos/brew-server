@@ -284,6 +284,11 @@ written to the config file, as on the *Multi Network* page.
 Each entry is open for all radios or only for the listed ISSIs. An entry that
 is closed for a radio is missing in its menu, and its address answers with 403.
 
+- The list also takes **ISSI groups** (Directory, tab *ISSI groups*, see
+  [Routing.md](Routing.md)): type the name of the group. The entry stays linked
+  to it. A radio you add to the group later gets the entry at once, a radio you
+  remove loses it. Single ISSIs can stand next to groups. Renaming a group
+  renames it here too, and a group that an entry names cannot be deleted.
 - *Positions* is closed until you open it.
 - The number of a radio counts only when it is registered over the login of the
   station that asks.
@@ -312,6 +317,7 @@ title = "Positions"
 kind = "positions"            # stations, radios, positions, networks, pictures, page (html), picture or link (url)
 for_all = false
 issis = [1234567]
+issi_groups = ["TMOAut_Team"] # optional: ISSI groups from [issi_groups], their radios count as listed
 ```
 
 The menu is the whole list: with `[[wap.items]]` in the file only those entries

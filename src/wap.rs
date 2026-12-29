@@ -55,6 +55,8 @@ pub const PICTURES_MAX: usize = 6;
 const TITLE_MAX: usize = 30;
 const URL_MAX: usize = 300;
 const ISSIS_MAX: usize = 5_000;
+/// `[issi_groups]`: name -> radios.
+type IssiGroups = std::collections::BTreeMap<String, Vec<u32>>;
 /// How long the question before switching a network can be answered.
 const ASK_FOR: Duration = Duration::from_secs(300);
 
@@ -179,7 +181,7 @@ pub enum Kind {
     Weather,
 }
 
-/// An entry of the menu. `for_all = false` opens it only for `issis`.
+/// An entry of the menu. `for_all = false` opens it only for `issis` and the radios of `issi_groups`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WapItem {
     /// Last part of its address: `/brew/wap/<id>`.
@@ -191,6 +193,9 @@ pub struct WapItem {
     pub for_all: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub issis: Vec<u32>,
+    /// ISSI groups (`[issi_groups]`, by name) whose radios count as listed, as the groups are at the moment.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub issi_groups: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -209,7 +214,7 @@ pub struct WapItem {
 impl Default for WapConfig {
     fn default() -> Self {
         let item = |id: &str, title: &str, kind, for_all| WapItem {
-            id: id.into(), title: title.into(), kind, for_all, issis: Vec::new(), hidden: false, html: String::new(), url: String::new(), picture: String::new(), pictures: Vec::new(),
+            id: id.into(), title: title.into(), kind, for_all, issis: Vec::new(), issi_groups: Vec::new(), hidden: false, html: String::new(), url: String::new(), picture: String::new(), pictures: Vec::new(),
         };
         Self {
             enabled: true,
@@ -242,6 +247,10 @@ impl WapConfig {
             i.url = i.url.trim().into();
             i.issis.sort_unstable();
             i.issis.dedup();
+            for g in &mut i.issi_groups { *g = g.trim().into(); }
+            i.issi_groups.retain(|g| !g.is_empty());
+            i.issi_groups.sort();
+            i.issi_groups.dedup();
             if i.kind != Kind::Page { i.html.clear(); }
             if i.kind != Kind::Link { i.url.clear(); }
             if i.kind != Kind::Picture { i.picture.clear(); }
@@ -285,6 +294,55 @@ impl WapConfig {
         }
         Ok(())
     }
+}
+
+impl WapConfig {
+    /// Every ISSI group an entry names has to exist.
+    pub fn validate_groups(&self, groups: &IssiGroups) -> Result<(), String> {
+        for i in &self.items {
+            if let Some(g) = i.issi_groups.iter().find(|g| !groups.contains_key(*g)) { return Err(format!("{}: there is no ISSI group '{g}'", i.title)); }
+        }
+        Ok(())
+    }
+
+    /// The radios of every named ISSI group are added to the list of its entry, and the names are gone. Done for each
+    /// request, so an entry follows its groups. A name that is not in `groups` opens it for nobody.
+    fn write_out(&mut self, groups: &IssiGroups) {
+        for i in &mut self.items {
+            for g in std::mem::take(&mut i.issi_groups) { i.issis.extend(groups.get(&g).into_iter().flatten()); }
+            i.issis.sort_unstable();
+            i.issis.dedup();
+        }
+    }
+
+    /// ISSI group -> names of the entries it opens. An entry for all radios does not need its groups.
+    pub fn groups_used(&self) -> std::collections::BTreeMap<String, Vec<String>> {
+        let mut used = std::collections::BTreeMap::<String, Vec<String>>::new();
+        for i in self.items.iter().filter(|i| !i.for_all) {
+            for g in &i.issi_groups { used.entry(g.clone()).or_default().push(i.title.clone()); }
+        }
+        used
+    }
+
+    pub fn rename_group(&mut self, from: &str, to: &str) {
+        for i in &mut self.items {
+            for g in i.issi_groups.iter_mut().filter(|g| *g == from) { *g = to.to_owned(); }
+            i.issi_groups.sort();
+        }
+    }
+
+    pub fn drop_group(&mut self, name: &str) {
+        for i in &mut self.items { i.issi_groups.retain(|g| g != name); }
+    }
+}
+
+/// The settings with the ISSI groups of its entries written out as they are now.
+fn current(state: &AppState) -> WapConfig {
+    // Both locks at once, in the order `group_access::set_issi_group` takes them: no moment between a rename here and there.
+    let Ok(wap) = state.wap.read() else { return WapConfig { items: Vec::new(), ..Default::default() } };
+    let mut cfg = wap.clone();
+    if let Ok(groups) = state.issi_groups.read() { cfg.write_out(&groups); }
+    cfg
 }
 
 /// Who a page is made for.
@@ -1269,7 +1327,7 @@ async fn asker(state: &AppState, login: &str, issi: Option<u32>) -> Asker {
 
 /// `GET /brew/wap` and everything below it.
 pub async fn serve(State(state): State<Arc<AppState>>, OriginalUri(uri): OriginalUri, headers: HeaderMap) -> Response {
-    let cfg = state.wap.read().map(|c| c.clone()).unwrap_or_default();
+    let cfg = current(&state);
     if !cfg.enabled { return StatusCode::NOT_FOUND.into_response(); }
     if !state.brew_auth_enabled() { return (StatusCode::FORBIDDEN, "the WAP pages need Brew logins\n").into_response(); }
     let asked = uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
@@ -1298,12 +1356,21 @@ pub async fn api_get(State(state): State<Arc<AppState>>) -> Json<serde_json::Val
     }))
 }
 
+/// `GET /api/wap/groups` (admins): which ISSI groups open which entries, for the Directory page.
+pub async fn api_groups(State(state): State<Arc<AppState>>) -> Json<std::collections::BTreeMap<String, Vec<String>>> {
+    Json(state.wap.read().map(|c| c.groups_used()).unwrap_or_default())
+}
+
 /// `POST /api/wap/settings` (admins): the whole `[wap]` section, applied at once and written to the config file.
 pub async fn api_set(State(state): State<Arc<AppState>>, Json(mut cfg): Json<WapConfig>) -> Response {
     cfg.tidy();
     if let Err(e) = cfg.validate() { return (StatusCode::BAD_REQUEST, e).into_response(); }
     tracing::warn!(enabled = cfg.enabled, entries = cfg.items.len(), "WAP pages changed");
-    if let Ok(mut c) = state.wap.write() { *c = cfg; }
+    if let Ok(mut c) = state.wap.write() {
+        // Checked under the lock: a group cannot be deleted or renamed in between.
+        if let Err(e) = state.issi_groups.read().map_err(|_| String::new()).and_then(|g| cfg.validate_groups(&g)) { return (StatusCode::BAD_REQUEST, e).into_response(); }
+        *c = cfg;
+    }
     match crate::dashboard::save_live(&state).await {
         Ok(()) => api_get(State(state)).await.into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("applied, but writing the config file failed: {e}")).into_response(),
@@ -1327,6 +1394,7 @@ const MAX_PREVIEW_PICTURES: usize = 64;
 pub async fn api_preview(State(state): State<Arc<AppState>>, Json(mut req): Json<PreviewRequest>) -> Response {
     req.config.tidy();
     if let Err(e) = req.config.validate() { return (StatusCode::BAD_REQUEST, e).into_response(); }
+    if let Ok(groups) = state.issi_groups.read() { req.config.write_out(&groups); }
     let base = base(&state);
     let path = req.path.strip_prefix(base.as_str()).unwrap_or(&req.path).trim_matches('/').to_owned();
     let path = path.split('?').next().unwrap_or_default().trim_matches('/');

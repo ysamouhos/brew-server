@@ -2,6 +2,16 @@
 
 All notable changes to brew-server, newest first.
 
+Version 2.1.1 (WAP: menu entries linked to ISSI groups) changes:
+
+- **ISSI groups for WAP entries:** *Only these* of a menu entry now keeps the
+  name of an ISSI group instead of copying its radios once. A radio you add to
+  the group later gets the entry at once, a radio you remove loses it, as with
+  the talkgroups. This also counts for switching Multi Network. The Directory
+  shows which entries use a group. Entries that already list single ISSIs stay
+  as they are; to link them, type the name of the group and take the single
+  ISSIs out.
+
 Version 2.1.0 (Milestone release: WAP pages for radios) changes:
 
 - Rolls up 2.0.1 to 2.0.16, described below: WAP pages on the radios with
