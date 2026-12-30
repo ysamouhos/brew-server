@@ -26,6 +26,8 @@ pub struct ListenerConfig {
     /// apply to the next connection without a restart.
     pub users: crate::state::Users,
     pub tls: TlsConfig,
+    /// Exact proxy peer IPs allowed to supply `X-Real-IP`.
+    pub trusted_proxy_ips: Vec<std::net::IpAddr>,
     /// `X-Brew-Extensions` sent in the 101 answer (`None`: no header).
     pub extensions: Option<&'static str>,
 }
@@ -87,7 +89,11 @@ where
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
     let (mut parts, _body) = request.into_parts();
-    let peer = Some(crate::server::effective_remote_addr(peer, &parts.headers));
+    let peer = Some(crate::server::effective_remote_addr(
+        peer,
+        &parts.headers,
+        &state.cfg.trusted_proxy_ips,
+    ));
 
     let verified = match state.cfg.users.read() {
         Ok(users) => verify_basic(&users, &parts.headers),
@@ -170,6 +176,7 @@ mod tests {
             subprotocol: "test-subproto",
             users,
             tls: TlsConfig::default(),
+            trusted_proxy_ips: vec!["127.0.0.1".parse().unwrap()],
             extensions: None,
         };
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();

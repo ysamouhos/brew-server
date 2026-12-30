@@ -183,18 +183,22 @@ fn is_dispatch_console(user_agent: &str) -> bool {
     user_agent.trim_start().to_ascii_lowercase().starts_with("tetradispatch/")
 }
 
-/// Address a proxied client is known by. nginx sets `X-Real-IP` to `$remote_addr`
-/// (overwriting anything a client sent) and forwards to us on loopback; a direct
-/// client on another address may not name its own IP. Only `X-Real-IP` counts,
-/// never `X-Forwarded-For` (a client can put a value at the front of that list),
-/// and only one bare IP address without port or list. The socket port stays.
-pub(crate) fn effective_remote_addr(peer: SocketAddr, headers: &HeaderMap) -> SocketAddr {
-    if !peer.ip().is_loopback() {
+/// Address a configured reverse proxy reports for its client. The proxy must
+/// overwrite `X-Real-IP` with the address it observed; untrusted peers' headers
+/// are ignored. Only one bare IP is accepted, never a list or `X-Forwarded-For`.
+pub(crate) fn effective_remote_addr(
+    peer: SocketAddr,
+    headers: &HeaderMap,
+    trusted_proxies: &[IpAddr],
+) -> SocketAddr {
+    if !trusted_proxies.contains(&peer.ip()) {
         return peer;
     }
-    let ip = headers.get("x-real-ip")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<IpAddr>().ok());
+    let mut values = headers.get_all("x-real-ip").iter();
+    let ip = match (values.next(), values.next()) {
+        (Some(value), None) => value.to_str().ok().and_then(|v| v.parse::<IpAddr>().ok()),
+        _ => None,
+    };
     match ip {
         Some(ip) => SocketAddr::new(ip, peer.port()),
         None => peer,
@@ -208,7 +212,7 @@ pub(crate) async fn brew_discovery(
 ) -> Response {
     state.purge_ephemeral().await;
     let (mut parts, _body) = request.into_parts();
-    let remote_addr = effective_remote_addr(peer_addr, &parts.headers);
+    let remote_addr = effective_remote_addr(peer_addr, &parts.headers, &state.config.proxy.trusted_ips);
     let request_uri = parts.uri.path().to_string();
 
     let is_upgrade = parts.headers.get(header::UPGRADE).and_then(|v| v.to_str().ok())
@@ -428,7 +432,7 @@ async fn brew_session_endpoint(
 ) -> Response {
     state.purge_ephemeral().await;
     let (mut parts, _body) = request.into_parts();
-    let remote_addr = effective_remote_addr(peer_addr, &parts.headers);
+    let remote_addr = effective_remote_addr(peer_addr, &parts.headers, &state.config.proxy.trusted_ips);
     let is_upgrade = parts.headers.get(header::UPGRADE).and_then(|v| v.to_str().ok())
         .map(|v| v.eq_ignore_ascii_case("websocket")).unwrap_or(false);
     // A blocked app: the honeypot's session path (from `honeypot_discovery`)
@@ -750,40 +754,47 @@ mod tests {
     }
 
     #[test]
-    fn x_real_ip_only_from_a_loopback_proxy_and_one_bare_ip() {
+    fn x_real_ip_only_from_an_explicitly_trusted_proxy_and_one_bare_ip() {
         use super::{effective_remote_addr, SocketAddr};
         let peer = "127.0.0.1:50000".parse::<SocketAddr>().unwrap();
-        // What nginx sends on loopback is used, keeping the socket port.
+        let trusted = ["127.0.0.1".parse().unwrap()];
+        // The header is ignored unless the socket peer is explicitly trusted.
+        assert_eq!(effective_remote_addr(peer, &headers(&[("X-Real-IP", "203.0.113.7")]), &[]), peer);
+        // What the trusted proxy sends is used, keeping the socket port.
         assert_eq!(
-            effective_remote_addr(peer, &headers(&[("X-Real-IP", "203.0.113.7")])),
+            effective_remote_addr(peer, &headers(&[("X-Real-IP", "203.0.113.7")]), &trusted),
             "203.0.113.7:50000".parse::<SocketAddr>().unwrap(),
         );
         assert_eq!(
-            effective_remote_addr(peer, &headers(&[("X-Real-IP", "2001:db8::42")])),
+            effective_remote_addr(peer, &headers(&[("X-Real-IP", "2001:db8::42")]), &trusted),
             "[2001:db8::42]:50000".parse::<SocketAddr>().unwrap(),
         );
         let v6_peer = "[::1]:50000".parse::<SocketAddr>().unwrap();
+        let trusted_v6 = ["::1".parse().unwrap()];
         assert_eq!(
-            effective_remote_addr(v6_peer, &headers(&[("X-Real-IP", "198.51.100.3")])),
+            effective_remote_addr(v6_peer, &headers(&[("X-Real-IP", "198.51.100.3")]), &trusted_v6),
             "198.51.100.3:50000".parse::<SocketAddr>().unwrap(),
         );
 
         // Missing or unusable header: keep the socket address.
-        assert_eq!(effective_remote_addr(peer, &headers(&[])), peer);
+        assert_eq!(effective_remote_addr(peer, &headers(&[]), &trusted), peer);
         for bad in ["1.2.3.4, 5.6.7.8", "1.2.3.4:9999", " 1.2.3.4", "not-an-ip", "", "999.1.1.1"] {
-            assert_eq!(effective_remote_addr(peer, &headers(&[("X-Real-IP", bad)])), peer, "accepted {bad:?}");
+            assert_eq!(effective_remote_addr(peer, &headers(&[("X-Real-IP", bad)]), &trusted), peer, "accepted {bad:?}");
         }
+        let mut duplicate = headers(&[("X-Real-IP", "203.0.113.7")]);
+        duplicate.append("X-Real-IP", "198.51.100.8".parse().unwrap());
+        assert_eq!(effective_remote_addr(peer, &duplicate, &trusted), peer);
         // X-Forwarded-For on its own is never trusted (client-controlled first entry).
-        assert_eq!(effective_remote_addr(peer, &headers(&[("X-Forwarded-For", "203.0.113.99")])), peer);
+        assert_eq!(effective_remote_addr(peer, &headers(&[("X-Forwarded-For", "203.0.113.99")]), &trusted), peer);
         // X-Forwarded-For alongside a bad X-Real-IP does not rescue it either.
         assert_eq!(
-            effective_remote_addr(peer, &headers(&[("X-Real-IP", "bad"), ("X-Forwarded-For", "203.0.113.99")])),
+            effective_remote_addr(peer, &headers(&[("X-Real-IP", "bad"), ("X-Forwarded-For", "203.0.113.99")]), &trusted),
             peer,
         );
 
-        // A direct non-loopback peer can never override its own address.
+        // A peer not in the explicit list can never override its own address.
         let ext = "198.51.100.9:443".parse::<SocketAddr>().unwrap();
-        assert_eq!(effective_remote_addr(ext, &headers(&[("X-Real-IP", "203.0.113.7")])), ext);
+        assert_eq!(effective_remote_addr(ext, &headers(&[("X-Real-IP", "203.0.113.7")]), &trusted), ext);
     }
 
     #[tokio::test]
@@ -792,7 +803,9 @@ mod tests {
         use std::time::Duration;
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-        let state = AppState::for_test();
+        let mut state = AppState::for_test();
+        std::sync::Arc::get_mut(&mut state).unwrap().config.proxy.trusted_ips =
+            vec!["127.0.0.1".parse().unwrap()];
         state.brew_auth.store(true, std::sync::atomic::Ordering::SeqCst);
         let app = axum::Router::new()
             .route("/brew", get(brew_discovery))
@@ -1358,12 +1371,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn direct_discovery_upgrade_uses_x_real_ip_from_loopback() {
+    async fn discovery_upgrade_uses_x_real_ip_from_configured_proxy() {
         use super::{brew_discovery, get, AppState, SocketAddr};
         use std::time::Duration;
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-        let state = AppState::for_test();
+        let mut state = AppState::for_test();
+        std::sync::Arc::get_mut(&mut state).unwrap().config.proxy.trusted_ips =
+            vec!["127.0.0.1".parse().unwrap()];
         assert!(!state.brew_auth_enabled());
         let app = axum::Router::new().route("/brew", get(brew_discovery)).with_state(state.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

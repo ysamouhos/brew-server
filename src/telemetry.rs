@@ -1101,6 +1101,7 @@ pub async fn run(state: Arc<AppState>) -> anyhow::Result<()> {
         subprotocol: "bluestation-telemetry-v2",
         users: state.logins.telemetry.clone(),
         tls: state.config.telemetry.tls.clone(),
+        trusted_proxy_ips: state.config.proxy.trusted_ips.clone(),
         extensions: None,
     };
     fsnet::serve(cfg, move |socket, identity, peer| {
