@@ -15,7 +15,7 @@ use axum::{
     Router,
 };
 use base64::Engine;
-use std::{collections::HashMap, net::SocketAddr, sync::Arc};
+use std::{collections::HashMap, net::{IpAddr, SocketAddr}, sync::Arc};
 
 #[derive(Clone)]
 pub struct ListenerConfig {
@@ -44,7 +44,7 @@ struct HandlerState<H: Clone> {
 
 pub async fn serve<H, Fut>(cfg: ListenerConfig, handler: H) -> anyhow::Result<()>
 where
-    H: Fn(WebSocket, Identity, Option<SocketAddr>) -> Fut + Clone + Send + Sync + 'static,
+    H: Fn(WebSocket, Identity, Option<IpAddr>) -> Fut + Clone + Send + Sync + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
     let cfg = Arc::new(cfg);
@@ -85,11 +85,11 @@ async fn upgrade_handler<H, Fut>(
     request: Request<axum::body::Body>,
 ) -> Response
 where
-    H: Fn(WebSocket, Identity, Option<SocketAddr>) -> Fut + Clone + Send + Sync + 'static,
+    H: Fn(WebSocket, Identity, Option<IpAddr>) -> Fut + Clone + Send + Sync + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
     let (mut parts, _body) = request.into_parts();
-    let peer = Some(crate::server::effective_remote_addr(
+    let remote_ip = Some(crate::server::effective_remote_ip(
         peer,
         &parts.headers,
         &state.cfg.trusted_proxy_ips,
@@ -119,7 +119,7 @@ where
             let handler = state.handler.clone();
             let subprotocol = state.cfg.subprotocol;
             let mut response = ws.protocols([subprotocol])
-                .on_upgrade(move |socket| handler(socket, identity, peer))
+                .on_upgrade(move |socket| handler(socket, identity, remote_ip))
                 .into_response();
             if let Some(ext) = state.cfg.extensions.and_then(|e| axum::http::HeaderValue::from_str(e).ok()) {
                 response.headers_mut().insert(crate::carriers::X_BREW_EXTENSIONS, ext);
@@ -159,12 +159,12 @@ fn basic_challenge(realm: &str) -> Response {
 mod tests {
     use super::{serve, ListenerConfig};
     use crate::config::TlsConfig;
-    use std::net::SocketAddr;
+    use std::net::IpAddr;
     use std::sync::Arc;
     use std::time::Duration;
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-    async fn captured_peer(xri: Option<&'static str>) -> SocketAddr {
+    async fn captured_peer(xri: Option<&'static str>) -> IpAddr {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         drop(listener);
@@ -217,13 +217,12 @@ mod tests {
     #[tokio::test]
     async fn fsnet_upgrade_passes_x_real_ip_to_telemetry_and_control() {
         let p = captured_peer(Some("203.0.113.77")).await;
-        assert_eq!(p.ip().to_string(), "203.0.113.77");
-        assert!(p.port() > 0);
+        assert_eq!(p.to_string(), "203.0.113.77");
 
         let fallback = captured_peer(Some("203.0.113.77, 10.0.0.1")).await;
-        assert!(fallback.ip().is_loopback());
+        assert!(fallback.is_loopback());
 
         let direct = captured_peer(None).await;
-        assert!(direct.ip().is_loopback());
+        assert!(direct.is_loopback());
     }
 }

@@ -290,7 +290,7 @@ mod tests {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         std::mem::forget(rx);
         let id = uuid::Uuid::new_v4();
-        state.inner.write().await.clients.insert(id, Client { tx, mode, version: ConnVersion::V0, version_announced: false, remote_addr: None, connected_at_ms: 0, username: Some(login.into()) });
+        state.inner.write().await.clients.insert(id, Client { tx, mode, version: ConnVersion::V0, version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username: Some(login.into()) });
         let cells: Vec<String> = carriers.iter().enumerate()
             .map(|(i, c)| format!(r#"{{"cell":{i},"carrier":{c},"carrier_ext":268,"location_area":{c}}}"#)).collect();
         let info = format!(r#"{{"mcc":232,"mnc":5,"cells":[{}],"capabilities":["handover-v1"]}}"#, cells.join(","));

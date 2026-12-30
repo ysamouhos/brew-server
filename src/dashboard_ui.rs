@@ -1056,7 +1056,7 @@ function stationsList(){
     const s=byStation[x.station];if(x.online!==false){s.online=true;s.regs=x.registered_issis;s.addr=x.remote_addr;s.since=x.connected_at_ms;}else s.gone=x.last_seen_ms;}
   // A station with cells in several networks has one connection per network: add up its radios.
   for(const b of c.brew_clients.filter(b=>b.mode==='Basestation'&&!asTerm(b.mode,b.station))){const s=byStation[b.station]||(byStation[b.station]={name:b.station,cells:[],online:true,regs:b.registered_issis,addr:b.remote_addr,since:b.connected_at_ms,gone:0});s.online=true;s.regs=(s.conns?s.regs:0)+b.registered_issis;s.conns=(s.conns||0)+1;s.since=b.connected_at_ms;s.addr=s.addr||b.remote_addr;s.ver=b.version;}
-  for(const t of D.tele){const m=Object.values(byStation).find(s=>s.addr&&t.ip&&s.addr.startsWith(t.ip+':')&&!s.tele);if(m&&Object.values(byStation).filter(s=>s.addr&&s.addr.startsWith(t.ip+':')).length===1)m.tele=t;}
+  for(const t of D.tele){const matches=a=>a&&t.ip&&(a===t.ip||a.startsWith(t.ip+':'));const m=Object.values(byStation).find(s=>matches(s.addr)&&!s.tele);if(m&&Object.values(byStation).filter(s=>matches(s.addr)).length===1)m.tele=t;}
   return Object.values(byStation).sort((a,b)=>(b.online-a.online)||a.name.localeCompare(b.name));
 }
 R.overview=()=>{

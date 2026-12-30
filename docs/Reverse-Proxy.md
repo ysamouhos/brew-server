@@ -23,6 +23,10 @@ The setting applies to Brew, telemetry, and control WebSocket listeners.
 address; ports and lists are rejected. If the peer is not trusted or the
 header is absent or invalid, the socket peer address is used.
 
+For Brew connections, the server keeps the actual socket peer address
+separate from the proxy-reported client IP. The dashboard shows the client IP
+for proxied connections (without inventing a client port).
+
 List only proxy addresses that are controlled and configured to overwrite the
 header. Exact IPs are required; CIDR ranges are not supported. If the proxy's
 address changes, update the list accordingly. When no proxy is configured,

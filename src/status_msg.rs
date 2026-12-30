@@ -611,7 +611,7 @@ mod tests {
     async fn connect(state: &AppState, mode: ClientMode) -> (ClientId, Rx) {
         let (tx, rx) = mpsc::unbounded_channel();
         let id = uuid::Uuid::new_v4();
-        state.inner.write().await.clients.insert(id, Client { tx, mode, version: ConnVersion::V0, version_announced: true, remote_addr: None, connected_at_ms: 0, username: None });
+        state.inner.write().await.clients.insert(id, Client { tx, mode, version: ConnVersion::V0, version_announced: true, remote_addr: None, client_ip: None, connected_at_ms: 0, username: None });
         (id, rx)
     }
 

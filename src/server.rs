@@ -183,26 +183,23 @@ fn is_dispatch_console(user_agent: &str) -> bool {
     user_agent.trim_start().to_ascii_lowercase().starts_with("tetradispatch/")
 }
 
-/// Address a configured reverse proxy reports for its client. The proxy must
+/// IP address a configured reverse proxy reports for its client. The proxy must
 /// overwrite `X-Real-IP` with the address it observed; untrusted peers' headers
 /// are ignored. Only one bare IP is accepted, never a list or `X-Forwarded-For`.
-pub(crate) fn effective_remote_addr(
+pub(crate) fn effective_remote_ip(
     peer: SocketAddr,
     headers: &HeaderMap,
     trusted_proxies: &[IpAddr],
-) -> SocketAddr {
+) -> IpAddr {
     if !trusted_proxies.contains(&peer.ip()) {
-        return peer;
+        return peer.ip();
     }
     let mut values = headers.get_all("x-real-ip").iter();
     let ip = match (values.next(), values.next()) {
         (Some(value), None) => value.to_str().ok().and_then(|v| v.parse::<IpAddr>().ok()),
         _ => None,
     };
-    match ip {
-        Some(ip) => SocketAddr::new(ip, peer.port()),
-        None => peer,
-    }
+    ip.unwrap_or_else(|| peer.ip())
 }
 
 pub(crate) async fn brew_discovery(
@@ -212,7 +209,7 @@ pub(crate) async fn brew_discovery(
 ) -> Response {
     state.purge_ephemeral().await;
     let (mut parts, _body) = request.into_parts();
-    let remote_addr = effective_remote_addr(peer_addr, &parts.headers, &state.config.proxy.trusted_ips);
+    let remote_ip = effective_remote_ip(peer_addr, &parts.headers, &state.config.proxy.trusted_ips);
     let request_uri = parts.uri.path().to_string();
 
     let is_upgrade = parts.headers.get(header::UPGRADE).and_then(|v| v.to_str().ok())
@@ -233,9 +230,9 @@ pub(crate) async fn brew_discovery(
             None
         };
         return match verdict {
-            crate::app_block::Verdict::Trap(entry) if is_upgrade => trap_upgrade(state, &mut parts, remote_addr, entry, None).await,
+            crate::app_block::Verdict::Trap(entry) if is_upgrade => trap_upgrade(state, &mut parts, remote_ip, entry, None).await,
             crate::app_block::Verdict::Trap(_) => honeypot_discovery(&state, login),
-            crate::app_block::Verdict::Refuse(entry) => crate::app_block::refuse(&state, &entry, agent, remote_addr, login),
+            crate::app_block::Verdict::Refuse(entry) => crate::app_block::refuse(&state, &entry, agent, remote_ip, login),
             crate::app_block::Verdict::Admit => unreachable!(),
         };
     }
@@ -259,11 +256,11 @@ pub(crate) async fn brew_discovery(
         let hint = {
             let mut inner = state.inner.write().await;
             let agent = user_agent(&parts.headers);
-            let ours = inner.discovery_hints.get(&remote_addr.ip()).is_some_and(|(_, hinted, _, _)| Some(hinted.as_str()) == agent);
-            if ours { inner.discovery_hints.remove(&remote_addr.ip()).map(|(_, _, m, v)| (m, v)) } else { None }
+            let ours = inner.discovery_hints.get(&remote_ip).is_some_and(|(_, hinted, _, _)| Some(hinted.as_str()) == agent);
+            if ours { inner.discovery_hints.remove(&remote_ip).map(|(_, _, m, v)| (m, v)) } else { None }
         };
         let (mode, seed_version) = upgrade_mode_version(&parts.headers, hint);
-        return upgrade_from_parts(state, &mut parts, mode, seed_version, remote_addr, None).await;
+        return upgrade_from_parts(state, &mut parts, mode, seed_version, peer_addr, remote_ip, None).await;
     }
 
     if state.brew_auth_enabled() {
@@ -290,7 +287,7 @@ pub(crate) async fn brew_discovery(
     if announced && mode != ClientMode::Peer {
         if let Some(agent) = user_agent(&parts.headers) {
             let hint = (Instant::now(), agent.to_string(), mode, seed_version);
-            state.inner.write().await.discovery_hints.insert(remote_addr.ip(), hint);
+            state.inner.write().await.discovery_hints.insert(remote_ip, hint);
         }
     }
     (
@@ -347,13 +344,13 @@ fn honeypot_discovery(state: &AppState, login: Option<crate::app_block::Login>) 
 /// The honeypot (see `app_block`): a blocked app's WebSocket upgrade is
 /// accepted like any other, but the connection is never attached, so
 /// nothing it sends reaches the network and nothing is sent to it.
-async fn trap_upgrade(state: Arc<AppState>, parts: &mut axum::http::request::Parts, remote_addr: SocketAddr, entry: String, login: Option<crate::app_block::Login>) -> Response {
+async fn trap_upgrade(state: Arc<AppState>, parts: &mut axum::http::request::Parts, remote_ip: IpAddr, entry: String, login: Option<crate::app_block::Login>) -> Response {
     let agent = user_agent(&parts.headers).unwrap_or_default().chars().take(120).collect::<String>();
     match WebSocketUpgrade::from_request_parts(parts, &state).await {
         Ok(ws) => {
             let protocol = state.config.websocket_subprotocol.clone();
             ws.protocols([protocol])
-                .on_upgrade(move |socket| honeypot_session(state, socket, remote_addr, entry, agent, login))
+                .on_upgrade(move |socket| honeypot_session(state, socket, remote_ip, entry, agent, login))
                 .into_response()
         }
         Err(rejection) => rejection.into_response(),
@@ -365,16 +362,16 @@ async fn trap_upgrade(state: Arc<AppState>, parts: &mut axum::http::request::Par
 /// link and closes once it is silent past the keepalive timeout, and lets it
 /// go once its entry is removed or the honeypot is switched off (it then
 /// comes back in properly, or gets 403).
-async fn honeypot_session(state: Arc<AppState>, socket: WebSocket, remote_addr: SocketAddr, entry: String, agent: String, login: Option<crate::app_block::Login>) {
+async fn honeypot_session(state: Arc<AppState>, socket: WebSocket, remote_ip: IpAddr, entry: String, agent: String, login: Option<crate::app_block::Login>) {
     let id = Uuid::new_v4();
     let now = crate::telemetry::now_ms();
-    let attempt = state.app_block.record(&entry, &agent, remote_addr, login.clone(), Vec::new(), "honeypot", now);
-    let held = crate::app_block::Trapped { name: entry.clone(), agent: agent.clone(), remote_addr: remote_addr.to_string(), since_ms: now, login, issis: Vec::new(), attempt };
+    let attempt = state.app_block.record(&entry, &agent, remote_ip, login.clone(), Vec::new(), "honeypot", now);
+    let held = crate::app_block::Trapped { name: entry.clone(), agent: agent.clone(), remote_addr: remote_ip.to_string(), since_ms: now, login, issis: Vec::new(), attempt };
     if !state.app_block.trap(id, held) {
-        debug!(%remote_addr, app = %entry, "honeypot full; connection dropped");
+        debug!(%remote_ip, app = %entry, "honeypot full; connection dropped");
         return;
     }
-    debug!(%id, %remote_addr, app = %entry, "blocked app held in the honeypot");
+    debug!(%id, %remote_ip, app = %entry, "blocked app held in the honeypot");
     let mut changes = state.app_block.subscribe();
     // An entry removed between the upgrade and here lets it go at once.
     changes.mark_changed();
@@ -412,7 +409,7 @@ async fn honeypot_session(state: Arc<AppState>, socket: WebSocket, remote_addr: 
         }
     }
     state.app_block.release(id);
-    debug!(%id, %remote_addr, app = %entry, "honeypot connection ended");
+    debug!(%id, %remote_ip, app = %entry, "honeypot connection ended");
 }
 
 fn version_header_value() -> &'static str {
@@ -432,7 +429,7 @@ async fn brew_session_endpoint(
 ) -> Response {
     state.purge_ephemeral().await;
     let (mut parts, _body) = request.into_parts();
-    let remote_addr = effective_remote_addr(peer_addr, &parts.headers, &state.config.proxy.trusted_ips);
+    let remote_ip = effective_remote_ip(peer_addr, &parts.headers, &state.config.proxy.trusted_ips);
     let is_upgrade = parts.headers.get(header::UPGRADE).and_then(|v| v.to_str().ok())
         .map(|v| v.eq_ignore_ascii_case("websocket")).unwrap_or(false);
     // A blocked app: the honeypot's session path (from `honeypot_discovery`)
@@ -446,9 +443,9 @@ async fn brew_session_endpoint(
                 .map(|name| crate::app_block::Login { name, state: "ok" }),
         };
         return match verdict {
-            crate::app_block::Verdict::Trap(entry) if is_upgrade => trap_upgrade(state, &mut parts, remote_addr, entry, login).await,
+            crate::app_block::Verdict::Trap(entry) if is_upgrade => trap_upgrade(state, &mut parts, remote_ip, entry, login).await,
             crate::app_block::Verdict::Trap(_) => StatusCode::BAD_REQUEST.into_response(),
-            crate::app_block::Verdict::Refuse(entry) => crate::app_block::refuse(&state, &entry, user_agent(&parts.headers), remote_addr, login),
+            crate::app_block::Verdict::Refuse(entry) => crate::app_block::refuse(&state, &entry, user_agent(&parts.headers), remote_ip, login),
             crate::app_block::Verdict::Admit => unreachable!(),
         };
     }
@@ -468,7 +465,7 @@ async fn brew_session_endpoint(
         .map(|(_, mode, ver, user)| (mode, ver, user))
         .unwrap_or_default();
     let (mode, seed_version) = upgrade_mode_version(&parts.headers, Some((stored_mode, stored_version)));
-    upgrade_from_parts(state, &mut parts, mode, seed_version, remote_addr, username).await
+    upgrade_from_parts(state, &mut parts, mode, seed_version, peer_addr, remote_ip, username).await
 }
 
 /// `X-Brew-Extensions` for a Basestation: `mni` only while Multi Network is on;
@@ -522,14 +519,14 @@ fn a_basestation_is_always_offered_link_announce() {
     assert!(!terminal_offer(true).contains("link-announce"), "terminals have no telemetry or control link");
 }
 
-async fn upgrade_from_parts(state: Arc<AppState>, parts: &mut axum::http::request::Parts, mode: ClientMode, seed_version: Option<ConnVersion>, remote_addr: SocketAddr, username: Option<String>) -> Response {
+async fn upgrade_from_parts(state: Arc<AppState>, parts: &mut axum::http::request::Parts, mode: ClientMode, seed_version: Option<ConnVersion>, peer_addr: SocketAddr, remote_ip: IpAddr, username: Option<String>) -> Response {
     // Decided on the upgrade's own headers, which every brew-server that
     // speaks it sends whether or not [auth] put a discovery GET in between.
     let own_id = state.inner.read().await.fed.self_id;
     let fed_neighbour = match negotiate_federation(mode, &parts.headers, state.config.federation.loop_safe, own_id) {
         Ok(neighbour) => neighbour,
         Err(()) => {
-            warn!(%remote_addr, "federation peer presented this server's own id (a link to ourselves); refusing");
+            warn!(%peer_addr, client_ip = %remote_ip, "federation peer presented this server's own id (a link to ourselves); refusing");
             return (StatusCode::CONFLICT, [(header::CONTENT_TYPE, "text/plain")], "Federation link to this server itself\n").into_response();
         }
     };
@@ -551,7 +548,7 @@ async fn upgrade_from_parts(state: Arc<AppState>, parts: &mut axum::http::reques
                 crate::link_announce::add_headers(&state, username.as_deref(), &mut link_headers);
             }
             let mut response = ws.protocols([protocol])
-                .on_upgrade(move |socket| client_session(state, socket, mode, seed_version, remote_addr, username, fed_neighbour, console, agent))
+                .on_upgrade(move |socket| client_session(state, socket, mode, seed_version, peer_addr, remote_ip, username, fed_neighbour, console, agent))
                 .into_response();
             if mode == ClientMode::Basestation {
                 // Tells a Basestation which Brew extensions it may use here;
@@ -659,7 +656,7 @@ pub(crate) async fn verify_digest(state: &Arc<AppState>, headers: &HeaderMap, me
     Some(username.clone())
 }
 
-async fn client_session(state: Arc<AppState>, socket: WebSocket, mode: ClientMode, seed_version: Option<ConnVersion>, remote_addr: SocketAddr, username: Option<String>, fed_neighbour: Option<u64>, console: bool, agent: Option<String>) {
+async fn client_session(state: Arc<AppState>, socket: WebSocket, mode: ClientMode, seed_version: Option<ConnVersion>, peer_addr: SocketAddr, remote_ip: IpAddr, username: Option<String>, fed_neighbour: Option<u64>, console: bool, agent: Option<String>) {
     let id = Uuid::new_v4();
     let (mut ws_tx, mut ws_rx) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
@@ -670,7 +667,16 @@ async fn client_session(state: Arc<AppState>, socket: WebSocket, mode: ClientMod
     // one that reconnects from the far end) would otherwise never learn about
     // registrations that predate it.
     let version = seed_version.unwrap_or_default();
-    let client = Client { tx, mode, version, version_announced: seed_version.is_some(), remote_addr: Some(remote_addr), connected_at_ms, username: username.clone() };
+    let client = Client {
+        tx,
+        mode,
+        version,
+        version_announced: seed_version.is_some(),
+        remote_addr: Some(peer_addr),
+        client_ip: (remote_ip != peer_addr.ip()).then_some(remote_ip),
+        connected_at_ms,
+        username: username.clone(),
+    };
     crate::federation::attach_client(&state, id, client, fed_neighbour).await;
     if console {
         state.inner.write().await.consoles.insert(id);
@@ -684,7 +690,7 @@ async fn client_session(state: Arc<AppState>, socket: WebSocket, mode: ClientMod
     if let Some(agent) = agent {
         state.inner.write().await.client_agents.insert(id, agent);
     }
-    info!(%id, console, mode=mode.as_str(), version=version.as_u8(), version_announced=seed_version.is_some(), %remote_addr, username=username.as_deref().unwrap_or(""),
+    info!(%id, console, mode=mode.as_str(), version=version.as_u8(), version_announced=seed_version.is_some(), peer_addr = %peer_addr, client_ip = %remote_ip, username=username.as_deref().unwrap_or(""),
         loop_safe_neighbour=fed_neighbour.map(fedroute::format_server_id).unwrap_or_default(), "Basestation connected");
 
     // Every link is pinged and closed once silent (see `federation::Keepalive`).
@@ -712,21 +718,21 @@ async fn client_session(state: Arc<AppState>, socket: WebSocket, mode: ClientMod
         let next = tokio::select! {
             next = crate::federation::next_frame(&mut ws_rx, keepalive) => next,
             entry = crate::app_block::until_refused(&state, &mut app_changes, app.as_deref()) => {
-                warn!(%id, %remote_addr, app = %entry, login = username.as_deref().unwrap_or(""), "connection of a blocked app closed");
+                warn!(%id, peer_addr = %peer_addr, client_ip = %remote_ip, app = %entry, login = username.as_deref().unwrap_or(""), "connection of a blocked app closed");
                 // Kept for the card: who it was, and the ISSIs it had registered.
                 let mut issis: Vec<u32> = state.inner.read().await.subscribers.iter()
                     .filter(|(_, s)| s.client_id == id).map(|(issi, _)| *issi).collect();
                 issis.sort_unstable();
                 issis.truncate(20);
                 let login = username.clone().map(|name| crate::app_block::Login { name, state: "ok" });
-                state.app_block.record(&entry, app.as_deref().unwrap_or_default(), remote_addr, login, issis, "dropped", crate::telemetry::now_ms());
+                state.app_block.record(&entry, app.as_deref().unwrap_or_default(), remote_ip, login, issis, "dropped", crate::telemetry::now_ms());
                 break;
             }
         };
         let item = match next {
             Ok(Some(item)) => item,
             Ok(None) => break,
-            Err(_) => { warn!(%id, %remote_addr, "link silent past keepalive timeout; closing"); break; }
+            Err(_) => { warn!(%id, peer_addr = %peer_addr, client_ip = %remote_ip, "link silent past keepalive timeout; closing"); break; }
         };
         match item {
             Ok(Message::Binary(data)) => router::handle_packet(state.clone(), id, data.to_vec()).await,
@@ -755,50 +761,50 @@ mod tests {
 
     #[test]
     fn x_real_ip_only_from_an_explicitly_trusted_proxy_and_one_bare_ip() {
-        use super::{effective_remote_addr, SocketAddr};
+        use super::{effective_remote_ip, IpAddr, SocketAddr};
         let peer = "127.0.0.1:50000".parse::<SocketAddr>().unwrap();
         let trusted = ["127.0.0.1".parse().unwrap()];
         // The header is ignored unless the socket peer is explicitly trusted.
-        assert_eq!(effective_remote_addr(peer, &headers(&[("X-Real-IP", "203.0.113.7")]), &[]), peer);
-        // What the trusted proxy sends is used, keeping the socket port.
+        assert_eq!(effective_remote_ip(peer, &headers(&[("X-Real-IP", "203.0.113.7")]), &[]), peer.ip());
+        // The proxy-reported address is an IP, not a synthetic SocketAddr.
         assert_eq!(
-            effective_remote_addr(peer, &headers(&[("X-Real-IP", "203.0.113.7")]), &trusted),
-            "203.0.113.7:50000".parse::<SocketAddr>().unwrap(),
+            effective_remote_ip(peer, &headers(&[("X-Real-IP", "203.0.113.7")]), &trusted),
+            "203.0.113.7".parse::<IpAddr>().unwrap(),
         );
         assert_eq!(
-            effective_remote_addr(peer, &headers(&[("X-Real-IP", "2001:db8::42")]), &trusted),
-            "[2001:db8::42]:50000".parse::<SocketAddr>().unwrap(),
+            effective_remote_ip(peer, &headers(&[("X-Real-IP", "2001:db8::42")]), &trusted),
+            "2001:db8::42".parse::<IpAddr>().unwrap(),
         );
         let v6_peer = "[::1]:50000".parse::<SocketAddr>().unwrap();
         let trusted_v6 = ["::1".parse().unwrap()];
         assert_eq!(
-            effective_remote_addr(v6_peer, &headers(&[("X-Real-IP", "198.51.100.3")]), &trusted_v6),
-            "198.51.100.3:50000".parse::<SocketAddr>().unwrap(),
+            effective_remote_ip(v6_peer, &headers(&[("X-Real-IP", "198.51.100.3")]), &trusted_v6),
+            "198.51.100.3".parse::<IpAddr>().unwrap(),
         );
 
-        // Missing or unusable header: keep the socket address.
-        assert_eq!(effective_remote_addr(peer, &headers(&[]), &trusted), peer);
+        // Missing or unusable header: use the socket peer IP.
+        assert_eq!(effective_remote_ip(peer, &headers(&[]), &trusted), peer.ip());
         for bad in ["1.2.3.4, 5.6.7.8", "1.2.3.4:9999", " 1.2.3.4", "not-an-ip", "", "999.1.1.1"] {
-            assert_eq!(effective_remote_addr(peer, &headers(&[("X-Real-IP", bad)]), &trusted), peer, "accepted {bad:?}");
+            assert_eq!(effective_remote_ip(peer, &headers(&[("X-Real-IP", bad)]), &trusted), peer.ip(), "accepted {bad:?}");
         }
         let mut duplicate = headers(&[("X-Real-IP", "203.0.113.7")]);
         duplicate.append("X-Real-IP", "198.51.100.8".parse().unwrap());
-        assert_eq!(effective_remote_addr(peer, &duplicate, &trusted), peer);
+        assert_eq!(effective_remote_ip(peer, &duplicate, &trusted), peer.ip());
         // X-Forwarded-For on its own is never trusted (client-controlled first entry).
-        assert_eq!(effective_remote_addr(peer, &headers(&[("X-Forwarded-For", "203.0.113.99")]), &trusted), peer);
+        assert_eq!(effective_remote_ip(peer, &headers(&[("X-Forwarded-For", "203.0.113.99")]), &trusted), peer.ip());
         // X-Forwarded-For alongside a bad X-Real-IP does not rescue it either.
         assert_eq!(
-            effective_remote_addr(peer, &headers(&[("X-Real-IP", "bad"), ("X-Forwarded-For", "203.0.113.99")]), &trusted),
-            peer,
+            effective_remote_ip(peer, &headers(&[("X-Real-IP", "bad"), ("X-Forwarded-For", "203.0.113.99")]), &trusted),
+            peer.ip(),
         );
 
         // A peer not in the explicit list can never override its own address.
         let ext = "198.51.100.9:443".parse::<SocketAddr>().unwrap();
-        assert_eq!(effective_remote_addr(ext, &headers(&[("X-Real-IP", "203.0.113.7")]), &trusted), ext);
+        assert_eq!(effective_remote_ip(ext, &headers(&[("X-Real-IP", "203.0.113.7")]), &trusted), ext.ip());
     }
 
     #[tokio::test]
-    async fn real_upgrades_record_x_real_ip_in_client_remote_addr() {
+    async fn real_upgrades_keep_socket_peer_and_record_client_ip() {
         use super::{brew_discovery, brew_session_endpoint, get, AppState, ClientMode, Instant, SocketAddr};
         use std::time::Duration;
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -838,10 +844,12 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         let inner = state.inner.read().await;
-        let addrs: Vec<std::net::SocketAddr> = inner.clients.values().map(|c| c.remote_addr.unwrap()).collect();
-        assert_eq!(addrs.len(), 2);
-        assert!(addrs.iter().any(|a| a.ip().to_string() == "203.0.113.50"), "{addrs:?}");
-        assert!(addrs.iter().any(|a| a.ip().is_loopback()), "{addrs:?}");
+        let clients: Vec<_> = inner.clients.values().collect();
+        assert_eq!(clients.len(), 2);
+        let addresses: Vec<_> = clients.iter().map(|c| (c.remote_addr, c.client_ip)).collect();
+        assert!(addresses.iter().any(|(_, ip)| *ip == Some("203.0.113.50".parse().unwrap())), "{addresses:?}");
+        assert!(addresses.iter().all(|(peer, _)| peer.unwrap().ip().is_loopback()), "{addresses:?}");
+        assert!(clients.iter().any(|c| c.display_remote_addr().as_deref() == Some("203.0.113.50")));
     }
 
     #[test]
@@ -1401,10 +1409,12 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         let inner = state.inner.read().await;
-        let addrs: Vec<std::net::SocketAddr> = inner.clients.values().map(|c| c.remote_addr.unwrap()).collect();
-        assert_eq!(addrs.len(), 2);
-        assert!(addrs.iter().any(|a| a.ip().to_string() == "198.51.100.44"), "{addrs:?}");
-        assert!(addrs.iter().any(|a| a.ip().is_loopback()), "{addrs:?}");
+        let clients: Vec<_> = inner.clients.values().collect();
+        assert_eq!(clients.len(), 2);
+        let addresses: Vec<_> = clients.iter().map(|c| (c.remote_addr, c.client_ip)).collect();
+        assert!(addresses.iter().any(|(_, ip)| *ip == Some("198.51.100.44".parse().unwrap())), "{addresses:?}");
+        assert!(addresses.iter().all(|(peer, _)| peer.unwrap().ip().is_loopback()), "{addresses:?}");
+        assert!(clients.iter().any(|c| c.display_remote_addr().as_deref() == Some("198.51.100.44")));
     }
 
 }

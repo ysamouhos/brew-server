@@ -820,7 +820,7 @@ mod tests {
         for (n, id) in bs.iter().enumerate() {
             state.inner.write().await.clients.insert(*id, crate::state::Client {
                 tx: tx.clone(), mode: ClientMode::Basestation, version: ConnVersion::V0,
-                version_announced: false, remote_addr: None, connected_at_ms: 0, username: Some(login(n)),
+                version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username: Some(login(n)),
             });
         }
         state.coverage_cfg.write().unwrap().mobile = vec![login(3)];

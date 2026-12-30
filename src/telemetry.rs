@@ -1111,9 +1111,9 @@ pub async fn run(state: Arc<AppState>) -> anyhow::Result<()> {
     .await
 }
 
-async fn session(state: Arc<AppState>, socket: WebSocket, identity: Option<String>, peer: Option<std::net::SocketAddr>) {
+async fn session(state: Arc<AppState>, socket: WebSocket, identity: Option<String>, peer: Option<std::net::IpAddr>) {
     let id = identity.unwrap_or_else(|| format!("telemetry-{}", uuid::Uuid::new_v4().simple()));
-    let ip = peer.map(|p| p.ip().to_string());
+    let ip = peer.map(|p| p.to_string());
     let conn = attach(&state, &id, ip.clone()).await;
     info!(bts = %id, ip = ip.as_deref().unwrap_or("unknown"), "Basestation telemetry connected");
 
@@ -1966,7 +1966,7 @@ mod roaming_tests {
         let state = AppState::for_test();
         let (tx, _brew_rx) = tokio::sync::mpsc::unbounded_channel();
         let bs = uuid::Uuid::new_v4();
-        state.inner.write().await.clients.insert(bs, crate::state::Client { tx, mode: crate::state::ClientMode::Basestation, version: protocol::ConnVersion::V0, version_announced: true, remote_addr: None, connected_at_ms: 0, username: Some("8100001".into()) });
+        state.inner.write().await.clients.insert(bs, crate::state::Client { tx, mode: crate::state::ClientMode::Basestation, version: protocol::ConnVersion::V0, version_announced: true, remote_addr: None, client_ip: None, connected_at_ms: 0, username: Some("8100001".into()) });
         attach(&state, "8100001", None).await;
         let brew = |issi: u32, dbfs: f32, dbm: f32| protocol::build_service(protocol::SERVICE_RSSI, &format!(r#"{{"issi":{issi},"rssi_dbfs":{dbfs:.1},"rssi_dbm":{dbm:.1}}}"#));
         let tele = |issi: u32, dbfs: f32| serde_json::to_vec(&serde_json::json!({"MsRssi": {"issi": issi, "rssi_dbfs": dbfs, "rssi_dbm": dbfs - 50.0, "rssi_dbm_mode": "one-point-reference", "rssi_offset_db": -50.0}})).unwrap();
@@ -2140,7 +2140,7 @@ mod roaming_sim_tests {
                 let id = uuid::Uuid::new_v4();
                 state.inner.write().await.clients.insert(id, crate::state::Client {
                     tx, mode: crate::state::ClientMode::Basestation, version: crate::protocol::ConnVersion::V0,
-                    version_announced: false, remote_addr: None, connected_at_ms: 0, username: Some(bts_id(i)),
+                    version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username: Some(bts_id(i)),
                 });
                 let info = format!(r#"{{"mcc":232,"mnc":5,"cells":[{{"carrier":{},"carrier_ext":268,"location_area":{}}}],"capabilities":["handover-v1"]}}"#,
                     SIM_CARRIER_BASE + i as u16, i + 1);
@@ -2434,7 +2434,7 @@ mod registration_cell_tests {
         let id = uuid::Uuid::new_v4();
         state.inner.write().await.clients.insert(id, crate::state::Client {
             tx, mode: crate::state::ClientMode::Basestation, version: ConnVersion::V0,
-            version_announced: false, remote_addr: None, connected_at_ms: 0, username: Some("1000002".into()),
+            version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username: Some("1000002".into()),
         });
         crate::router::handle_packet(state.clone(), id, protocol::build_service(protocol::SERVICE_BTS_INFO,
             r#"{"mcc":232,"mnc":5,"cells":[{"carrier":1530,"carrier_ext":268,"location_area":1}]}"#)).await;

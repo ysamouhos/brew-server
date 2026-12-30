@@ -1639,7 +1639,7 @@ mod forwarding_tests {
     async fn connect(state: &AppState, version: ConnVersion) -> (ClientId, mpsc::UnboundedReceiver<Vec<u8>>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let id = uuid::Uuid::new_v4();
-        state.inner.write().await.clients.insert(id, Client { tx, mode: ClientMode::Basestation, version, version_announced: true, remote_addr: None, connected_at_ms: 0, username: None });
+        state.inner.write().await.clients.insert(id, Client { tx, mode: ClientMode::Basestation, version, version_announced: true, remote_addr: None, client_ip: None, connected_at_ms: 0, username: None });
         (id, rx)
     }
 
@@ -2026,7 +2026,7 @@ mod forwarding_tests {
         let (talker, _talker_rx) = connect(&state, ConnVersion::V1).await;
         let (tx, mut silent_rx) = mpsc::unbounded_channel();
         let silent = uuid::Uuid::new_v4();
-        state.inner.write().await.clients.insert(silent, Client { tx, mode: ClientMode::Basestation, version: ConnVersion::V0, version_announced: false, remote_addr: None, connected_at_ms: 0, username: None });
+        state.inner.write().await.clients.insert(silent, Client { tx, mode: ClientMode::Basestation, version: ConnVersion::V0, version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username: None });
         handle_packet(state.clone(), silent, protocol::build_subscriber_message(SUB_REGISTER, 6002, &[])).await;
 
         let v1_tx = with_mnemonic(protocol::build_group_tx(&uuid::Uuid::new_v4(), 1001, 91, 0), b"BOB");
@@ -2140,7 +2140,7 @@ mod forwarding_tests {
     async fn connect_as(state: &AppState, mode: ClientMode) -> (ClientId, mpsc::UnboundedReceiver<Vec<u8>>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let id = uuid::Uuid::new_v4();
-        state.inner.write().await.clients.insert(id, Client { tx, mode, version: ConnVersion::V0, version_announced: true, remote_addr: None, connected_at_ms: 0, username: None });
+        state.inner.write().await.clients.insert(id, Client { tx, mode, version: ConnVersion::V0, version_announced: true, remote_addr: None, client_ip: None, connected_at_ms: 0, username: None });
         (id, rx)
     }
 
@@ -2414,7 +2414,7 @@ mod late_entry_tests {
     async fn connect(state: &AppState, mode: ClientMode, version: ConnVersion) -> (ClientId, mpsc::UnboundedReceiver<Vec<u8>>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let id = uuid::Uuid::new_v4();
-        state.inner.write().await.clients.insert(id, Client { tx, mode, version, version_announced: true, remote_addr: None, connected_at_ms: 0, username: None });
+        state.inner.write().await.clients.insert(id, Client { tx, mode, version, version_announced: true, remote_addr: None, client_ip: None, connected_at_ms: 0, username: None });
         (id, rx)
     }
 
@@ -2922,7 +2922,7 @@ mod pool_tests {
         let (tx, rx) = mpsc::unbounded_channel();
         let id = uuid::Uuid::new_v4();
         let mut inner = state.inner.write().await;
-        inner.clients.insert(id, Client { tx, mode: ClientMode::Basestation, version: ConnVersion::V0, version_announced: true, remote_addr: None, connected_at_ms: 0, username: None });
+        inner.clients.insert(id, Client { tx, mode: ClientMode::Basestation, version: ConnVersion::V0, version_announced: true, remote_addr: None, client_ip: None, connected_at_ms: 0, username: None });
         for g in groups { inner.group_clients.entry(*g).or_default().insert(id); }
         (id, rx)
     }
@@ -3248,7 +3248,7 @@ mod group_access_tests {
     async fn bts(state: &AppState) -> (ClientId, mpsc::UnboundedReceiver<Vec<u8>>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let id = uuid::Uuid::new_v4();
-        state.inner.write().await.clients.insert(id, Client { tx, mode: ClientMode::Basestation, version: ConnVersion::V0, version_announced: true, remote_addr: None, connected_at_ms: 0, username: None });
+        state.inner.write().await.clients.insert(id, Client { tx, mode: ClientMode::Basestation, version: ConnVersion::V0, version_announced: true, remote_addr: None, client_ip: None, connected_at_ms: 0, username: None });
         (id, rx)
     }
 
@@ -3403,7 +3403,7 @@ mod group_access_tests {
         let state = Arc::new(AppState::new(config, path.clone()).0);
         let (tx, mut rx) = mpsc::unbounded_channel();
         let app = uuid::Uuid::new_v4();
-        state.inner.write().await.clients.insert(app, Client { tx, mode: ClientMode::Basestation, version: ConnVersion::V1, version_announced: true, remote_addr: None, connected_at_ms: 0, username: None });
+        state.inner.write().await.clients.insert(app, Client { tx, mode: ClientMode::Basestation, version: ConnVersion::V1, version_announced: true, remote_addr: None, client_ip: None, connected_at_ms: 0, username: None });
         sub(&state, app, SUB_REGISTER, 4013, &[]).await;
         handle_packet(state.clone(), app, protocol::build_service(protocol::SERVICE_GROUP_ACCESS, "{}")).await;
         let got: Vec<serde_json::Value> = std::iter::from_fn(|| rx.try_recv().ok())
@@ -3429,7 +3429,7 @@ mod group_access_tests {
         let terminal = |state: Arc<AppState>| async move {
             let (tx, rx) = mpsc::unbounded_channel();
             let id = uuid::Uuid::new_v4();
-            state.inner.write().await.clients.insert(id, Client { tx, mode: ClientMode::Terminal, version: ConnVersion::V1, version_announced: true, remote_addr: None, connected_at_ms: 0, username: None });
+            state.inner.write().await.clients.insert(id, Client { tx, mode: ClientMode::Terminal, version: ConnVersion::V1, version_announced: true, remote_addr: None, client_ip: None, connected_at_ms: 0, username: None });
             (id, rx)
         };
         let lists = |rx: &mut mpsc::UnboundedReceiver<Vec<u8>>| -> Vec<serde_json::Value> {

@@ -251,20 +251,20 @@ impl AppBlock {
     /// honeypot attempt is counted, and logged at most once a minute per app;
     /// a dropped connection is only kept.
     #[allow(clippy::too_many_arguments)]
-    pub fn record(&self, name: &str, agent: &str, remote_addr: std::net::SocketAddr, login: Option<Login>, issis: Vec<u32>, outcome: &'static str, now_ms: u64) -> u64 {
+    pub fn record(&self, name: &str, agent: &str, remote_ip: std::net::IpAddr, login: Option<Login>, issis: Vec<u32>, outcome: &'static str, now_ms: u64) -> u64 {
         let id = self.next_attempt.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         if outcome != "dropped" {
             if let Some(count) = self.note_refused(name, now_ms) {
                 let (who, how) = login.as_ref().map(|l| (l.name.as_str(), l.state)).unwrap_or_default();
                 if outcome == "honeypot" {
-                    tracing::warn!(app = %name, user_agent = agent, %remote_addr, login = who, login_state = how, attempts = count, "Brew connection of a blocked app sent to the honeypot");
+                    tracing::warn!(app = %name, user_agent = agent, %remote_ip, login = who, login_state = how, attempts = count, "Brew connection of a blocked app sent to the honeypot");
                 } else {
-                    tracing::warn!(app = %name, user_agent = agent, %remote_addr, login = who, login_state = how, attempts = count, "Brew connection refused: app blocked on Server settings");
+                    tracing::warn!(app = %name, user_agent = agent, %remote_ip, login = who, login_state = how, attempts = count, "Brew connection refused: app blocked on Server settings");
                 }
             }
         }
         if let Ok(mut a) = self.attempts.lock() {
-            a.push_front(Attempt { id, at_ms: now_ms, name: name.to_owned(), agent: agent.to_owned(), remote_addr: remote_addr.ip().to_string(), login, issis, outcome });
+            a.push_front(Attempt { id, at_ms: now_ms, name: name.to_owned(), agent: agent.to_owned(), remote_addr: remote_ip.to_string(), login, issis, outcome });
             a.truncate(MAX_ATTEMPTS);
         }
         id
@@ -394,8 +394,8 @@ pub fn verdict(state: &AppState, agent: Option<&str>) -> Verdict {
 }
 
 /// `403` for a blocked app, kept as an attempt with the login it gave.
-pub fn refuse(state: &AppState, entry: &str, agent: Option<&str>, remote_addr: std::net::SocketAddr, login: Option<Login>) -> Response {
-    state.app_block.record(entry, agent.unwrap_or_default(), remote_addr, login, Vec::new(), "refused", crate::telemetry::now_ms());
+pub fn refuse(state: &AppState, entry: &str, agent: Option<&str>, remote_ip: std::net::IpAddr, login: Option<Login>) -> Response {
+    state.app_block.record(entry, agent.unwrap_or_default(), remote_ip, login, Vec::new(), "refused", crate::telemetry::now_ms());
     forbidden()
 }
 
@@ -625,13 +625,13 @@ mod tests {
         assert_eq!(b.take_login("old", 1_000 + LOGIN_TTL_MS), None, "and only for a minute");
 
         let id = uuid::Uuid::new_v4();
-        let attempt = b.record("TetraTerminal", "TetraTerminal/1.4.2", addr, Some(login.clone()), Vec::new(), "honeypot", 5_000);
+        let attempt = b.record("TetraTerminal", "TetraTerminal/1.4.2", addr.ip(), Some(login.clone()), Vec::new(), "honeypot", 5_000);
         assert!(b.trap(id, Trapped { name: "TetraTerminal".into(), agent: "TetraTerminal/1.4.2".into(), remote_addr: addr.to_string(), since_ms: 5_000, login: Some(login.clone()), issis: Vec::new(), attempt }));
         for issi in [2320972, 2320972, 0, 0x100_0000, 2320973] {
             b.note_issi(id, issi);
         }
         assert_eq!(b.trapped()[0].issis, vec![2320972, 2320973]);
-        b.record("TetraTerminal", "TetraTerminal/1.4.2", addr, None, vec![2320974], "dropped", 6_000);
+        b.record("TetraTerminal", "TetraTerminal/1.4.2", addr.ip(), None, vec![2320974], "dropped", 6_000);
         let a = b.attempts();
         assert_eq!(a.len(), 2);
         assert_eq!((a[0].outcome, a[0].issis.clone(), a[0].login.clone()), ("dropped", vec![2320974], None));
@@ -639,7 +639,7 @@ mod tests {
         // A drop is no attempt of the app: not counted.
         assert_eq!(b.refused("TetraTerminal").count, 1);
         for n in 0..MAX_ATTEMPTS as u64 + 5 {
-            b.record("TetraTerminal", "TetraTerminal/1", addr, None, Vec::new(), "refused", 7_000 + n);
+            b.record("TetraTerminal", "TetraTerminal/1", addr.ip(), None, Vec::new(), "refused", 7_000 + n);
         }
         assert_eq!(b.attempts().len(), MAX_ATTEMPTS, "only the newest are kept");
     }

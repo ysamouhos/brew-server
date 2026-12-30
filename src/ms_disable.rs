@@ -257,7 +257,7 @@ mod tests {
     async fn station(state: &Arc<AppState>) -> (ClientId, mpsc::UnboundedReceiver<Vec<u8>>) {
         let id = uuid::Uuid::new_v4();
         let (tx, mut rx) = mpsc::unbounded_channel();
-        state.inner.write().await.clients.insert(id, Client { tx, mode: ClientMode::Basestation, username: Some("st1".into()), remote_addr: None, connected_at_ms: 0, version: protocol::ConnVersion::V0, version_announced: true });
+        state.inner.write().await.clients.insert(id, Client { tx, mode: ClientMode::Basestation, username: Some("st1".into()), remote_addr: None, client_ip: None, connected_at_ms: 0, version: protocol::ConnVersion::V0, version_announced: true });
         crate::carriers::handle_bts_info(state, id, r#"{"mcc":232,"mnc":5,"cells":[],"capabilities":["ms-disable"]}"#).await;
         while rx.try_recv().is_ok() {}
         (id, rx)

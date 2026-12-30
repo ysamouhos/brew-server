@@ -990,7 +990,7 @@ async fn run_session(
         let mut inner = state.inner.write().await;
         inner.clients.insert(id, Client {
             tx, mode: ClientMode::Network, version: ConnVersion::V1, version_announced: false,
-            remote_addr, connected_at_ms: crate::telemetry::now_ms(), username: Some(net.username.clone()),
+            remote_addr, client_ip: None, connected_at_ms: crate::telemetry::now_ms(), username: Some(net.username.clone()),
         });
         inner.netlinks.insert(slot, id);
     }
@@ -3187,7 +3187,7 @@ mod e2e {
             for (id, mode) in [(bs, ClientMode::Basestation), (link, ClientMode::Network)] {
                 let (tx, rx) = mpsc::unbounded_channel();
                 std::mem::forget(rx);
-                inner.clients.insert(id, Client { tx, mode, version: ConnVersion::V1, version_announced: false, remote_addr: None, connected_at_ms: 0, username: None });
+                inner.clients.insert(id, Client { tx, mode, version: ConnVersion::V1, version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username: None });
             }
             inner.netlinks.insert(slot, link);
         }
@@ -3217,7 +3217,7 @@ mod e2e {
             for (id, mode) in [(bs, ClientMode::Basestation), (link, ClientMode::Network)] {
                 let (tx, rx) = mpsc::unbounded_channel();
                 std::mem::forget(rx);
-                inner.clients.insert(id, Client { tx, mode, version: ConnVersion::V1, version_announced: false, remote_addr: None, connected_at_ms: 0, username: None });
+                inner.clients.insert(id, Client { tx, mode, version: ConnVersion::V1, version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username: None });
             }
             inner.netlinks.insert(slot, link);
         }
