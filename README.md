@@ -238,6 +238,7 @@ dashboard's `/healthz` (port 9003) answers on both, with the node's role.
 ## More documentation
 
 - [Software update](docs/Software-Update.md) -- `update.sh`, the update and restart buttons of the dashboard, update sources
+- [Reverse proxies](docs/Reverse-Proxy.md) -- show the real client addresses behind a proxy you trust (`[proxy].trusted_ips`)
 - [Dashboard users](docs/Dashboard-Users.md) -- admins, users and Viewer, per-page rights, own passwords, the way back in when locked out
 - [Coverage map](docs/Coverage.md) -- where radios were heard and how strongly, per station and cell, in dBFS or dBm
 - [Blocked apps](docs/Blocked-Apps.md) -- keep an app off the server by its User-Agent, every version, with a honeypot
@@ -270,3 +271,4 @@ favicon) are in [assets/logo/](assets/logo/).
 - Joaquin EA5GVK
 - Sebastian OE4SXM ([sebastianmadl](https://github.com/sebastianmadl)) -- the brew-server logo, late entry, carrier registry, handover and individual calls between Basestations, the Brew extensions, dashboard redesign, Routing page and talkgroup pools, login and accounts pages, logins that last 48 hours, ISSI and GSSI directory, group access and RX only (`group-access`), WAP pages for radios (`/brew/wap/`, with maps, own pictures, larger pictures for radios that take them, two looks, WML for old radios and forms on own pages, own pages with pictures, entries linked to ISSI groups, the weather where the radio is, also to switch Multi Network), Multi Network (bridges to other networks, visitors, `issi-check`, `mni`), Fleet Control (managing the Basestations from the server), the end of a group call on every station when its owner hangs up (`group-release`), automatic station set-up (`link-announce`), the report interval set by the server (`metrics-interval-v1`)
 - David Harcus MM7FDM
+- Christoph DG0TM ([dg0tm](https://github.com/dg0tm)) -- client addresses behind trusted reverse proxies
