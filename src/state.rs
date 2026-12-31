@@ -181,6 +181,9 @@ pub struct Inner {
     /// same header (late entry, see `router::late_entry`). Entries whose call
     /// is gone are pruned whenever a GROUP_TX or a late entry touches this.
     pub group_tx_raw: HashMap<Uuid, Vec<u8>>,
+    /// Group -> its last over that ended, for the owner releasing the call in
+    /// the hang time after it (see `group_release`).
+    pub ended_overs: HashMap<u32, crate::group_release::EndedOver>,
     pub sds_routes: HashMap<Uuid, SdsRoute>,
     /// SDS named as a pre-coded status (`status-msg`), until their payload came.
     pub status_marks: HashMap<Uuid, crate::status_msg::Mark>,

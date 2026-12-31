@@ -127,6 +127,12 @@ pub const SERVICE_MS_MOVED: u8 = 0x19;
 /// updated or restarted (see `server_notice`).
 pub const SERVICE_SERVER_NOTICE: u8 = 0x30;
 
+/// `CLASS_SERVICE` type of the `group-release` extension (both directions):
+/// `{"uuid":"<last over>","issi":N}` when radio N, owner of a group call,
+/// released it with U-DISCONNECT (TS 100 392-2 V3.10.1 clause 14.5.2.3.1).
+/// See `group_release`.
+pub const SERVICE_GROUP_RELEASE: u8 = 0x31;
+
 /// `CLASS_SERVICE` type a Basestation sends when a radio left it, naming the
 /// category of cell reselection (`{"issi":N,"type":"announced_type_3"}`, see
 /// `roaming_log::Reselection`). Only sent to a server that offered the

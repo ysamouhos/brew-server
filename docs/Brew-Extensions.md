@@ -116,6 +116,7 @@ to a Basestation that named the capability in its last `SERVICE_BTS_INFO`
 | `0x2D` | `SERVICE_STATUS_MSG` | both directions; also Terminal app ↔ server (12l) | `status-msg` | `status-msg` |
 | `0x2E` | `SERVICE_STATUS_LIST` | server → Terminal app (12l) | `status-msg` | – |
 | `0x30` | `SERVICE_SERVER_NOTICE` | server → Basestation (12m) | `server-notice` | `server-notice` |
+| `0x31` | `SERVICE_GROUP_RELEASE` | Basestation → server → Basestation (12o) | `group-release` | receiver: `group-release` |
 
 `rssi-dbm` (12i) has no message type of its own: it adds fields to
 `SERVICE_RSSI` (`0x10`).
@@ -1530,6 +1531,48 @@ ignores its name and the two headers. Towards a server without it (TetraPack,
 Brandmeister, an older brew-server) nothing is announced and the station's
 links work as entered by hand. Terminals are not sent the headers.
 
+## 12o. Group call released by its owner (`group-release`)
+
+`CALL_GROUP_IDLE` ends one over. It does not say that the call is over: after
+it, every Basestation keeps the call for its own hang time. The radio that set
+a group call up is its owner (ETSI TS 100 392-2 V3.10.1 clause 14.5.2.7) and
+stays it when others talk. When its user ends the call the radio sends
+U-DISCONNECT (clause 14.5.2.3.1), and the network should tell the other radios
+with D-RELEASE (clause 14.5.2.3.3). This message carries that to the other
+Basestations.
+
+| | |
+|---|---|
+| Message type | `SERVICE_GROUP_RELEASE` = `0x31`, class `CLASS_SERVICE` (`0xF4`), NUL-terminated JSON |
+| JSON | `{"uuid":"<session of the last over>","issi":2320972}` |
+| `uuid` | Session UUID of the last over of the call, as in its `CALL_GROUP_TX` |
+| `issi` | The radio whose user ended the call |
+
+**Basestation → server**, only to a server that offers `group-release`, when
+the owner releases the call and nobody else holds the floor. If the owner was
+talking, `CALL_GROUP_IDLE` goes first. If somebody on another Basestation is
+talking, only the owner leaves, the call goes on and nothing is sent.
+
+**Server → Basestation**: this server passes the message to the other
+Basestations that took part in that over and named `group-release` in the
+`capabilities` of `SERVICE_BTS_INFO`. It takes it only from a Basestation of
+that over, and drops it when the group is in use again or a later over has
+ended since. For linked talkgroups and pools each
+Basestation gets the UUID it knows from its own `CALL_GROUP_TX`.
+
+**The receiving Basestation** plays voice it still holds, then sends
+D-RELEASE with disconnect cause "user requested disconnection". It ignores a
+UUID that is not the last over it had on the group, and a group on which
+somebody is talking.
+
+**Limits.** Terminal logins and linked networks are not told; for them the
+over ends with `CALL_GROUP_IDLE` as before. A radio that moved to another
+Basestation during the call is not known as its owner there.
+
+**Backward compatibility.** Without the extension on the server or on a
+Basestation, that Basestation ends the call after its hang time, as before.
+Unknown fields are ignored.
+
 ## 12c. Fleet Control (`fleet-control`)
 
 Not a Brew message type. A server that offers `fleet-control` lets
@@ -1602,6 +1645,8 @@ Server:
 - [ ] Optional: `emergency-clear` (12.4): offer it to Terminal logins, keep
       who accepted, send `SERVICE_EMERGENCY_CLEAR` only to those, end the
       ISSI's emergency calls with cause 14.
+- [ ] Optional: `group-release` (12o): keep the last over of each group with
+      its Basestations, pass `SERVICE_GROUP_RELEASE` to the capable ones.
 
 Terminal app:
 
@@ -1629,6 +1674,8 @@ Basestation:
       (5.1.1); take `SERVICE_CELL_DIRECTORY` to name and check neighbours.
 - [ ] Optional: take `SERVICE_GROUP_ACCESS` and refuse attachments, set-ups
       and requests to talk (section 12).
+- [ ] Optional: `group-release` (12o): report the owner's release, release the
+      call of the named over when it arrives.
 
 ## 14. Reference implementation
 
@@ -1636,6 +1683,7 @@ Basestation:
   `SERVICE_MS_CELL`, `SERVICE_CELL_DIRECTORY`), `src/handover.rs` (relay, `SERVICE_MS_MOVED`),
   `src/roaming_log.rs` (`SERVICE_MS_RESELECTION`), `src/call_restore.rs`,
   `src/group_access.rs` (`SERVICE_GROUP_ACCESS`),
+  `src/group_release.rs` (`SERVICE_GROUP_RELEASE`),
   `src/router.rs` (registration handling and late entry).
 - FlowStation: `crates/tetra-entities/src/net_brew/protocol.rs` (messages),
   `net_brew/worker.rs` (negotiation, cell directory, group access), `mm/mm_bs.rs` and

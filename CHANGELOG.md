@@ -2,6 +2,15 @@
 
 All notable changes to brew-server, newest first.
 
+Version 2.1.2 (Hanging up a group call reaches every station) changes:
+
+- **Group call ended by the user who started it (`group-release`):** when that
+  user hangs up, the server now passes it on and the other stations end the
+  call at once instead of after their hang time. If the group is in use again,
+  nothing is ended. Needs a FlowStation that knows `group-release` on both
+  sides; other stations, apps and linked networks work as before. Protocol in
+  docs/Brew-Extensions.md 12o. Tested on air with two stations.
+
 Version 2.1.1 (WAP: menu entries linked to ISSI groups) changes:
 
 - **ISSI groups for WAP entries:** *Only these* of a menu entry now keeps the

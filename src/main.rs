@@ -14,6 +14,7 @@ mod dashboard;
 mod dashboard_auth;
 mod dashboard_ui;
 mod group_access;
+mod group_release;
 mod issi_names;
 mod callsign_db;
 mod emergency;
