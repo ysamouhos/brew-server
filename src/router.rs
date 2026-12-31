@@ -207,6 +207,9 @@ pub async fn handle_packet(state: Arc<AppState>, source: ClientId, raw: Vec<u8>)
         BrewMessage::Service(svc) if svc.service_type == protocol::SERVICE_EMERGENCY_END => {
             crate::emergency::handle_end(&state, source, &svc.json_data).await;
         }
+        BrewMessage::Service(svc) if svc.service_type == protocol::SERVICE_GROUP_RELEASE => {
+            crate::group_release::handle(&state, source, &svc.json_data).await;
+        }
         BrewMessage::Service(svc) if svc.service_type == protocol::SERVICE_MS_NETWORK => {
             crate::visitors::handle_ms_network(&state, source, &svc.json_data).await;
         }
@@ -1205,6 +1208,7 @@ pub(crate) async fn end_call(state: &Arc<AppState>, source: ClientId, id: uuid::
     if !participant { inner.calls.insert(id, call); return; }
     if call.kind == CallKind::Group && call.owner != source { inner.calls.insert(id, call); return; }
     if call.kind == CallKind::Group && inner.group_floor.get(&call.destination) == Some(&id) { inner.group_floor.remove(&call.destination); }
+    crate::group_release::note_end(&mut inner, id, &call);
     crate::call_restore::forget(&mut inner, &id);
     // A copy of the call's setup still on its way over another peer link must
     // not bring it back as a zombie that holds the group floor.
@@ -1225,6 +1229,7 @@ pub(crate) async fn end_call(state: &Arc<AppState>, source: ClientId, id: uuid::
         for leg in crate::pools::on_call_end(state, id, call.destination).await {
             let release = protocol::build_call_cause(CALL_GROUP_IDLE, &leg, 0);
             Box::pin(end_call(state, crate::pools::POOL_OWNER, leg, release)).await;
+            crate::group_release::note_leg(&mut *state.inner.write().await, leg, id);
         }
     }
 
