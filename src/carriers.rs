@@ -847,7 +847,7 @@ mod tests {
         let (tx, rx) = mpsc::unbounded_channel();
         std::mem::forget(rx);
         let id = Uuid::new_v4();
-        state.inner.write().await.clients.insert(id, Client { tx, mode, version: ConnVersion::V0, version_announced: false, remote_addr: None, connected_at_ms: 0, username: None });
+        state.inner.write().await.clients.insert(id, Client { tx, mode, version: ConnVersion::V0, version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username: None });
         id
     }
 
@@ -1008,7 +1008,7 @@ mod tests {
     async fn connect_named(state: &AppState, login: &str) -> (ClientId, mpsc::UnboundedReceiver<Vec<u8>>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let id = Uuid::new_v4();
-        state.inner.write().await.clients.insert(id, Client { tx, mode: ClientMode::Basestation, version: ConnVersion::V0, version_announced: false, remote_addr: None, connected_at_ms: 0, username: Some(login.into()) });
+        state.inner.write().await.clients.insert(id, Client { tx, mode: ClientMode::Basestation, version: ConnVersion::V0, version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username: Some(login.into()) });
         (id, rx)
     }
 

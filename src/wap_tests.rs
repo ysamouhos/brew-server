@@ -25,7 +25,7 @@ async fn network_at(file: std::path::PathBuf) -> Arc<AppState> {
         let mut inner = state.inner.write().await;
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         std::mem::forget(rx);
-        inner.clients.insert(id, Client { tx, mode: ClientMode::Basestation, version: Default::default(), version_announced: true, remote_addr: None, connected_at_ms: 0, username: Some("100001".into()) });
+        inner.clients.insert(id, Client { tx, mode: ClientMode::Basestation, version: Default::default(), version_announced: true, remote_addr: None, client_ip: None, connected_at_ms: 0, username: Some("100001".into()) });
         for (issi, g) in [(ME, 1), (FRIEND, 91)] {
             inner.subscribers.insert(issi, Subscriber { client_id: id, groups: [g].into(), mode: ClientMode::Basestation, route: Default::default() });
         }
@@ -196,7 +196,7 @@ async fn bridges_are_neither_stations_nor_radios() {
         for (id, mode, login, issi) in [(link, ClientMode::Basestation, "123100", 2358203), (own_net, ClientMode::Network, "Tetra", 9001000), (app, ClientMode::Terminal, "2320100", 2320100)] {
             let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
             std::mem::forget(rx);
-            inner.clients.insert(id, Client { tx, mode, version: Default::default(), version_announced: true, remote_addr: None, connected_at_ms: 0, username: Some(login.into()) });
+            inner.clients.insert(id, Client { tx, mode, version: Default::default(), version_announced: true, remote_addr: None, client_ip: None, connected_at_ms: 0, username: Some(login.into()) });
             inner.subscribers.insert(issi, Subscriber { client_id: id, groups: [1].into(), mode, route: Default::default() });
         }
     }

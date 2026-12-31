@@ -1472,7 +1472,7 @@ pub async fn bts_locations_snapshot(
         out.push(BtsLocation {
             id: username.clone(), username: username.clone(), name: loc.name.clone(),
             lat: loc.lat, lon: loc.lon,
-            ip: live.and_then(|c| c.remote_addr).map(|a| a.ip().to_string()),
+            ip: live.and_then(|c| c.client_ip.or_else(|| c.remote_addr.map(|a| a.ip()))).map(|ip| ip.to_string()),
             connected: live.is_some(), source: "config", origin: None,
             // A login connected in Terminal mode (app, console) gets the terminal marker unless one is set.
             icon: live.filter(|c| c.mode == crate::state::ClientMode::Terminal).map(|_| "terminal".to_owned()), alarm: None, standby: false, groups: Vec::new(),
@@ -1579,7 +1579,7 @@ pub async fn connections_snapshot(State(state): State<Arc<AppState>>) -> Json<se
                 "mode": c.mode.as_str(),
                 "version": c.version.as_u8(),
                 "agent": inner.client_agents.get(id),
-                "remote_addr": c.remote_addr.map(|a| a.to_string()),
+                "remote_addr": c.display_remote_addr(),
                 "connected_at_ms": c.connected_at_ms,
                 "registered_issis": issi_count,
                 "cells": cells,
@@ -1594,7 +1594,7 @@ pub async fn connections_snapshot(State(state): State<Arc<AppState>>) -> Json<se
                     "mode": s.mode.as_str(),
                     "basestation_id": s.client_id.to_string(),
                     "basestation_name": station(s.client_id),
-                    "basestation_addr": basestation.and_then(|c| c.remote_addr).map(|a| a.to_string()),
+                    "basestation_addr": basestation.and_then(|c| c.display_remote_addr()),
                     // The cell the station reported the radio on (`SERVICE_MS_CELL`).
                     "cell": ms_cell_json(&inner, *issi, s.client_id),
                     "groups": s.groups.iter().copied().collect::<Vec<_>>(),
@@ -1619,7 +1619,7 @@ pub async fn connections_snapshot(State(state): State<Arc<AppState>>) -> Json<se
             "location_area": cell.location_area,
             "capabilities": capabilities,
             "basestation_id": id.to_string(),
-            "remote_addr": client.and_then(|c| c.remote_addr).map(|a| a.to_string()),
+            "remote_addr": client.and_then(|c| c.display_remote_addr()),
             "connected_at_ms": client.map(|c| c.connected_at_ms),
             "registered_issis": issis,
             "duplicate": inner.carriers.is_duplicate(&cell.key),
@@ -2549,7 +2549,7 @@ mod tests {
         for (id, user) in [(bs1, "1000001"), (bs2, "1000002")] {
             state.inner.write().await.clients.insert(id, crate::state::Client {
                 tx: tx.clone(), mode: crate::state::ClientMode::Basestation, version: ConnVersion::V0,
-                version_announced: false, remote_addr: None, connected_at_ms: 0, username: Some(user.into()),
+                version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username: Some(user.into()),
             });
         }
         let packet = |p: Vec<u8>, from| crate::router::handle_packet(state.clone(), from, p);
@@ -2611,7 +2611,7 @@ mod tests {
         for (n, id) in bs.iter().enumerate() {
             state.inner.write().await.clients.insert(*id, crate::state::Client {
                 tx: tx.clone(), mode: crate::state::ClientMode::Basestation, version: ConnVersion::V0,
-                version_announced: false, remote_addr: None, connected_at_ms: 0, username: Some(format!("{}", 1000001 + n)),
+                version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username: Some(format!("{}", 1000001 + n)),
             });
         }
         let packet = |p: Vec<u8>, from| crate::router::handle_packet(state.clone(), from, p);
@@ -2651,7 +2651,7 @@ mod tests {
         for (id, user) in [(bs, "2320997"), (other, "2320998")] {
             state.inner.write().await.clients.insert(id, crate::state::Client {
                 tx: tx.clone(), mode: crate::state::ClientMode::Basestation, version: ConnVersion::V0,
-                version_announced: false, remote_addr: None, connected_at_ms: 0, username: Some(user.into()),
+                version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username: Some(user.into()),
             });
         }
         let packet = |p: Vec<u8>, from| crate::router::handle_packet(state.clone(), from, p);
@@ -2806,7 +2806,7 @@ mod tests {
             for id in [bs1, bs2, bs3] {
                 let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
                 let username = (id == bs1).then(|| "2320997".to_string());
-                inner.clients.insert(id, Client { tx, mode: ClientMode::Basestation, version: crate::protocol::ConnVersion::V0, version_announced: false, remote_addr: None, connected_at_ms: 0, username });
+                inner.clients.insert(id, Client { tx, mode: ClientMode::Basestation, version: crate::protocol::ConnVersion::V0, version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username });
             }
             inner.carriers.announce(bs1, BtsInfo { cells: vec![cell(1528), Cell { cell: 3, ..cell(1532) }], capabilities: vec![] });
             inner.carriers.announce(bs2, BtsInfo { cells: vec![cell(1530)], capabilities: vec!["handover-v1".into()] });
@@ -2851,7 +2851,7 @@ mod tests {
             let mut inner = state.inner.write().await;
             for (id, login) in [(bs1, "1000001"), (bs2, "1000002")] {
                 let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-                inner.clients.insert(id, Client { tx, mode: ClientMode::Basestation, version: crate::protocol::ConnVersion::V0, version_announced: false, remote_addr: None, connected_at_ms: 0, username: Some(login.into()) });
+                inner.clients.insert(id, Client { tx, mode: ClientMode::Basestation, version: crate::protocol::ConnVersion::V0, version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username: Some(login.into()) });
                 inner.carriers.set_login(id, login);
             }
             // Without an LA a neighbour is in the reporting cell's LA (2), so the second entry is
@@ -2924,7 +2924,7 @@ mod tests {
         for login in ["2320100", "2320101"] {
             let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
             state.inner.write().await.clients.insert(uuid::Uuid::new_v4(), crate::state::Client { tx, mode: crate::state::ClientMode::Terminal,
-                version: crate::protocol::ConnVersion::V0, version_announced: false, remote_addr: None, connected_at_ms: 0, username: Some(login.into()) });
+                version: crate::protocol::ConnVersion::V0, version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username: Some(login.into()) });
         }
         {
             let hello = crate::fleet::Hello { protocol: 1, version: "v0.5.20".into(), brew_login: Some("1000001".into()), mcc: 232, mnc: 20, fleet_control: true,
@@ -2980,7 +2980,7 @@ mod tests {
             let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
             let id = uuid::Uuid::new_v4();
             state.inner.write().await.clients.insert(id, crate::state::Client { tx, mode: crate::state::ClientMode::Basestation,
-                version: crate::protocol::ConnVersion::V0, version_announced: false, remote_addr: None, connected_at_ms: 0, username: Some(login.into()) });
+                version: crate::protocol::ConnVersion::V0, version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username: Some(login.into()) });
             ids.push(id);
         }
         {
@@ -3234,7 +3234,7 @@ mod tests {
                 let id = uuid::Uuid::new_v4();
                 let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
                 inner.clients.insert(id, Client { tx, mode: ClientMode::Basestation, version: crate::protocol::ConnVersion::V0, version_announced: false,
-                    remote_addr: Some(format!("198.51.100.{}:40000", 10 + s).parse().unwrap()), connected_at_ms: 0, username: Some(format!("{}", 1_000_001 + s as u32)) });
+                    remote_addr: Some(format!("198.51.100.{}:40000", 10 + s).parse().unwrap()), client_ip: None, connected_at_ms: 0, username: Some(format!("{}", 1_000_001 + s as u32)) });
                 for _ in 0..if s < 5 { 3 } else { 2 } {
                     inner.subscribers.insert(issi, Subscriber { client_id: id, groups: std::collections::HashSet::new(), mode: ClientMode::Basestation, route: Default::default() });
                     issi += 1;

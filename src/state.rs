@@ -61,6 +61,9 @@ pub struct Client {
     /// virtual clients the SIP bridge registers (see `sip::bridge`), which
     /// have no real socket.
     pub remote_addr: Option<std::net::SocketAddr>,
+    /// Client IP reported by a trusted reverse proxy, when it differs from
+    /// the socket peer IP. `remote_addr` always remains the actual socket peer.
+    pub client_ip: Option<std::net::IpAddr>,
     /// When this connection was accepted, for the dashboard's live
     /// connections page.
     pub connected_at_ms: u64,
@@ -72,6 +75,14 @@ pub struct Client {
 }
 
 impl Client {
+    /// Address shown in the dashboard: the trusted proxy's client IP when
+    /// available, otherwise the actual socket peer address.
+    pub fn display_remote_addr(&self) -> Option<String> {
+        self.client_ip
+            .map(|ip| ip.to_string())
+            .or_else(|| self.remote_addr.map(|addr| addr.to_string()))
+    }
+
     /// The layout CALL_GROUP_TX and CALL_SETUP_REQUEST are forwarded to this
     /// connection in (see `protocol::adapt_to_version`). Only a connection
     /// that announced v0 has the v1 mnemonic stripped; one that announced no
@@ -311,7 +322,7 @@ mod basestation_count_tests {
 
     fn client(mode: ClientMode) -> Client {
         let (tx, _rx) = mpsc::unbounded_channel();
-        Client { tx, mode, version: ConnVersion::default(), version_announced: false, remote_addr: None, connected_at_ms: 0, username: None }
+        Client { tx, mode, version: ConnVersion::default(), version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username: None }
     }
 
     #[test]

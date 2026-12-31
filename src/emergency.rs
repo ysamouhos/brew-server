@@ -525,7 +525,7 @@ mod tests {
         let console = uuid::Uuid::new_v4();
         {
             let mut inner = state.inner.write().await;
-            inner.clients.insert(console, Client { tx, mode: ClientMode::Basestation, version: crate::protocol::ConnVersion::V0, version_announced: true, remote_addr: None, connected_at_ms: 0, username: None });
+            inner.clients.insert(console, Client { tx, mode: ClientMode::Basestation, version: crate::protocol::ConnVersion::V0, version_announced: true, remote_addr: None, client_ip: None, connected_at_ms: 0, username: None });
             inner.consoles.insert(console);
         }
         let mut st = PushState::default();
@@ -569,7 +569,7 @@ mod tests {
     async fn client(state: &Arc<AppState>, mode: ClientMode) -> (crate::state::ClientId, mpsc::UnboundedReceiver<Vec<u8>>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let id = uuid::Uuid::new_v4();
-        state.inner.write().await.clients.insert(id, Client { tx, mode, version: crate::protocol::ConnVersion::V1, version_announced: true, remote_addr: None, connected_at_ms: 0, username: None });
+        state.inner.write().await.clients.insert(id, Client { tx, mode, version: crate::protocol::ConnVersion::V1, version_announced: true, remote_addr: None, client_ip: None, connected_at_ms: 0, username: None });
         (id, rx)
     }
 

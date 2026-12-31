@@ -15,6 +15,13 @@ max_call_duration_seconds = 14400
 # was lost. Shared by Brew and SIP calls. 0 disables it.
 call_inactivity_timeout_seconds = 60
 
+# Optional, explicit trust list for reverse proxies. Only these exact socket
+# peer IPs may supply X-Real-IP for Brew, telemetry and control connections.
+# The proxy must overwrite the header with the client address it observed.
+# Without this list (the default), all X-Real-IP headers are ignored.
+# [proxy]
+# trusted_ips = ["127.0.0.1", "::1"]
+
 [tls]
 enabled = true
 cert_path = "/etc/ssl/brew/server.crt"

@@ -110,7 +110,7 @@ mod tests {
         let (tx, rx) = mpsc::unbounded_channel();
         let id = uuid::Uuid::new_v4();
         let mut inner = state.inner.write().await;
-        inner.clients.insert(id, Client { tx, mode: ClientMode::Basestation, version: protocol::ConnVersion::V0, version_announced: true, remote_addr: None, connected_at_ms: 0, username: Some(user.into()) });
+        inner.clients.insert(id, Client { tx, mode: ClientMode::Basestation, version: protocol::ConnVersion::V0, version_announced: true, remote_addr: None, client_ip: None, connected_at_ms: 0, username: Some(user.into()) });
         if console { inner.consoles.insert(id); }
         (id, rx)
     }

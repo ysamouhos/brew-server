@@ -538,7 +538,7 @@ mod tests {
             let mut inner = state.inner.write().await;
             let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
             let id = uuid::Uuid::new_v4();
-            inner.clients.insert(id, Client { tx, mode: ClientMode::Basestation, version: ConnVersion::V0, version_announced: false, remote_addr: None, connected_at_ms: 0, username: Some("1000001".into()) });
+            inner.clients.insert(id, Client { tx, mode: ClientMode::Basestation, version: ConnVersion::V0, version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username: Some("1000001".into()) });
             inner.subscribers.insert(2320973, crate::state::Subscriber { client_id: id, groups: Default::default(), mode: ClientMode::Basestation, route: Default::default() });
         }
         let snap = |s: Arc<AppState>| async move {
@@ -626,7 +626,7 @@ mod tests {
         let bs = uuid::Uuid::new_v4();
         {
             let mut inner = state.inner.write().await;
-            inner.clients.insert(bs, Client { tx, mode: ClientMode::Basestation, version: ConnVersion::V0, version_announced: false, remote_addr: None, connected_at_ms: 0, username: Some("1000001".into()) });
+            inner.clients.insert(bs, Client { tx, mode: ClientMode::Basestation, version: ConnVersion::V0, version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username: Some("1000001".into()) });
             inner.subscribers.insert(2320972, crate::state::Subscriber { client_id: bs, groups: Default::default(), mode: ClientMode::Basestation, route: Default::default() });
         }
         let snap = |s: Arc<AppState>| async move { api_snapshot(axum::extract::State(s), axum::http::HeaderMap::new()).await.0 };
@@ -651,7 +651,7 @@ mod tests {
         let mut login = |mode: ClientMode, user: &str| {
             let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
             let id = uuid::Uuid::new_v4();
-            inner.clients.insert(id, Client { tx, mode, version: ConnVersion::V0, version_announced: false, remote_addr: None, connected_at_ms: 0, username: Some(user.into()) });
+            inner.clients.insert(id, Client { tx, mode, version: ConnVersion::V0, version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username: Some(user.into()) });
             id
         };
         let (bs, app, bridge) = (login(ClientMode::Basestation, "1000001"), login(ClientMode::Terminal, "2320100"), login(ClientMode::Terminal, "9100232"));
@@ -690,7 +690,7 @@ mod tests {
             let mut inner = state.inner.write().await;
             let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
             let bs = uuid::Uuid::new_v4();
-            inner.clients.insert(bs, crate::state::Client { tx, mode: ClientMode::Basestation, version: crate::protocol::ConnVersion::V0, version_announced: false, remote_addr: None, connected_at_ms: 0, username: Some("1000001".into()) });
+            inner.clients.insert(bs, crate::state::Client { tx, mode: ClientMode::Basestation, version: crate::protocol::ConnVersion::V0, version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username: Some("1000001".into()) });
             inner.subscribers.insert(2320972, crate::state::Subscriber { client_id: bs, groups: [262, 91].into_iter().collect(), mode: ClientMode::Basestation, route: Default::default() });
             inner.subscribers.insert(2320973, crate::state::Subscriber { client_id: bs, groups: Default::default(), mode: ClientMode::Basestation, route: Default::default() });
         }

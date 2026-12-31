@@ -27,6 +27,9 @@ pub struct Config {
     pub call_inactivity_timeout_seconds: u64,
     pub auth: AuthConfig,
     pub tls: TlsConfig,
+    /// Reverse proxies allowed to supply `X-Real-IP` for Brew, telemetry and
+    /// control connections. Empty by default: forwarded client IPs are ignored.
+    pub proxy: ProxyConfig,
     pub telemetry: TelemetryConfig,
     pub control: ControlConfig,
     pub dashboard: DashboardConfig,
@@ -1138,6 +1141,15 @@ pub struct AuthConfig {
     pub session_ttl_seconds: u64,
 }
 
+/// Explicit trust list for reverse proxies that set `X-Real-IP`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ProxyConfig {
+    /// Exact socket-peer IPs allowed to supply `X-Real-IP`. CIDR ranges are
+    /// intentionally not accepted; list each proxy address explicitly.
+    pub trusted_ips: Vec<IpAddr>,
+}
+
 impl Default for AuthConfig {
     fn default() -> Self {
         Self {
@@ -1585,6 +1597,7 @@ impl Default for Config {
             call_inactivity_timeout_seconds: 60,
             auth: AuthConfig::default(),
             tls: TlsConfig::default(),
+            proxy: ProxyConfig::default(),
             telemetry: TelemetryConfig::default(),
             control: ControlConfig::default(),
             dashboard: DashboardConfig::default(),
@@ -1844,6 +1857,19 @@ mod roaming_config_tests {
     use super::*;
 
     fn parse(toml_src: &str) -> std::result::Result<Config, toml::de::Error> { toml::from_str(toml_src) }
+
+    #[test]
+    fn proxy_forwarded_addresses_are_opt_in_and_exact_ips() {
+        assert!(parse("").unwrap().proxy.trusted_ips.is_empty());
+        let cfg = parse("[proxy]\ntrusted_ips = [\"127.0.0.1\", \"::1\"]\n").unwrap();
+        assert_eq!(
+            cfg.proxy.trusted_ips,
+            vec![
+                "127.0.0.1".parse::<IpAddr>().unwrap(),
+                "::1".parse::<IpAddr>().unwrap(),
+            ],
+        );
+    }
 
     #[test]
     fn server_name_is_a_dashboard_setting() {
