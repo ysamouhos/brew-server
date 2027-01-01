@@ -11,6 +11,8 @@ Version 2.1.4 (Reverse proxy in the dashboard) changes:
   and keeps the list (`[proxy].enabled`, on when not set).
 - **New right for dashboard users:** *IP addresses of stations and apps* shows
   the addresses to a user who is not an admin.
+- **Stations & Cells → Network links:** the name of the network from Multi
+  Network is shown under the login.
 - A listed IPv4 proxy is also recognised when the server listens on `[::]`.
 
 Version 2.1.3 (Real client addresses behind a reverse proxy) changes:

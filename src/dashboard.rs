@@ -1559,12 +1559,15 @@ pub async fn ms_rssi_readings(state: &AppState) -> std::collections::HashMap<u32
 }
 
 pub async fn connections_snapshot(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let slots = crate::netlink::slots(&state);
     let (brew_clients, mobile_stations, cells, duplicate_carriers, handovers_pending, roaming_log) = {
         let inner = state.inner.read().await;
         let station = |id: crate::state::ClientId| {
             crate::carriers::station_name(id, inner.clients.get(&id).and_then(|c| c.username.as_deref()))
         };
         let issi_count = |id: crate::state::ClientId| inner.subscribers.values().filter(|s| s.client_id == id).count();
+        // The network an outgoing link belongs to (Multi Network), by its connection.
+        let network = |id: &crate::state::ClientId| slots.iter().find(|(_, slot)| inner.netlinks.get(slot) == Some(id)).map(|(name, _)| name.clone());
         let brew_clients: Vec<_> = inner.clients.iter().map(|(id, c)| {
             let issi_count = issi_count(*id);
             let info = inner.carriers.info(*id);
@@ -1581,6 +1584,7 @@ pub async fn connections_snapshot(State(state): State<Arc<AppState>>) -> Json<se
             serde_json::json!({
                 "id": id.to_string(),
                 "station": station(*id),
+                "network": network(id),
                 "mode": c.mode.as_str(),
                 "version": c.version.as_u8(),
                 "agent": inner.client_agents.get(id),

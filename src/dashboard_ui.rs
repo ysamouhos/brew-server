@@ -1272,7 +1272,7 @@ R.stations=()=>{
   ${term.map(b=>`<tr><td><b>${esc(b.station)}</b>${infoOf(b.station)?`<span class="sub">${esc(infoOf(b.station))}</span>`:''}${b.n>1?`<span class="sub">${b.n} connections</span>`:''}</td><td>${kindCell(b.station,b.mode)}</td><td>${[...new Set(b.agents)].map(software).join('<br>')}<span class="sub">Brew v${[...new Set(b.versions)].join(', v')}</span></td><td class="m">${[...new Set(b.addrs)].map(esc).join('<br>')||'—'}</td><td>${ago(b.connected_at_ms)}</td><td class="num">${b.registered_issis}</td></tr>`).join('')||'<tr><td colspan="6" class="mut">No terminals or bridges connected</td></tr>'}
   </tbody></table></div></div>
   ${netl.length?`<div class="card"><div class="ch"><h2>Network links</h2><span class="cnt">${netl.length}</span></div><div class="tw"><table><thead><tr><th>Login</th><th>Software</th><th>Remote address</th><th>Connected</th><th>Radios</th></tr></thead><tbody>
-  ${netl.map(b=>`<tr><td><b>${esc(b.station)}</b>${infoOf(b.station)?`<span class="sub">${esc(infoOf(b.station))}</span>`:''}${b.n>1?`<span class="sub">${b.n} connections</span>`:''}</td><td>${[...new Set(b.agents)].map(software).join('<br>')}<span class="sub">Brew v${[...new Set(b.versions)].join(', v')}</span></td><td class="m">${[...new Set(b.addrs)].map(esc).join('<br>')||'—'}</td><td>${ago(b.connected_at_ms)}</td><td class="num">${b.registered_issis}</td></tr>`).join('')||'<tr><td colspan="5" class="mut">—</td></tr>'}
+  ${netl.map(b=>`<tr><td><b>${esc(b.station)}</b>${b.network||infoOf(b.station)?`<span class="sub">${esc(b.network||infoOf(b.station))}</span>`:''}${b.n>1?`<span class="sub">${b.n} connections</span>`:''}</td><td>${[...new Set(b.agents)].map(software).join('<br>')}<span class="sub">Brew v${[...new Set(b.versions)].join(', v')}</span></td><td class="m">${[...new Set(b.addrs)].map(esc).join('<br>')||'—'}</td><td>${ago(b.connected_at_ms)}</td><td class="num">${b.registered_issis}</td></tr>`).join('')||'<tr><td colspan="5" class="mut">—</td></tr>'}
   </tbody></table></div></div>`:''}
   <div class="card"><div class="ch"><h2>Cells</h2><span class="cnt">${cells.length}</span>${helpBtn('cells')}</div><div class="tw"><table><thead><tr><th>Cell (global ID)</th><th>Status</th><th>Carrier</th><th>Downlink</th><th>LA</th><th>MCC / MNC</th><th>Neighbours</th><th>Radios</th></tr></thead><tbody>
   ${cells.map(x=>{const key='c'+x.name;const open=UI.open[key];const offc=x.online===false;
@@ -2166,8 +2166,8 @@ async function ctl(id,s,cmd){const body=typeof cmd==='string'?{action:cmd}:cmd;s
 
 // One row per login and mode: a station with several Brew connections (one per cell or network) is listed once.
 function connGroups(list){const m=new Map();
-  for(const b of list||[]){const k=b.mode+'|'+b.station;let g=m.get(k);
-    if(!g){g={station:b.station,mode:b.mode,n:0,agents:[],versions:[],addrs:[],connected_at_ms:b.connected_at_ms,registered_issis:0,cells:[]};m.set(k,g);}
+  for(const b of list||[]){const k=b.mode+'|'+b.station+'|'+(b.network||'');let g=m.get(k);
+    if(!g){g={station:b.station,network:b.network||'',mode:b.mode,n:0,agents:[],versions:[],addrs:[],connected_at_ms:b.connected_at_ms,registered_issis:0,cells:[]};m.set(k,g);}
     g.n++;g.agents.push(b.agent);g.versions.push(b.version);if(b.remote_addr)g.addrs.push(b.remote_addr);
     g.connected_at_ms=Math.min(g.connected_at_ms,b.connected_at_ms);g.registered_issis+=b.registered_issis;
     for(const x of b.cells||[])if(!g.cells.some(y=>y.name===x.name))g.cells.push(x);}
@@ -4404,6 +4404,7 @@ mod tests {
         assert!(PAGE_HTML.contains("Apps and other terminals (Terminal mode) have no cells"), "cells help");
         assert!(PAGE_HTML.contains("a station without it is counted as a station, its cells are unknown"));
         assert!(PAGE_HTML.contains("bs.map(b=>") && PAGE_HTML.contains("term.map(b=>") && PAGE_HTML.contains("function connGroups("), "one row per station, not per connection");
+        assert!(PAGE_HTML.contains("b.network||infoOf(b.station)") && PAGE_HTML.contains("+'|'+(b.network||'')"), "a network link shows the name of its network, one row per network");
         let st = PAGE_HTML.find("<h2>Stations</h2><span class=\"cnt\">${bs.length}").expect("stations card");
         let te = PAGE_HTML.find("<h2>Terminals &amp; bridges</h2><span class=\"cnt\">${term.length}").expect("terminals card");
         let ce = PAGE_HTML[te..].find("<h2>Cells</h2>").expect("cells card after terminals");
