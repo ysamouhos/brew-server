@@ -602,7 +602,8 @@ lon = 23.7640
 # [wap]
 # enabled = true
 # title = "Brew-Server"          # first line of the menu
-# language = "en"                # of the pages: en or de; a radio can choose the other one
+# language = "en"                # of the pages: en or de
+# language_choice = true         # a radio can choose the other one at the end of the menu
 # timezone = "Europe/Vienna"     # of the times on them; without it UTC
 # map = true                     # map below a place, loaded from OpenStreetMap
 # map_look = "grey"              # black-white, grey, colours-4 or colours-8; more colours load longer

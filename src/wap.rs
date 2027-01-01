@@ -73,6 +73,8 @@ pub struct WapConfig {
     pub enabled: bool,
     pub title: String,
     pub language: Language,
+    /// A radio can choose the other language at the end of the menu. Off: no such link, every radio gets `language`.
+    pub language_choice: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub timezone: String,
     pub map: bool,
@@ -220,6 +222,7 @@ impl Default for WapConfig {
             enabled: true,
             title: "Brew-Server".into(),
             language: Language::En,
+            language_choice: true,
             timezone: String::new(),
             map: true,
             map_look: Default::default(),
@@ -855,9 +858,10 @@ impl Lines<'_> {
 /// The page at `path` (below `/brew/wap`, without slashes around it) for `asker`; `base` is the address of the menu.
 pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &str, asker: &Asker) -> Response {
     let (asked, path) = Language::split(path);
+    let asked = asked.filter(|_| cfg.language_choice);
     let known = asker.issis.first().copied();
     if let (Some(l), Some(issi), "", false) = (asked, known, path, asker.preview) { state.wap_languages.choose(issi, l); }
-    let own = asked.or_else(|| state.wap_languages.of(known?).filter(|_| !asker.preview));
+    let own = asked.or_else(|| state.wap_languages.of(known?).filter(|_| cfg.language_choice && !asker.preview));
     let language = own.unwrap_or(cfg.language);
     let with_language = own.map(|l| format!("{base}/{}", l.part()));
     let all = base;
@@ -892,9 +896,11 @@ pub async fn render(state: &Arc<AppState>, cfg: &WapConfig, base: &str, path: &s
             let _ = write!(out, "<a href=\"{}\">{}</a>{}{}<br>", esc(&to), esc(i.name(language)), if more.is_empty() { "" } else { " " }, esc(&more));
             rows.push(Row::Entry { to, name: i.name(language).into(), more, on: None });
         }
-        let other = language.other();
-        let _ = write!(out, "<a href=\"{all}/{}\">{}</a><br>", other.part(), other.name());
-        rows.push(Row::Entry { to: format!("{all}/{}", other.part()), name: other.name().into(), more: String::new(), on: None });
+        if cfg.language_choice {
+            let other = language.other();
+            let _ = write!(out, "<a href=\"{all}/{}\">{}</a><br>", other.part(), other.name());
+            rows.push(Row::Entry { to: format!("{all}/{}", other.part()), name: other.name().into(), more: String::new(), on: None });
+        }
         rows.push(Row::Start(base.to_owned(), t.back.into()));
         return match dress.page(&rows) {
             Some((style, body)) => ready(&cfg.title, &style, &body),
