@@ -34,15 +34,17 @@ use std::{
 /// seeing it; logged-in users only). `server_update` is "Server update &
 /// restart": updating and restarting this server from the dashboard
 /// (logged-in users only).
+/// `addresses` shows the network addresses of stations and apps (behind a
+/// trusted proxy the real ones; logged-in users only).
 pub const PAGES: &[&str] = &[
     "overview", "calls", "sds", "radios", "issis", "map", "stations", "routing", "roaming", "telemetry",
     "accounts", "sip", "sipcfg", "sms", "tsds", "ha", "fleet", "fleet_manage", "radioctl", "radioctl_manage",
-    "server_update",
+    "server_update", "addresses",
 ];
 
 /// Pages that are never given without asking: Accounts, Fleet Control,
 /// DGNA & Radio actions and Server update & restart.
-const NOT_DEFAULT: &[&str] = &["accounts", "fleet", "fleet_manage", "radioctl", "radioctl_manage", "server_update"];
+const NOT_DEFAULT: &[&str] = &["accounts", "fleet", "fleet_manage", "radioctl", "radioctl_manage", "server_update", "addresses"];
 
 /// What Viewer and users taken over from the config see: every page that
 /// used to be open to anyone who is not an admin.
@@ -150,6 +152,11 @@ impl Access {
     /// "Server update & restart": admins, and users with that right (never Viewer).
     pub fn manages_server(&self) -> bool {
         self.admin || (self.user.is_some() && self.pages.contains("server_update"))
+    }
+
+    /// Network addresses of stations and apps: admins, and users with that right (never Viewer).
+    pub fn sees_addresses(&self) -> bool {
+        self.admin || (self.user.is_some() && self.pages.contains("addresses"))
     }
 }
 
@@ -350,6 +357,7 @@ impl DashUsers {
         next.viewer.remove("fleet_manage");
         next.viewer.remove("radioctl_manage");
         next.viewer.remove("server_update");
+        next.viewer.remove("addresses");
         self.save(&mut next)?;
         *d = next;
         tracing::warn!(pages = ?d.viewer, "dashboard viewer pages changed");

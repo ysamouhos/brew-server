@@ -440,6 +440,8 @@ pub struct AppState {
     /// Languages chosen on the radios.
     pub wap_languages: crate::wap::Languages,
     pub status: std::sync::Mutex<crate::status_msg::Book>,
+    /// `[proxy]` as it is right now (see `proxy`).
+    pub proxies: std::sync::Arc<crate::proxy::Proxies>,
     /// `[link_announce]` as it is right now (see `link_announce`).
     pub link_announce: std::sync::RwLock<crate::link_announce::LinkAnnounceConfig>,
     /// The last positions per radio for the map (`map_track`).
@@ -666,6 +668,7 @@ impl AppState {
         if let Ok(m) = self.map_cfg.read() { cfg.map = *m; }
         if let Ok(c) = self.coverage_cfg.read() { cfg.coverage = c.clone(); }
         cfg.parrot = self.parrot.config();
+        cfg.proxy = self.proxies.config();
         if let Ok(l) = self.link_announce.read() { cfg.link_announce = l.clone(); }
         if let Ok(e) = self.emergency_cfg.read() { cfg.emergency = *e; }
         if let Ok(s) = self.status_cfg.read() { cfg.status = s.clone(); }
@@ -754,6 +757,7 @@ impl AppState {
         let wap = config.wap.clone();
         let status = crate::status_msg::Book::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()));
         let link_announce = config.link_announce.clone();
+        let proxies = std::sync::Arc::new(crate::proxy::Proxies::new(config.proxy.clone()));
         let wap_languages = crate::wap::Languages::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()));
         let tracks = crate::map_track::Tracks::load((config.storage.enabled && !cfg!(test)).then_some(config.storage.path.as_path()), map_cfg.track_points as usize);
         let parrot = crate::parrot::Parrot::new(config.parrot);
@@ -803,6 +807,7 @@ impl AppState {
                 wap_languages,
                 status: std::sync::Mutex::new(status),
                 link_announce: std::sync::RwLock::new(link_announce),
+                proxies,
                 tracks: std::sync::Mutex::new(tracks),
                 parrot,
                 coverage: std::sync::Mutex::new(coverage),

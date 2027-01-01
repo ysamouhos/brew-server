@@ -27,6 +27,10 @@ things. Managed on **Server settings -> Dashboard users** (bottom of the page).
 - *Server update & restart* (logged-in users only): update and restart this
   server from the dashboard, see [Software-Update.md](Software-Update.md).
   Not ticked for anyone by default.
+- *IP addresses of stations and apps* (logged-in users only): shows the
+  network addresses on the pages the user sees, behind a trusted
+  [reverse proxy](Reverse-Proxy.md) the real ones. Not ticked for anyone by
+  default.
 - Pages a person may not see are left out of the menu.
 
 Saving and editing are for admins only. When someone who is not an admin
@@ -36,8 +40,9 @@ window opens with "For saving or editing please log in with an admin user."
 ## Station names and addresses
 
 Station logins (Brew account names) are shown to everyone who sees a page
-with stations. IP addresses and ports (stations, SIP peers, HA nodes) are
-shown to admins only; for everyone else the server leaves them out of its
+with stations. IP addresses and ports are shown to admins only, those of
+stations and apps also to users with the right *IP addresses of stations and
+apps*; for everyone else the server leaves them out of its
 answers.
 
 ## Passwords
