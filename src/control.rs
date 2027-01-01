@@ -412,7 +412,7 @@ pub async fn run(state: Arc<AppState>) -> anyhow::Result<()> {
         subprotocol: "bluestation-control-v1",
         users: state.logins.control.clone(),
         tls: state.config.control.tls.clone(),
-        trusted_proxy_ips: state.config.proxy.trusted_ips.clone(),
+        proxies: state.proxies.clone(),
         // Fleet Control and the DGNA reports are offered whenever the control channel runs.
         extensions: Some(CONTROL_EXTENSIONS),
     };

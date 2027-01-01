@@ -1272,7 +1272,7 @@ R.stations=()=>{
   ${term.map(b=>`<tr><td><b>${esc(b.station)}</b>${infoOf(b.station)?`<span class="sub">${esc(infoOf(b.station))}</span>`:''}${b.n>1?`<span class="sub">${b.n} connections</span>`:''}</td><td>${kindCell(b.station,b.mode)}</td><td>${[...new Set(b.agents)].map(software).join('<br>')}<span class="sub">Brew v${[...new Set(b.versions)].join(', v')}</span></td><td class="m">${[...new Set(b.addrs)].map(esc).join('<br>')||'—'}</td><td>${ago(b.connected_at_ms)}</td><td class="num">${b.registered_issis}</td></tr>`).join('')||'<tr><td colspan="6" class="mut">No terminals or bridges connected</td></tr>'}
   </tbody></table></div></div>
   ${netl.length?`<div class="card"><div class="ch"><h2>Network links</h2><span class="cnt">${netl.length}</span></div><div class="tw"><table><thead><tr><th>Login</th><th>Software</th><th>Remote address</th><th>Connected</th><th>Radios</th></tr></thead><tbody>
-  ${netl.map(b=>`<tr><td><b>${esc(b.station)}</b>${infoOf(b.station)?`<span class="sub">${esc(infoOf(b.station))}</span>`:''}${b.n>1?`<span class="sub">${b.n} connections</span>`:''}</td><td>${[...new Set(b.agents)].map(software).join('<br>')}<span class="sub">Brew v${[...new Set(b.versions)].join(', v')}</span></td><td class="m">${[...new Set(b.addrs)].map(esc).join('<br>')||'—'}</td><td>${ago(b.connected_at_ms)}</td><td class="num">${b.registered_issis}</td></tr>`).join('')||'<tr><td colspan="5" class="mut">—</td></tr>'}
+  ${netl.map(b=>`<tr><td><b>${esc(b.station)}</b>${b.network||infoOf(b.station)?`<span class="sub">${esc(b.network||infoOf(b.station))}</span>`:''}${b.n>1?`<span class="sub">${b.n} connections</span>`:''}</td><td>${[...new Set(b.agents)].map(software).join('<br>')}<span class="sub">Brew v${[...new Set(b.versions)].join(', v')}</span></td><td class="m">${[...new Set(b.addrs)].map(esc).join('<br>')||'—'}</td><td>${ago(b.connected_at_ms)}</td><td class="num">${b.registered_issis}</td></tr>`).join('')||'<tr><td colspan="5" class="mut">—</td></tr>'}
   </tbody></table></div></div>`:''}
   <div class="card"><div class="ch"><h2>Cells</h2><span class="cnt">${cells.length}</span>${helpBtn('cells')}</div><div class="tw"><table><thead><tr><th>Cell (global ID)</th><th>Status</th><th>Carrier</th><th>Downlink</th><th>LA</th><th>MCC / MNC</th><th>Neighbours</th><th>Radios</th></tr></thead><tbody>
   ${cells.map(x=>{const key='c'+x.name;const open=UI.open[key];const offc=x.online===false;
@@ -2166,8 +2166,8 @@ async function ctl(id,s,cmd){const body=typeof cmd==='string'?{action:cmd}:cmd;s
 
 // One row per login and mode: a station with several Brew connections (one per cell or network) is listed once.
 function connGroups(list){const m=new Map();
-  for(const b of list||[]){const k=b.mode+'|'+b.station;let g=m.get(k);
-    if(!g){g={station:b.station,mode:b.mode,n:0,agents:[],versions:[],addrs:[],connected_at_ms:b.connected_at_ms,registered_issis:0,cells:[]};m.set(k,g);}
+  for(const b of list||[]){const k=b.mode+'|'+b.station+'|'+(b.network||'');let g=m.get(k);
+    if(!g){g={station:b.station,network:b.network||'',mode:b.mode,n:0,agents:[],versions:[],addrs:[],connected_at_ms:b.connected_at_ms,registered_issis:0,cells:[]};m.set(k,g);}
     g.n++;g.agents.push(b.agent);g.versions.push(b.version);if(b.remote_addr)g.addrs.push(b.remote_addr);
     g.connected_at_ms=Math.min(g.connected_at_ms,b.connected_at_ms);g.registered_issis+=b.registered_issis;
     for(const x of b.cells||[])if(!g.cells.some(y=>y.name===x.name))g.cells.push(x);}
@@ -3146,7 +3146,7 @@ function loadPageData(p,first){
   if(p==='stm')set('stm','/api/status-messages');
   if(p==='wap'&&first&&D.who.admin){set('wap','/api/wap');t[t.length-1].then(()=>{if(D.wap)wpShow('');});}
   if(p==='ha'){set('ha','/api/ha');if(first&&D.who.admin)set('haCfg','/api/config/ha');}
-  if(p==='settings'&&first&&D.who.admin){set('dusers','/api/dashboard-users');set('apps','/api/config/blocked-apps');set('btsLocs','/api/bts-locations?config_only=1');set('mapSet','/api/map');set('parrot','/api/parrot');set('linkAnn','/api/link-announce');set('emgSet','/api/emergencies/settings');}
+  if(p==='settings'&&first&&D.who.admin){set('dusers','/api/dashboard-users');set('apps','/api/config/blocked-apps');set('btsLocs','/api/bts-locations?config_only=1');set('mapSet','/api/map');set('parrot','/api/parrot');set('linkAnn','/api/link-announce');set('proxy','/api/config/proxy');set('emgSet','/api/emergencies/settings');}
   if(t.length)Promise.all(t).then(()=>{if(UI.page===p)render(first);});
 }
 const adminOnly=what=>`<div class="card"><div class="empty">${what} is for admins. <button class="btn" onclick="openLogin(false)">Log in</button></div></div>`;
@@ -3727,6 +3727,7 @@ R.settings=()=>{
    ${emergencyCard()}
    ${updatesRepoCard()}
    ${linkAnnounceCard()}
+   ${proxyCard()}
    ${fleetCfgSettingsCard()}
    ${fleetMonSettingsCard()}
    ${usersCard()}`;
@@ -3969,6 +3970,36 @@ async function saveLinkAnn(){
   const one=k=>({enabled:$('la-'+k+'-on').getAttribute('aria-checked')==='true',host:v('la-'+k+'-host').trim(),port:Number(v('la-'+k+'-port'))||0});
   try{D.linkAnn=await postJ('/api/link-announce',{telemetry:one('tel'),control:one('ctl')});UI.laDraft=null;setMsg('la-msg','ok','Saved. Stations get it at their next Brew login.');render(true);}catch(e){setMsg('la-msg','err',e.message);}
 }
+// Server settings: reverse proxies that may report the client address in X-Real-IP ([proxy], live, admins only).
+// UI.pxIn: text typed but not added yet.
+function proxyCard(){
+  const p=D.proxy;if(!p)return '';
+  const list=p.trusted_ips,on=p.enabled&&list.length>0,prop=p.seen.filter(s=>!s.trusted&&s.with_header),seenOf=ip=>p.seen.find(s=>s.ip===ip);
+  const state=ip=>{const s=seenOf(ip);return !p.enabled?'<span class="chip i">Off</span><span class="sub">kept, not used</span>':!s?'<span class="chip i">Nothing yet</span><span class="sub">no connection since the server started</span>'
+    :s.with_header?`<span class="chip a">Works</span><span class="sub">reports client addresses, last connection ${ago(s.last_ms)} ago</span>`
+    :'<span class="chip w">No X-Real-IP</span><span class="sub">connects, but the proxy does not send the header</span>';};
+  const quiet=!list.length&&!prop.length?p.seen.filter(s=>!s.with_header):[];
+  return `<div class="card"><div class="ch"><h2>Reverse proxy</h2><span class="cnt">${list.length}</span>${helpBtn('proxy')}<span class="sp"></span><button class="tog" role="switch" aria-checked="${on}" aria-label="Use the client address from X-Real-IP" onclick="proxySwitch(this.getAttribute('aria-checked')!=='true')"></button></div>${helpNote('proxy','If stations and apps reach this server through a reverse proxy (nginx, Nginx Proxy Manager, Caddy, Traefik), the server sees only the address of the proxy. Add that address here, and the server takes the real client address from the <code>X-Real-IP</code> header the proxy sends. It then shows on Overview, Stations and Blocked apps and in the log, for Brew, telemetry and control connections.<br><b>The proxy must set the header itself</b> and overwrite what a client sends, in nginx: <code>proxy_set_header X-Real-IP $remote_addr;</code>. Only add proxies you run yourself: an address in this list can report any client address it likes. Exact addresses only, no ranges and no names. <b>Proposed</b> are only addresses of your own network that already send the header. Switched off or without an entry the header is ignored; the list is kept when you switch off. Applies to new connections at once, no restart (<code>[proxy]</code>).')}
+   <div class="svc">${on?'<span class="chip a">On</span> The real client address comes from these proxies.':'<span class="chip i">Off</span> The server shows the address each connection comes from.'}</div>
+   ${prop.map(s=>`<div class="svc" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1 1 220px;min-width:0"><span class="chip b">Proposed</span> <b class="m">${esc(s.ip)}</b><div class="mut" style="font-size:12px;margin-top:5px">Sends X-Real-IP, last connection ${ago(s.last_ms)} ago. Is this your proxy?</div></div><button class="btn pri" onclick="proxyAdd('${esc(s.ip)}')">Trust this proxy</button></div>`).join('')}
+   ${quiet.length?`<div class="svc mut" style="font-size:12px">Connections from your own network without X-Real-IP: <b class="m">${quiet.slice(0,5).map(s=>esc(s.ip)).join(', ')}</b>. If one of them is your proxy, let it send the header first (see the help).</div>`:''}
+   <div class="tgadd"><input class="f" id="px-in" maxlength="45" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="e.g. 172.18.0.1" aria-label="Address of the proxy" value="${esc(UI.pxIn||'')}" style="flex:1;min-width:200px" oninput="UI.pxIn=this.value" onkeydown="if(event.key==='Enter')proxyAdd(this.value)"><button class="btn pri" onclick="proxyAdd($('px-in').value)">Add</button></div>
+   ${list.length?`<div class="tw"><table><thead><tr><th>Proxy</th><th>State</th><th></th></tr></thead><tbody>${list.map(ip=>`<tr><td class="m"><b>${esc(ip)}</b></td><td>${state(ip)}</td><td style="text-align:right"><button class="btn" onclick="proxyRemove('${esc(ip)}')">Remove</button></td></tr>`).join('')}</tbody></table></div>`:''}
+   ${msgDiv('px-msg','padding:12px 18px')}</div>`;
+}
+async function proxySave(body,done){
+  try{D.proxy=await postJ('/api/config/proxy',body);if(body.trusted_ips)UI.pxIn='';setMsg('px-msg','ok',done);render(true);return true;}catch(e){setMsg('px-msg','err',e.message);return false;}
+}
+function proxyAdd(raw){
+  const ip=String(raw||'').trim();
+  if(!ip){setMsg('px-msg','err','Enter the address of the proxy.');$('px-in').focus();return;}
+  return proxySave({trusted_ips:[...D.proxy.trusted_ips,ip],enabled:true},`Saved. New connections through ${ip} show the real client address; open ones when they connect again.`);
+}
+function proxyRemove(ip){return proxySave({trusted_ips:D.proxy.trusted_ips.filter(x=>x!==ip)},`${ip} is no longer trusted.`);}
+function proxySwitch(on){
+  if(on&&!D.proxy.trusted_ips.length){setMsg('px-msg','err','Add the address of your proxy first, this switches it on.');return;}
+  return proxySave({enabled:on},on?'Switched on. New connections show the real client address; open ones when they connect again.':'Switched off, the list is kept. New connections show the address of the proxy.');
+}
 function parrotCard(){
   const p=D.parrot;if(!p)return '';
   const tg=(id,on,lbl,extra)=>`<label style="display:flex;gap:10px;align-items:center;font-size:13px;font-weight:600"><button class="tog" role="switch" id="${id}" aria-checked="${!!on}" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true');${extra||''}"></button> ${lbl}</label>`;
@@ -4019,7 +4050,7 @@ async function saveUpdatesRepo(){
   try{await postJ('/api/fleet/settings',{repo:v('ur-repo').trim(),branch:v('ur-branch').trim()});D.fleet=await getJ('/api/fleet');setMsg('ur-msg','ok','Saved');render(true);}catch(e){setMsg('ur-msg','err',e.message);}
 }
 // Dashboard users (Server settings, admins): who logs in, who is admin, which pages each one sees.
-const pageName=id=>id==='server_update'?'Server update & restart':id==='fleet_manage'?'Fleet Control management':id==='radioctl_manage'?'DGNA & Radio actions: send':PG[id]?PG[id][1]:id;
+const pageName=id=>id==='addresses'?'IP addresses of stations and apps':id==='server_update'?'Server update & restart':id==='fleet_manage'?'Fleet Control management':id==='radioctl_manage'?'DGNA & Radio actions: send':PG[id]?PG[id][1]:id;
 const pageChips=(list,all)=>all?'<span class="chip a">Every page · edits</span>':(list.length?list.map(p=>`<span class="chip">${esc(pageName(p))}</span>`).join(' '):'<span class="mut">no page</span>');
 function usersCard(){
   const u=D.dusers;if(!u)return loading;
@@ -4038,14 +4069,14 @@ function editUser(i){
   const x=viewer?{name:'Viewer',admin:false,pages:u.viewer}:i>=0?u.users[i]:{name:'',admin:false,pages:u.viewer};
   const box=(id,label)=>`<label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" class="chk du-pg" value="${id}" ${x.admin||x.pages.includes(id)?'checked':''} ${x.admin?'disabled':''}> ${esc(label)}</label>`;
   // Fleet Control and DGNA & Radio actions: seeing the page, and acting there (includes seeing; not for Viewer).
-  const boxes=PAGES.filter(p=>!p[5]).map(p=>box(p[0],p[0]==='fleet'?'Fleet Control visibility':p[0]==='radioctl'?'DGNA & Radio actions: view':p[1])).join('')+box('tsds','Telemetry SDS (list on the SDS page)')+(viewer?'':box('fleet_manage','Fleet Control management')+box('radioctl_manage','DGNA & Radio actions: send')+box('server_update','Server update & restart'));
+  const boxes=PAGES.filter(p=>!p[5]).map(p=>box(p[0],p[0]==='fleet'?'Fleet Control visibility':p[0]==='radioctl'?'DGNA & Radio actions: view':p[1])).join('')+box('tsds','Telemetry SDS (list on the SDS page)')+(viewer?'':box('fleet_manage','Fleet Control management')+box('radioctl_manage','DGNA & Radio actions: send')+box('server_update','Server update & restart')+box('addresses','IP addresses of stations and apps'));
   $('sheet').innerHTML=`<div class="ch"><h3 id="sheet-title">${viewer?'Viewer (not logged in)':i>=0?'Edit user '+esc(x.name):'New user'}</h3></div><div class="sb">
    ${viewer?`<div class="mut" style="font-size:12.5px">What anyone sees without logging in${D.who.open?'':' once the dashboard is open (<code>[dashboard.ui] open = true</code>; it is closed now, so nobody sees anything without logging in)'}.</div>`:`
    <div><label class="l" for="du-name">User name</label><input class="f" id="du-name" value="${esc(x.name)}" ${i>=0?'disabled':''} placeholder="e.g. oe4sxm" autocomplete="off" spellcheck="false" autocapitalize="off"></div>
    <div><label class="l" for="du-pw">${i>=0?'New password (empty: unchanged; signs the user out elsewhere)':'Password'}</label><div style="display:flex;gap:8px"><input class="f" id="du-pw" type="text" autocomplete="new-password" spellcheck="false" placeholder="${i>=0?'unchanged':'at least 6 characters'}" style="flex:1"><button type="button" class="btn" onclick="$('du-pw').value=genPw()">Generate</button></div></div>
    <label style="display:flex;gap:12px;align-items:center"><button type="button" class="tog" role="switch" id="du-admin" aria-checked="${x.admin}" onclick="duAdmin(this)"></button><span><b style="font-size:13.5px">Admin</b><br><span class="mut" style="font-size:12px">Every page, and may change everything</span></span></label>`}
    <div><span class="l" style="display:block">Pages ${viewer?'Viewer':'this user'} sees</span><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:6px">${boxes}</div>
-   <div class="mut" style="font-size:12px;margin-top:6px">${esc(PAGES.filter(p=>p[5]).map(p=>p[1]).join(', '))}: admins only. Station addresses are shown to admins only.</div></div>
+   <div class="mut" style="font-size:12px;margin-top:6px">${esc(PAGES.filter(p=>p[5]).map(p=>p[1]).join(', '))}: admins only. IP addresses of stations and apps: admins, and users with that tick.</div></div>
    <div class="msg" id="sheet-msg" style="padding:0"></div></div>
    <div class="acts">${!viewer&&i>=0?`<button class="btn danger" style="margin-right:auto" onclick="closeSheet();delUser(${i})">${ic('trash')}Delete</button>`:''}<button class="btn" onclick="closeSheet()">Cancel</button><button class="btn pri" onclick="saveUser(${viewer?"'viewer'":i})">Save</button></div>`;
   $('scrim').classList.add('on');setTimeout(()=>{const f=$(i>=0?'du-pw':'du-name');if(f)f.focus();},30);
@@ -4373,6 +4404,7 @@ mod tests {
         assert!(PAGE_HTML.contains("Apps and other terminals (Terminal mode) have no cells"), "cells help");
         assert!(PAGE_HTML.contains("a station without it is counted as a station, its cells are unknown"));
         assert!(PAGE_HTML.contains("bs.map(b=>") && PAGE_HTML.contains("term.map(b=>") && PAGE_HTML.contains("function connGroups("), "one row per station, not per connection");
+        assert!(PAGE_HTML.contains("b.network||infoOf(b.station)") && PAGE_HTML.contains("+'|'+(b.network||'')"), "a network link shows the name of its network, one row per network");
         let st = PAGE_HTML.find("<h2>Stations</h2><span class=\"cnt\">${bs.length}").expect("stations card");
         let te = PAGE_HTML.find("<h2>Terminals &amp; bridges</h2><span class=\"cnt\">${term.length}").expect("terminals card");
         let ce = PAGE_HTML[te..].find("<h2>Cells</h2>").expect("cells card after terminals");
@@ -4813,11 +4845,20 @@ mod tests {
         assert!(PAGE_HTML.contains("const ulog2=$('upd-log');if(ulog&&ulog2){if(ulog.textContent===ulog2.textContent)ulog2.replaceWith(ulog);$('upd-log').scrollTop=uy;}"), "not on a page render either");
         assert!(PAGE_HTML.contains("if(lg1&&(end||lg1.scrollTop!==top))lg1.scrollTop=end?lg1.scrollHeight:top;") && PAGE_HTML.contains("end=updBusy()&&(!lg0||lg0.scrollHeight-lg0.scrollTop-lg0.clientHeight<24)"));
         assert!(PAGE_HTML.contains("const pg=act==='update'&&u.progress") && PAGE_HTML.contains("${esc(pg.stage)}"));
+        assert!(PAGE_HTML.contains("box('addresses','IP addresses of stations and apps')"));
         assert!(PAGE_HTML.contains("const mayServer=()=>D.who.admin||(!!D.who.username&&(D.who.pages||[]).includes('server_update'));"));
         assert!(PAGE_HTML.contains("if(a&&!await askSheet(a[0],a[1],a[2],a[3]))return;"));
         assert!(PAGE_HTML.contains("box('server_update','Server update & restart')"));
         // The source is chosen from the host's list, never typed.
         assert!(PAGE_HTML.contains("<select class=\"f\" id=\"upd-src\"") && !PAGE_HTML.contains("<input class=\"f\" id=\"upd-src\""));
+    }
+
+    #[test]
+    fn the_reverse_proxy_card_proposes_and_saves() {
+        assert!(PAGE_HTML.contains("set('proxy','/api/config/proxy')") && PAGE_HTML.contains("   ${proxyCard()}\n"));
+        assert!(PAGE_HTML.contains("p.seen.filter(s=>!s.trusted&&s.with_header)"), "only what sends the header is proposed");
+        assert!(PAGE_HTML.contains("postJ('/api/config/proxy',body)"));
+        assert!(PAGE_HTML.contains("on=p.enabled&&list.length>0") && PAGE_HTML.contains("function proxySwitch(on){"));
     }
 
     #[test]

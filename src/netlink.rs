@@ -3198,6 +3198,31 @@ mod e2e {
         assert!(state.inner.read().await.calls.values().any(|c| c.destination == target), "the link may");
     }
 
+    /// Stations & Cells names an outgoing link by its network, also when two networks use the same login; no one else gets a name.
+    #[tokio::test]
+    async fn the_dashboard_names_a_link_by_its_network() {
+        let state = AppState::for_test();
+        if let Ok(mut n) = state.networks.write() {
+            for name in ["TetraPack", "North"] { n.networks.push(NetworkConfig { name: name.into(), username: "77".into(), ..Default::default() }); }
+        }
+        let slots = slots(&state);
+        let (bs, one, two) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        {
+            let mut inner = state.inner.write().await;
+            for (id, mode) in [(bs, ClientMode::Basestation), (one, ClientMode::Network), (two, ClientMode::Network)] {
+                let (tx, rx) = mpsc::unbounded_channel();
+                std::mem::forget(rx);
+                inner.clients.insert(id, Client { tx, mode, version: ConnVersion::V1, version_announced: false, remote_addr: None, client_ip: None, connected_at_ms: 0, username: Some("77".into()) });
+            }
+            inner.netlinks.insert(slots["TetraPack"], one);
+            inner.netlinks.insert(slots["North"], two);
+        }
+        let axum::Json(v) = crate::dashboard::connections_snapshot(axum::extract::State(state)).await;
+        let name = |id: Uuid| v["brew_clients"].as_array().unwrap().iter().find(|c| c["id"] == id.to_string()).unwrap()["network"].clone();
+        assert_eq!((name(one), name(two)), ("TetraPack".into(), "North".into()));
+        assert!(name(bs).is_null(), "a station has no network name");
+    }
+
     /// Test state with network "TP" linked (forwarding unknown targets), pool
     /// TG 9 <-> TP:909, a station and the link. Returns (state, station, link, slot).
     async fn linked_tp() -> (Arc<AppState>, ClientId, ClientId, u8) {

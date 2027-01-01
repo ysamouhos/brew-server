@@ -183,25 +183,6 @@ fn is_dispatch_console(user_agent: &str) -> bool {
     user_agent.trim_start().to_ascii_lowercase().starts_with("tetradispatch/")
 }
 
-/// IP address a configured reverse proxy reports for its client. The proxy must
-/// overwrite `X-Real-IP` with the address it observed; untrusted peers' headers
-/// are ignored. Only one bare IP is accepted, never a list or `X-Forwarded-For`.
-pub(crate) fn effective_remote_ip(
-    peer: SocketAddr,
-    headers: &HeaderMap,
-    trusted_proxies: &[IpAddr],
-) -> IpAddr {
-    if !trusted_proxies.contains(&peer.ip()) {
-        return peer.ip();
-    }
-    let mut values = headers.get_all("x-real-ip").iter();
-    let ip = match (values.next(), values.next()) {
-        (Some(value), None) => value.to_str().ok().and_then(|v| v.parse::<IpAddr>().ok()),
-        _ => None,
-    };
-    ip.unwrap_or_else(|| peer.ip())
-}
-
 pub(crate) async fn brew_discovery(
     State(state): State<Arc<AppState>>,
     ConnectInfo(peer_addr): ConnectInfo<SocketAddr>,
@@ -209,7 +190,7 @@ pub(crate) async fn brew_discovery(
 ) -> Response {
     state.purge_ephemeral().await;
     let (mut parts, _body) = request.into_parts();
-    let remote_ip = effective_remote_ip(peer_addr, &parts.headers, &state.config.proxy.trusted_ips);
+    let remote_ip = state.proxies.client_ip(peer_addr, &parts.headers);
     let request_uri = parts.uri.path().to_string();
 
     let is_upgrade = parts.headers.get(header::UPGRADE).and_then(|v| v.to_str().ok())
@@ -429,7 +410,7 @@ async fn brew_session_endpoint(
 ) -> Response {
     state.purge_ephemeral().await;
     let (mut parts, _body) = request.into_parts();
-    let remote_ip = effective_remote_ip(peer_addr, &parts.headers, &state.config.proxy.trusted_ips);
+    let remote_ip = state.proxies.client_ip(peer_addr, &parts.headers);
     let is_upgrade = parts.headers.get(header::UPGRADE).and_then(|v| v.to_str().ok())
         .map(|v| v.eq_ignore_ascii_case("websocket")).unwrap_or(false);
     // A blocked app: the honeypot's session path (from `honeypot_discovery`)
@@ -761,7 +742,9 @@ mod tests {
 
     #[test]
     fn x_real_ip_only_from_an_explicitly_trusted_proxy_and_one_bare_ip() {
-        use super::{effective_remote_ip, IpAddr, SocketAddr};
+        use super::SocketAddr;
+        use std::net::IpAddr;
+        let effective_remote_ip = |peer, headers: &axum::http::HeaderMap, trusted: &[IpAddr]| crate::proxy::Proxies::new(crate::config::ProxyConfig { enabled: true, trusted_ips: trusted.to_vec() }).client_ip(peer, headers);
         let peer = "127.0.0.1:50000".parse::<SocketAddr>().unwrap();
         let trusted = ["127.0.0.1".parse().unwrap()];
         // The header is ignored unless the socket peer is explicitly trusted.
@@ -809,9 +792,8 @@ mod tests {
         use std::time::Duration;
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-        let mut state = AppState::for_test();
-        std::sync::Arc::get_mut(&mut state).unwrap().config.proxy.trusted_ips =
-            vec!["127.0.0.1".parse().unwrap()];
+        let state = AppState::for_test();
+        state.proxies.trust(&["127.0.0.1"]);
         state.brew_auth.store(true, std::sync::atomic::Ordering::SeqCst);
         let app = axum::Router::new()
             .route("/brew", get(brew_discovery))
@@ -1384,9 +1366,8 @@ mod tests {
         use std::time::Duration;
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-        let mut state = AppState::for_test();
-        std::sync::Arc::get_mut(&mut state).unwrap().config.proxy.trusted_ips =
-            vec!["127.0.0.1".parse().unwrap()];
+        let state = AppState::for_test();
+        state.proxies.trust(&["127.0.0.1"]);
         assert!(!state.brew_auth_enabled());
         let app = axum::Router::new().route("/brew", get(brew_discovery)).with_state(state.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

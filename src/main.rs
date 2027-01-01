@@ -40,6 +40,7 @@ mod pool_schedule;
 mod pools;
 mod position;
 mod protocol;
+mod proxy;
 mod roaming_log;
 mod routing_api;
 mod router;

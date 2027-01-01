@@ -2,6 +2,19 @@
 
 All notable changes to brew-server, newest first.
 
+Version 2.1.4 (Reverse proxy in the dashboard) changes:
+
+- **Server settings → Reverse proxy:** the trusted proxies
+  (`[proxy].trusted_ips`) can be set in the dashboard, without a restart. The
+  address of a proxy in the own network that already sends `X-Real-IP` is
+  proposed, and the card shows whether the header arrives. A switch turns it off
+  and keeps the list (`[proxy].enabled`, on when not set).
+- **New right for dashboard users:** *IP addresses of stations and apps* shows
+  the addresses to a user who is not an admin.
+- **Stations & Cells → Network links:** the name of the network from Multi
+  Network is shown under the login.
+- A listed IPv4 proxy is also recognised when the server listens on `[::]`.
+
 Version 2.1.3 (Real client addresses behind a reverse proxy) changes:
 
 - **Trusted reverse proxies (`[proxy].trusted_ips`):** Brew, telemetry and

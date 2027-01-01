@@ -97,6 +97,7 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/api/config/bts-locations/{username}", axum::routing::post(upsert_bts_location).delete(delete_bts_location))
         .route("/api/config/blocked-apps", get(crate::app_block::api_get).post(crate::app_block::api_set))
         .route("/api/config/blocked-apps/honeypot", axum::routing::post(crate::app_block::api_honeypot))
+        .route("/api/config/proxy", get(crate::proxy::api_get).post(crate::proxy::api_set))
         .route("/api/link-announce", get(crate::link_announce::api_get).post(crate::link_announce::api_set))
         .route("/api/update/settings", axum::routing::post(crate::self_update::api_settings))
         .route("/api/sms-center/{id}", axum::routing::delete(sms_center_delete))
@@ -291,7 +292,7 @@ async fn require_basic(State(state): State<Arc<AppState>>, request: Request, nex
     }
     let admin = a.admin;
     let res = next.run(request).await;
-    if admin { res } else { scrub(&path, res).await }
+    if admin { res } else { scrub(&path, a.sees_addresses(), res).await }
 }
 
 /// Guards the privileged sub-router (see `run`): only usernames listed in
@@ -316,7 +317,7 @@ async fn require_admin(State(state): State<Arc<AppState>>, request: Request, nex
     let path = request.uri().path().to_owned();
     if request.method() == axum::http::Method::GET && need(&path) != Need::Admin && allowed(&a, need(&path)) {
         let res = next.run(request).await;
-        return scrub(&path, res).await;
+        return scrub(&path, a.sees_addresses(), res).await;
     }
     match a.user {
         Some(_) => (StatusCode::FORBIDDEN, "Forbidden: this needs an admin of the dashboard\n").into_response(),
@@ -418,8 +419,8 @@ fn denied(a: &crate::dash_users::Access, realm: &str, headers: &HeaderMap) -> Re
     (StatusCode::FORBIDDEN, "Forbidden: this page is not open for this dashboard user\n").into_response()
 }
 
-/// Addresses only admins see: the network address of stations, peers and
-/// SIP endpoints, by route.
+/// Addresses only admins see (those of stations and apps also users with the
+/// right `addresses`): stations, peers and SIP endpoints, by route.
 fn hidden_keys(path: &str) -> &'static [&'static str] {
     match path {
         "/api/connections" => &["remote_addr", "basestation_addr"],
@@ -443,7 +444,11 @@ fn strip(v: &mut serde_json::Value, keys: &[&str]) {
 }
 
 /// Removes `hidden_keys` from a JSON answer for someone who is not an admin.
-async fn scrub(path: &str, res: Response) -> Response {
+/// `addresses`: they may see those of stations and apps.
+async fn scrub(path: &str, addresses: bool, res: Response) -> Response {
+    if addresses && matches!(path, "/api/connections" | "/api/bts-locations" | "/api/telemetry") {
+        return res;
+    }
     let keys = hidden_keys(path);
     if keys.is_empty() || !res.status().is_success() {
         return res;
@@ -1554,12 +1559,15 @@ pub async fn ms_rssi_readings(state: &AppState) -> std::collections::HashMap<u32
 }
 
 pub async fn connections_snapshot(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let slots = crate::netlink::slots(&state);
     let (brew_clients, mobile_stations, cells, duplicate_carriers, handovers_pending, roaming_log) = {
         let inner = state.inner.read().await;
         let station = |id: crate::state::ClientId| {
             crate::carriers::station_name(id, inner.clients.get(&id).and_then(|c| c.username.as_deref()))
         };
         let issi_count = |id: crate::state::ClientId| inner.subscribers.values().filter(|s| s.client_id == id).count();
+        // The network an outgoing link belongs to (Multi Network), by its connection.
+        let network = |id: &crate::state::ClientId| slots.iter().find(|(_, slot)| inner.netlinks.get(slot) == Some(id)).map(|(name, _)| name.clone());
         let brew_clients: Vec<_> = inner.clients.iter().map(|(id, c)| {
             let issi_count = issi_count(*id);
             let info = inner.carriers.info(*id);
@@ -1576,6 +1584,7 @@ pub async fn connections_snapshot(State(state): State<Arc<AppState>>) -> Json<se
             serde_json::json!({
                 "id": id.to_string(),
                 "station": station(*id),
+                "network": network(id),
                 "mode": c.mode.as_str(),
                 "version": c.version.as_u8(),
                 "agent": inner.client_agents.get(id),
@@ -3274,6 +3283,16 @@ mod tests {
         assert!(v.starts_with("HTTP/1.1 200") && v.contains("1000001") && !v.contains("198.51.100") && !v.contains("remote_addr"), "{v}");
         let a = http(addr, get("/api/connections", &adm)).await;
         assert!(a.contains("198.51.100.10:40000") && a.contains("basestation_addr"), "the admin sees addresses");
+        // The right "addresses": a user without it reads the page without addresses, with it with them; the Viewer never.
+        for (pages, sees) in [(r#"["calls","stations"]"#, false), (r#"["calls","stations","addresses"]"#, true), (r#"["calls"]"#, false)] {
+            let body = format!(r#"{{"name":"bob","password":"","admin":false,"pages":{pages}}}"#);
+            assert!(http(addr, send("POST", "/api/dashboard-users", &adm, &body)).await.starts_with("HTTP/1.1 200"));
+            let b = http(addr, get("/api/connections", &bob)).await;
+            assert_eq!(b.contains("198.51.100.10:40000"), sees, "{pages}: {b}");
+        }
+        assert!(http(addr, send("POST", "/api/dashboard-users/viewer", &adm, r#"{"pages":["map","addresses"]}"#)).await.starts_with("HTTP/1.1 200"));
+        let v = http(addr, get("/api/connections", anon)).await;
+        assert!(v.starts_with("HTTP/1.1 200") && !v.contains("198.51.100"), "never the Viewer: {v}");
 
         // Bob changes his own password; the admin sets it again.
         assert!(http(addr, send("POST", "/api/password", anon, r#"{"current":"x","new":"whatever"}"#)).await.starts_with("HTTP/1.1 401"));
@@ -3321,6 +3340,19 @@ mod tests {
         // Automatic station set-up: admins only, applied live and written to the config file.
         let both = |tel: &str| format!(r#"{{"telemetry":{tel},"control":{{"enabled":false,"host":"","port":0}}}}"#);
         let on = both(r#"{"enabled":true,"host":"wss://Brew.Example.org:443/","port":0}"#);
+        // The reverse proxy list: admins only, applied at once and saved.
+        assert!(!http(addr, get("/api/config/proxy", anon)).await.starts_with("HTTP/1.1 200"));
+        assert!(!http(addr, send("POST", "/api/config/proxy", anon, r#"{"trusted_ips":["127.0.0.1"]}"#)).await.starts_with("HTTP/1.1 200"));
+        assert!(state.proxies.config().trusted_ips.is_empty());
+        let r = http(addr, send("POST", "/api/config/proxy", &adm, r#"{"trusted_ips":["10.0.0.0/8"]}"#)).await;
+        assert!(r.starts_with("HTTP/1.1 400") && state.proxies.config().trusted_ips.is_empty(), "{r}");
+        let r = http(addr, send("POST", "/api/config/proxy", &adm, r#"{"trusted_ips":["127.0.0.1"]}"#)).await;
+        assert!(r.starts_with("HTTP/1.1 200") && r.contains(r#""trusted_ips":["127.0.0.1"]"#), "{r}");
+        let r = http(addr, send("POST", "/api/config/proxy", &adm, r#"{"enabled":false}"#)).await;
+        assert!(r.starts_with("HTTP/1.1 200") && r.contains(r#""enabled":false"#) && r.contains(r#""trusted_ips":["127.0.0.1"]"#), "off keeps the list: {r}");
+        let saved = state.config_snapshot().proxy;
+        assert!(!saved.enabled && saved.trusted_ips.len() == 1);
+
         assert!(!http(addr, get("/api/link-announce", anon)).await.starts_with("HTTP/1.1 200"), "not for the Viewer");
         assert!(!http(addr, send("POST", "/api/link-announce", anon, &on)).await.starts_with("HTTP/1.1 200"));
         assert!(state.link_announce.read().unwrap().is_unset());

@@ -1142,12 +1142,21 @@ pub struct AuthConfig {
 }
 
 /// Explicit trust list for reverse proxies that set `X-Real-IP`.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProxyConfig {
+    /// Off: `X-Real-IP` is ignored, the list stays. On when not set, so a
+    /// config with only `trusted_ips` works as before.
+    pub enabled: bool,
     /// Exact socket-peer IPs allowed to supply `X-Real-IP`. CIDR ranges are
     /// intentionally not accepted; list each proxy address explicitly.
     pub trusted_ips: Vec<IpAddr>,
+}
+
+impl Default for ProxyConfig {
+    fn default() -> Self {
+        Self { enabled: true, trusted_ips: Vec::new() }
+    }
 }
 
 impl Default for AuthConfig {
@@ -1861,7 +1870,9 @@ mod roaming_config_tests {
     #[test]
     fn proxy_forwarded_addresses_are_opt_in_and_exact_ips() {
         assert!(parse("").unwrap().proxy.trusted_ips.is_empty());
+        assert!(!parse("[proxy]\nenabled = false\ntrusted_ips = [\"127.0.0.1\"]\n").unwrap().proxy.enabled);
         let cfg = parse("[proxy]\ntrusted_ips = [\"127.0.0.1\", \"::1\"]\n").unwrap();
+        assert!(cfg.proxy.enabled, "a list without the switch counts as on");
         assert_eq!(
             cfg.proxy.trusted_ips,
             vec![
