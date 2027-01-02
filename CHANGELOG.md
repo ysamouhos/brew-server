@@ -2,6 +2,12 @@
 
 All notable changes to brew-server, newest first.
 
+Version 2.1.5 (Switch for the language link on WAP) changes:
+
+- **WAP settings:** *Radios may choose the language* switches the link to the
+  other language at the end of the menu on the radio on or off
+  (`[wap].language_choice`, on when not set).
+
 Version 2.1.4 (Reverse proxy in the dashboard) changes:
 
 - **Server settings → Reverse proxy:** the trusted proxies

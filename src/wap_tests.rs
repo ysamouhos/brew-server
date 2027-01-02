@@ -626,6 +626,25 @@ async fn a_radio_chooses_its_language_and_keeps_it() {
     assert!(get(&state, &c, "", &friend).await.1.contains("Stations</a>"));
 }
 
+/// With `language_choice` off there is no link to the other language, in no look, and what a radio chose before or asks for does not count.
+#[tokio::test]
+async fn the_choice_of_the_language_can_be_switched_off() {
+    let state = AppState::for_test();
+    let c = WapConfig::default();
+    assert!(c.language_choice && toml::from_str::<WapConfig>("language = \"de\"").unwrap().language_choice, "on when not set");
+    assert!(get(&state, &c, "_de", &me()).await.1.contains(">English</a>"), "the radio chooses German");
+    let off = WapConfig { language_choice: false, ..c.clone() };
+    for path in ["", "_de", "_en"] {
+        for who in [me(), passing(4096)] {
+            let (status, menu) = get(&state, &off, path, &who).await;
+            assert!(status == 200 && !menu.contains("Deutsch") && !menu.contains("English") && !menu.contains("/_de"), "{path}: {menu}");
+        }
+    }
+    let german = WapConfig { language: Language::De, ..off };
+    assert_eq!(get(&state, &german, "", &me()).await.1, get(&state, &german, "_en", &me()).await.1, "every radio gets the language of the settings");
+    assert!(get(&state, &c, "", &me()).await.1.contains(">English</a>"), "on again: the earlier choice counts");
+}
+
 #[test]
 fn chosen_languages_survive_a_restart() {
     let storage = std::env::temp_dir().join(format!("wap-languages-{}", uuid::Uuid::new_v4()));

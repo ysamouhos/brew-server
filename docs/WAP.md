@@ -259,7 +259,9 @@ the page with `X-Brew-Wap-Page: ready`.
 ## Language
 
 The pages are in English or German: *Language on the radio* in the settings. At the
-end of the menu each radio can choose the other one (*Deutsch* or *English*). The
+end of the menu each radio can choose the other one (*Deutsch* or *English*);
+with *Radios may choose the language* switched off that link is gone and every
+radio gets the language of the settings. The
 server keeps the choice per ISSI in the file `<storage>.wap-languages`. Standard
 names in the menu, such as *Positions*, are translated; a name of your own, own
 pages and links stay as they are.
@@ -301,7 +303,8 @@ is closed for a radio is missing in its menu, and its address answers with 403.
 [wap]
 enabled = true
 title = "Brew-Server"         # first line of the menu
-language = "en"               # of the pages: en or de; a radio can choose the other one
+language = "en"               # of the pages: en or de
+language_choice = true        # a radio can choose the other one at the end of the menu
 timezone = "Europe/Vienna"    # of the times on them; without it UTC
 map = true                    # map below a place, from OpenStreetMap
 map_look = "grey"             # black-white, grey, colours-4 or colours-8
